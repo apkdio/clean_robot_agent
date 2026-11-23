@@ -58,9 +58,8 @@ _REVIEW_DIR = os.path.join(_ROOT, "data", "eval", "output")   # 复核文件：<
 # 基线快照（与检索轨 / 意图轨同一形态：聚合计数 + ids + per_id + env）
 _BASELINE_FILE = os.path.join(_ROOT, "data", "eval", "context", "baseline.json")
 _PREV_BASELINE_FILE = os.path.join(_ROOT, "data", "eval", "context", "baseline.prev.json")
-# 2026-10-26 暂停：v2.9 主链路重构（find_models / model_query SOP / 安全承接分层），
-# 历史会话按旧链路录制，回放会与当前链路错位。数据已归档，恢复步骤见归档目录的 MANIFEST.json。
-_PAUSED = True
+# 2026-11-23 恢复：active 集是当前链路的新会话最小集；旧 51 条仍保留在 archive。
+_PAUSED = False
 _ARCHIVE_DIR = os.path.join(_ROOT, "data", "eval", "context", "archive", "20261026_baab5452")
 
 # 唯一还靠文本的地方：回放「孤儿危险告警轮」时用它认出那条 assistant 回复（见 _replay_prefix）
