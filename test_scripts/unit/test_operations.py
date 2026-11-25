@@ -102,6 +102,7 @@ def test_order_contract():
         ("净白系列有哪些型号", "find_models"),
         ("有哪些型号", "find_models"),
         ("天工 T 哪几款", "find_models"),
+        ("那我家有宠物的，有什么适合的机型吗", "find_models"),
     ]
     for query, expected in cases:
         got = ops.resolve(ops.probe(query), intent="robot", margin=0.9)
@@ -119,6 +120,8 @@ def test_model_intent_predicates_parity():
     _assert(not model_query.is_model_detail_query("有哪些型号"), "枚举问法不是详情")
     _assert(model_query.is_model_catalog_intent("天工 T 哪几款"), "哪几款覆盖")
     _assert(model_query.is_model_catalog_intent("净白系列有哪些型号"), "系列枚举覆盖")
+    _assert(model_query.is_model_catalog_intent("那我家有宠物的，有什么适合的机型吗"),
+            "机型问法覆盖")
     _assert_eq(ops._p_model("云顶X2多少钱"), model_query.is_model_detail_query("云顶X2多少钱"),
                "operations 与执行体共用详情谓词")
 

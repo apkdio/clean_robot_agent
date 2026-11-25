@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from math import atan2, cos, radians, sin, sqrt
 from typing import Dict, List, Optional, Tuple
 
 _SERVICE_POINTS_FILE = "data/service_point/service_points.json"
 _points_cache: Optional[List[Dict]] = None
+_points_mtime: Optional[float] = None
 _gc = None
 
 
@@ -21,12 +23,15 @@ def haversine(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
 
 
 def _load_points() -> List[Dict]:
-    """全量网点清单（模块级缓存）。"""
-    global _points_cache
-    if _points_cache is None:
-        from utils.path_tool import get_abs_path
-        with open(get_abs_path(_SERVICE_POINTS_FILE), encoding="utf-8") as f:
+    """全量网点清单（按文件修改时间缓存，数据更新后无需重启进程）。"""
+    global _points_cache, _points_mtime
+    from utils.path_tool import get_abs_path
+    path = get_abs_path(_SERVICE_POINTS_FILE)
+    mtime = os.path.getmtime(path)
+    if _points_cache is None or _points_mtime != mtime:
+        with open(path, encoding="utf-8") as f:
             _points_cache = json.load(f)
+        _points_mtime = mtime
     return _points_cache
 
 
@@ -83,10 +88,10 @@ def city_in_query(query: str) -> List[Dict]:
     if not text:
         return []
     for match in re.finditer(
-            r"([\u4e00-\u9fff]{2,10}?)(?:市)?(?:的)?(?:最近|附近|售后|服务网点|网点|服务点|维修点)",
+            r"([\u4e00-\u9fff]{2,10}?)(?:市)?(?:的|有没有|有)?(?:最近|附近|售后|服务网点|网点|服务点|维修点|门店|授权店|服务站)",
             text):
         token = match.group(1)
-        for prefix in ("那离", "请问", "离", "在", "从", "去", "到", "的"):
+        for prefix in ("那离", "请问", "离", "在", "从", "去", "到", "的", "那"):
             if token.startswith(prefix):
                 token = token[len(prefix):]
                 break

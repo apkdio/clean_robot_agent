@@ -25,6 +25,13 @@ _CAND = [
     {"name": "Chaoyang", "cn_name": "朝阳（北京）", "lng": 116.48, "lat": 39.92, "population": 350000},
 ]
 _SHANGHAI = [{"name": "Shanghai", "cn_name": "上海市", "lng": 121.47, "lat": 31.23, "population": 20000000}]
+_MAINLAND_PROVINCES = {
+    "北京市", "天津市", "河北省", "山西省", "内蒙古自治区", "辽宁省", "吉林省",
+    "黑龙江省", "上海市", "江苏省", "浙江省", "安徽省", "福建省", "江西省",
+    "山东省", "河南省", "湖北省", "湖南省", "广东省", "广西壮族自治区", "海南省",
+    "重庆市", "四川省", "贵州省", "云南省", "西藏自治区", "陕西省", "甘肃省",
+    "青海省", "宁夏回族自治区", "新疆维吾尔自治区",
+}
 
 
 def _pair(result):
@@ -71,12 +78,26 @@ def test_entry_judgement():
     _assert(hit("上海有售后网点吗"), "网点词命中")
     _assert(hit("附近的服务站"), "门店/服务站也算")
     _assert(not hit("网点怎么查询"), "政策咨询不算")
+    _assert(not hit("全国有多少个服务网点"), "数量咨询不算")
+    _assert(not hit("每个省都有服务网点吗"), "覆盖咨询不算")
     _assert(not hit("机器人吸力多大"), "无网点词不算")
 
 
 def test_match_and_guard():
     _assert_eq(service.sops.base.match_sop("上海有售后网点吗"), "service_point", "match_sop 能命中网点")
     _assert_eq(service.sops.base.match_sop("网点怎么查询"), None, "政策咨询被 guard 挡掉")
+
+
+def test_each_mainland_province_has_point():
+    """每个大陆省级行政区至少一个网点，且总数与知识库口径一致。"""
+    if not _points_ready():
+        _skip("无网点数据（data/service_point/service_points.json 缺失）")
+        return
+    points = spt._load_points()
+    _assert(all(p.get("province") for p in points), "每个网点都标注省份")
+    missing = sorted(_MAINLAND_PROVINCES - {p["province"] for p in points})
+    _assert(not missing, "缺少省级网点：" + "、".join(missing))
+    _assert_eq(len(points), 40, "网点数需与知识库口径一致")
 
 
 # ──────────────────────────────────────────────────────────────
@@ -227,6 +248,12 @@ def test_city_in_query_prefers_named_city():
                "整句里能取出杭州")
     _assert_eq(spt.city_in_query("上海售后网点")[0].get("cn_name"), "上海市",
                "城市 + 售后短语也能取出")
+    _assert_eq(spt.city_in_query("成都有售后网点吗")[0].get("cn_name"), "成都市",
+               "城市 + 有 + 网点也能取出")
+    _assert_eq(spt.city_in_query("杭州有维修点吗")[0].get("cn_name"), "杭州市",
+               "城市 + 有 + 维修点也能取出")
+    _assert_eq(spt.city_in_query("那聊城有没有服务网点？")[0].get("cn_name"), "聊城市",
+               "城市 + 有没有 + 网点也能取出")
     _assert_eq(spt.city_in_query("离我最近的售后网点"), [], "没有城市名时不硬猜")
 
 
@@ -266,6 +293,7 @@ TESTS = [
     test_entry_judgement,
     test_service_point_query_then_llm_then_sop,
     test_city_in_query_prefers_named_city,
+    test_each_mainland_province_has_point,
     test_match_and_guard,
     test_unique_city_one_turn,
     test_ambiguous_then_pick,
