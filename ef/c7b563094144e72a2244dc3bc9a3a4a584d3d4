@@ -1,0 +1,51 @@
+test_scripts/unit/test_operations.py
+  s_40681318f5a20b::t_cea0a575d39958 123-124
+  s_40681318f5a20b::t_419d6fba00cf69 105
+config/word_dict_config.py
+  s_40681318f5a20b::t_1a42e1b0cf8fb7 288-292
+  s_40681318f5a20b::t_c081471b5f61fe 147-148,151-152
+mapper/service_points_repo.py
+  s_40681318f5a20b::t_a0c4c3d3297ecc 91,94
+  s_40681318f5a20b::t_e9a5c1cd258dc4 5,12
+  s_40681318f5a20b::t_413719161a8c35 26-32,34
+data/knowledge/不染一尘品牌介绍.txt
+  s_40681318f5a20b::t_8d1f8a4e6d2fec 49
+data/knowledge/不染一尘售后服务.txt
+  s_40681318f5a20b::t_5ebaae29a6bb16 76
+  s_40681318f5a20b::t_b68d5da0ab04ba 54
+  h_26b9a38f4942dd 58
+test_scripts/unit/test_service_point_sop.py
+  s_40681318f5a20b::t_e908dc61293630 296
+  s_40681318f5a20b::t_8cdeff391050b1 28-34
+  s_40681318f5a20b::t_1790fb3b0e3dfb 91-102
+  s_40681318f5a20b::t_387aabd2f9f15a 251-254
+  s_40681318f5a20b::t_73d6de08722c10 255-256
+data/service_point/service_points.json
+  s_40681318f5a20b::t_fbdc98d0856076 8,12-17,25-26,29-33,41,45-51,59-60,63-68,76-77,80-84,92-93,96-101,109-110,113-118,126-127,130-134,142-143,146-151,159-160,163-168,176-177,180-184,192-193,196-201,209-210,213-665
+README.md
+  s_40681318f5a20b::t_b4f8a2b9ad3a27 56
+  s_40681318f5a20b::t_04c9ae8f159bad 15
+data/knowledge/不染一尘选购指南.txt
+  h_26b9a38f4942dd 20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.52-trip",
+  "base_commit_sha": "efc7b563094144e72a2244dc3bc9a3a4a584d3d4",
+  "prompts": {},
+  "humans": {
+    "h_26b9a38f4942dd": {
+      "author": "apkdio <apkdio@163.com>"
+    }
+  },
+  "sessions": {
+    "s_40681318f5a20b": {
+      "agent_id": {
+        "tool": "chengxiaobang",
+        "id": "s_p0tu8b8f9edg",
+        "model": "DeepSeek-V4.1-Flash"
+      },
+      "human_author": "apkdio <apkdio@163.com>"
+    }
+  }
+}
