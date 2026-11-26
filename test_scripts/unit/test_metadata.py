@@ -154,6 +154,26 @@ def test_format_model_line():
     _assert_in("2026-09-15", date_line, "发布时间 aspect 含日期")
 
 
+def test_format_model_line_full_excludes_key_questions():
+    from utils.metadata_rules import format_model_line, format_model_line_full
+    info = {
+        "name": "不染一尘云顶 X2", "series": "云顶 X", "price": 7999,
+        "suction": "13500Pa", "navigation": "LDS激光", "obstacle": "AI双摄",
+        "publish_date": "2026-09-15", "feature": "2026 年度旗舰",
+        "param_续航": "230分钟", "param_拖布": "自清洁拖布",
+        "param_常见问法": "静压拖布是什么 | 拖布怎么选",
+        "tag_quiet": True,
+    }
+    full = format_model_line_full(info)
+    for part in ("续航：230分钟", "拖布：自清洁拖布", "标签：静音",
+                 "特点：2026 年度旗舰", "参考价：7999 元"):
+        _assert_in(part, full, "全参数包含 %s" % part)
+    _assert_not_in("常见问法", full, "不输出关键问配置")
+
+    short = format_model_line(info)
+    _assert_not_in("续航", short, "摘要格式不展开全参数")
+
+
 def test_extract_model_aspect():
     from utils.metadata_rules import extract_model_aspect as f
     _assert_eq(f("多少钱"), "价格", "多少钱→价格")
@@ -352,6 +372,7 @@ TESTS = [
     test_extract_publish_date,
     test_extract_model_info,
     test_format_model_line,
+    test_format_model_line_full_excludes_key_questions,
     test_extract_model_aspect,
     test_series_catalog_from_repo,
     test_extract_series,

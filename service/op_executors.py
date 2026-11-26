@@ -61,7 +61,8 @@ def _resolve_model_query(session_id: str, query: str):
     from mapper.context_store import get_last_models, set_last_models
     from service.llm_extract import extract_model_names
     from service.model_catalog import model_name_in_query, models_in_text, search_models_by_names
-    from utils.metadata_rules import extract_model_aspect, format_models
+    from utils.metadata_rules import (extract_model_aspect, format_models,
+                                      format_models_full)
 
     try:
         models = models_in_text(query) if model_name_in_query(query) else []
@@ -79,7 +80,9 @@ def _resolve_model_query(session_id: str, query: str):
         if models:
             set_last_models(session_id, models)
             aspect = extract_model_aspect(query)
-            return format_models(models, "您问的型号信息如下：", aspect)
+            if aspect:
+                return format_models(models, "您问的型号信息如下：", aspect)
+            return format_models_full(models, "您问的型号信息如下：")
     except Exception as e:  # noqa: BLE001
         logger.warning("[Agent] Model tool calling failed: %s", e)
     return None

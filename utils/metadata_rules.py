@@ -196,6 +196,61 @@ def format_models(models, header: str, aspect: str = None) -> str:
     return header + "\n\n" + "\n".join(lines)
 
 
+# 具体型号详情的字段标签；参数本身遍历 DTO，不在代码里维护第二份参数清单。
+_FULL_FIELD_LABELS = {
+    "series": "系列",
+    "suction": "吸力",
+    "navigation": "导航",
+    "obstacle": "避障",
+    "feature": "特点",
+    "price": "参考价",
+    "publish_date": "发布时间",
+}
+
+
+def format_model_line_full(info: Dict) -> str:
+    """型号详情/对比：遍历 DTO 实际字段输出参数，不输出问法配置。"""
+    info = info or {}
+    name = info.get("name", "")
+    lines = [f"- **{name}**"]
+    seen = set()
+    for key, value in info.items():
+        if key == "name" or value in (None, ""):
+            continue
+        if key.startswith("tag_"):
+            continue
+        if key in _FULL_FIELD_LABELS:
+            label = _FULL_FIELD_LABELS[key]
+        elif key.startswith("param_"):
+            if key.endswith("_num"):
+                continue
+            label = key[len("param_"):]
+            if label in _SPEC_SKIP_KEYS:
+                continue
+        else:
+            continue
+        if label in seen:
+            continue
+        seen.add(label)
+        if key == "price":
+            lines.append("  - 参考价：%s 元" % value)
+        else:
+            lines.append(f"  - {label}：{value}")
+
+    tag_labels = [
+        meta["label"] for tag_id, meta in _TAG_CATALOG.items()
+        if info.get(f"tag_{tag_id}")
+    ]
+    if tag_labels:
+        lines.append("  - 标签：%s" % "、".join(tag_labels))
+    return "\n".join(lines)
+
+
+def format_models_full(models, header: str) -> str:
+    """具体型号详情/对比：每款输出全部可用参数。"""
+    return header + "\n\n" + "\n\n".join(format_model_line_full(m) for m in (models or []))
+
+
 def extract_model_aspect(query: str) -> str:
     """从 query 规则提取型号属性维度（确定性，不依赖 LLM）。
     """

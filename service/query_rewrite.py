@@ -88,6 +88,12 @@ def _cosine(a, b) -> float:
     return float(va @ vb / denom) if denom else 0.0
 
 
+def _usable_history_text(text: str) -> bool:
+    """过滤槽位短答：太短或纯数字不作为改写历史。"""
+    text = (text or "").strip()
+    return len(text) >= 3 and re.fullmatch(r"\d+(?:\.\d+)?", text) is None
+
+
 def _select_history_turns(session_id: str, query: str) -> list:
     """挑出与当前 query 最相关的历史用户话术（过了相似度下限的）。"""
     conf = rewrite_cfg()
@@ -100,7 +106,8 @@ def _select_history_turns(session_id: str, query: str) -> list:
     users = [
         m.get("content") or ""
         for m in msgs
-        if m.get("role") == "user" and not m.get("blocked") and (m.get("content") or "").strip()
+        if m.get("role") == "user" and not m.get("blocked")
+        and _usable_history_text(m.get("content"))
     ]
     if not users:
         return []

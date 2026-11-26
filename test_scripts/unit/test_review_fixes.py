@@ -376,6 +376,16 @@ def test_history_block_excludes_current_query():
     _assert_not_in("滤网呢", block, "本轮这句不重复进历史")
 
 
+def test_rewrite_history_drops_slot_answers():
+    """SOP 的「无/跳过/4000」不能进入 query 改写历史。"""
+    from service.query_rewrite import _usable_history_text
+
+    for text in ("无", "跳过", "是", "不是", "4000", " 1500 "):
+        _assert(not _usable_history_text(text), "%r 不应进入改写历史" % text)
+    for text in ("保修权益", "怎么配置机器人", "维修时间多久"):
+        _assert(_usable_history_text(text), "%r 应保留" % text)
+
+
 # ──────────────────────────────────────────────────────────────
 # 6. trace 语义：被停的轮记 aborted、重开 SOP 落节点
 # ──────────────────────────────────────────────────────────────
@@ -507,7 +517,8 @@ TESTS = [test_redis_missing_package_degrades, test_date_gate_needs_select_signal
          test_intent_head_builds_from_meta, test_embedding_source_unified,
          test_local_lock_has_ttl, test_stop_flag_has_ttl_local, test_dead_batch_endpoint_removed,
          test_retry_replaces_previous_turn, test_retry_without_matching_last_user_keeps_turns,
-         test_history_block_excludes_current_query, test_stopped_turn_marks_aborted,
+         test_history_block_excludes_current_query, test_rewrite_history_drops_slot_answers,
+         test_stopped_turn_marks_aborted,
          test_reenter_sop_logs_node, test_latest_turn_across_days, test_reenter_across_days]
 
 
