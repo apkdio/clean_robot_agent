@@ -1,0 +1,38 @@
+mapper/trace/sidecar.py
+  s_40681318f5a20b::t_55522bc9aded60 44,126-127
+  s_40681318f5a20b::t_844138faafb0d3 9,14-16
+  s_40681318f5a20b::t_4ff60a5da92b36 27-28,33-36,38-43,45-47,75-76,81-125
+test_scripts/unit/test_trace_split.py
+  s_40681318f5a20b::t_ef59ef7ecb887c 36-37
+  s_40681318f5a20b::t_1cb902ca08270c 46-69
+  s_40681318f5a20b::t_e4a46f41a88be6 158
+mapper/trace_store.py
+  s_40681318f5a20b::t_69fad640b38b0d 26
+  s_40681318f5a20b::t_26595ecf6d6181 56
+mapper/trace/write.py
+  s_40681318f5a20b::t_4a3377fe73b07d 563,565-566,568-572
+test_scripts/eval/test_behavior_tags.py
+  s_40681318f5a20b::t_058a6f2ed7f52e 165,179
+  s_40681318f5a20b::t_932351690b42ea 211-213
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.52-trip",
+  "base_commit_sha": "74285c61f219970f25c7e4feb659e2c4a89bc6c0",
+  "prompts": {},
+  "humans": {
+    "h_26b9a38f4942dd": {
+      "author": "apkdio <apkdio@163.com>"
+    }
+  },
+  "sessions": {
+    "s_40681318f5a20b": {
+      "agent_id": {
+        "tool": "chengxiaobang",
+        "id": "s_p0tu8b8f9edg",
+        "model": "DeepSeek-V4.1-Flash"
+      },
+      "human_author": "apkdio <apkdio@163.com>"
+    }
+  }
+}
