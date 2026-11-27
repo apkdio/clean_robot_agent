@@ -26,7 +26,6 @@ def test_sop_span_contains_internal_node():
     trace_store.node("sop.symptom", in_={"text": "不动"}, out={"via": "rule"})
     trace_store.end_span(stage_id, status="hit")
     trace_store.note_behavior("sop_step")
-    trace_store.end_turn(reply="排查步骤")
 
     events = trace_store.events_of(sid)
     begin = next(i for i, e in enumerate(events)
@@ -34,12 +33,38 @@ def test_sop_span_contains_internal_node():
     symptom = next(i for i, e in enumerate(events)
                    if e.get("event") == "node" and e.get("name") == "sop.symptom")
     _assert_true(begin < symptom, "stage.sop span.begin 早于 sop.symptom")
+    trace_store.end_turn(reply="排查步骤")
+    _assert_eq(trace_store.events_of(sid), [], "trace 成功后清掉本轮 event")
     row = read_last_turn(sid)
     path = row.get("path") or []
     stage = next(n for n in path if n.get("node") == "stage.sop")
     child = next(n for n in path if n.get("node") == "sop.symptom")
     _assert_eq(stage.get("id"), stage_id, "stage span id 固定")
     _assert_eq(child.get("parent"), stage_id, "内部节点 parent = stage.sop")
+
+
+def test_prune_events_only_target_turn_and_lock_degrades():
+    """event 清理只删目标 turn；锁被占用时降级保留，不阻塞调用方。"""
+    sid = "tracetest-event-prune"
+    reset_trace(sid)
+    trace_store.begin_turn(sid, "event prune")
+    trace_store.end_turn("ok")
+    path = trace_store._path(sid, trace_store.EVENT_KIND)
+    sidecar._append(path, {"turn_index": 1, "event": "probe"})
+    sidecar._append(path, {"turn_index": 2, "event": "probe"})
+    removed = trace_store.prune_turn_events(sid, paths._today(), 1)
+    _assert_eq(removed, 1, "只删除目标 turn")
+    _assert_eq([e.get("turn_index") for e in trace_store.events_of(sid)], [2],
+               "其他 turn 保留")
+
+    lock = sidecar._event_lock(path)
+    lock.acquire()
+    try:
+        _assert_eq(trace_store.prune_turn_events(sid, paths._today(), 2), -1,
+                   "锁占用时降级返回 -1")
+    finally:
+        lock.release()
+        reset_trace(sid)
 
 
 def test_sop_slots_and_intent_degraded_survive():
@@ -130,6 +155,7 @@ def test_trace_dir_isolation():
 
 TESTS = [test_facade_reexports_public_api,
          test_sop_span_contains_internal_node,
+         test_prune_events_only_target_turn_and_lock_degrades,
          test_sop_slots_and_intent_degraded_survive,
          test_sop_step_spans_match_flow,
          test_turn_index_increments_and_resets, test_trace_dir_isolation]

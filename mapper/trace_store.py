@@ -23,6 +23,7 @@ from mapper.trace.sidecar import (
     events_of,
     feedback_of,
     feedback_turn,
+    prune_turn_events,
 )
 from mapper.trace.write import (
     TRACE_VERSION,
@@ -52,6 +53,7 @@ __all__ = [
     "FEEDBACK_LOOKBACK_DAYS", "TRACE_VERSION",
     "find_turn", "find_turn_by_index", "latest_turn",
     "effective_feedbacks", "event", "events_of", "feedback_of", "feedback_turn",
+    "prune_turn_events",
     "add_ms", "begin_span", "begin_turn", "brief", "chunk_brief", "chunks",
     "end_span", "end_turn", "note_behavior", "note_error", "node",
     "reset_sequence", "retrieval", "route", "stage", "step", "turn_anchor", "verify",

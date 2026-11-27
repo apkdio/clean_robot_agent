@@ -162,6 +162,7 @@ def test_trace_nested_facts_are_json_strings():
                      in_={"kind": "budget",
                           "constraint_detail": {"budget": {"max": 2000}}},
                      out={"n": 1, "dropped": ["budget"], "ok": True})
+    events = trace_store.events_of(sid)
     trace_store.end_turn()
     rec = read_last_turn(sid)
     node = next(n for n in rec["path"] if n.get("node") == "find_models")
@@ -171,11 +172,11 @@ def test_trace_nested_facts_are_json_strings():
     _assert_eq(node["out"]["dropped"], '["budget"]', "list 转成 JSON 字符串")
     _assert_eq(node["out"]["n"], 1, "标量不变")
     _assert_eq(node["out"]["ok"], True, "bool 不变")
-    events = trace_store.events_of(sid)
     event = next(e for e in events if e.get("event") == "node"
                  and e.get("name") == "find_models")
     _assert_eq(event.get("constraint_detail"),
                node["in"]["constraint_detail"], "event 与主 trace 的事实一致")
+    _assert_eq(trace_store.events_of(sid), [], "trace 成功后清理本轮 event")
     reset_trace(sid)
 
 
@@ -192,7 +193,6 @@ def test_trace_event_sidecar():
     trace_store.step("intent", intent="robot", margin=0.9)
     trace_store.node("ops.clarify", status="ok", out={"pick": "sop"})
     trace_store.note_behavior("retrieve_answer", {"hits": 2})
-    trace_store.end_turn()
 
     event_path = trace_store._path(sid, trace_store.EVENT_KIND)
     _assert_true(bool(event_path), "事件文件路径能取到")
@@ -200,7 +200,6 @@ def test_trace_event_sidecar():
         events = [json.loads(line) for line in f if line.strip()]
     kinds = [e.get("event") for e in events]
     _assert_eq(kinds[0], "begin", "事件流以 begin 开头")
-    _assert_eq(kinds[-1], "end", "事件流以 end 收尾")
     for needed in ("route", "step", "node", "behavior"):
         _assert_in(needed, kinds, "关键事件都已追加")
     for event in events:
@@ -209,6 +208,9 @@ def test_trace_event_sidecar():
     node_events = [e for e in events if e.get("event") == "node"]
     _assert_true(any(e.get("pick") == "sop" for e in node_events),
                  "节点事实进事件（进程崩溃后可复原）")
+
+    trace_store.end_turn()
+    _assert_eq(trace_store.events_of(sid), [], "trace 成功后本轮 event 已清理")
     _assert_eq(len([1 for line in open(trace_store._path(sid), encoding="utf-8")
                     if line.strip()]), 1, "主 trace 仍是一轮一条")
     reset_trace(sid)

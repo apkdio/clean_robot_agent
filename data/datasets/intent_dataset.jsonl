@@ -852,3 +852,4 @@
 {"text": "换路由器之后机器人连不上怎么办", "label": "robot", "source": "curated"}
 {"text": "抖音怎么保存别人的视频", "label": "other", "source": "hard_negative"}
 {"text": "微信怎么改群备注", "label": "other", "source": "hard_negative"}
+{"text": "售后电话呢？我记一下，到时候有问题找你们", "label": "robot", "source": "curated"}

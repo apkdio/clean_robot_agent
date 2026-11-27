@@ -560,9 +560,16 @@ def end_turn(aborted: bool = False, reply: str = "") -> None:
         turn.pop("_retrieved", None)
         turn.pop("span_stack", None)
         day = turn.get("_day") or ""
+        turn_index = turn.get("turn_index")
         turn.pop("_day", None)
-        sidecar._append(paths._path(sid, create=True, day=day), turn)
+        trace_written = sidecar._append(paths._path(sid, create=True, day=day),
+                                        turn, durable=True)
         _last[sid] = turn
+        if trace_written:
+            try:
+                sidecar.prune_turn_events(sid, day, turn_index)
+            except Exception:  # noqa: BLE001
+                pass
     except Exception:  # noqa: BLE001
         pass
 
