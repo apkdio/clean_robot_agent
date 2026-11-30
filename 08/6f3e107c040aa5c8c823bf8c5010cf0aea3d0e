@@ -1,0 +1,34 @@
+data/knowledge/不染一尘品牌介绍.txt
+  h_26b9a38f4942dd 22,26
+data/knowledge/不染一尘售后服务.txt
+  h_26b9a38f4942dd 129
+  s_40681318f5a20b::t_f3b1e85e1d2ee2 140
+  s_40681318f5a20b::t_9e20c87306d6f3 117
+  s_40681318f5a20b::t_4c3588be5967c7 128
+data/knowledge/不染一尘常见维修问题.txt
+  s_40681318f5a20b::t_aa7d4f0e2e7ca1 17
+data/knowledge/不染一尘机器人操作指南.txt
+  s_40681318f5a20b::t_4fa979e6d48d88 11
+  s_40681318f5a20b::t_b7ac69baa6141a 23-24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.52-trip",
+  "base_commit_sha": "086f3e107c040aa5c8c823bf8c5010cf0aea3d0e",
+  "prompts": {},
+  "humans": {
+    "h_26b9a38f4942dd": {
+      "author": "apkdio <apkdio@163.com>"
+    }
+  },
+  "sessions": {
+    "s_40681318f5a20b": {
+      "agent_id": {
+        "tool": "chengxiaobang",
+        "id": "s_p0tu8b8f9edg",
+        "model": "DeepSeek-V4.1-Flash"
+      },
+      "human_author": "apkdio <apkdio@163.com>"
+    }
+  }
+}
