@@ -1,0 +1,39 @@
+test_scripts/trace_report.py
+  s_40681318f5a20b::t_e07acda94c6a44 59-63
+test_scripts/unit/test_trace_split.py
+  s_40681318f5a20b::t_aacc135d7ff7d5 148-181
+  s_40681318f5a20b::t_25397a1a81ccd6 195-197
+data/knowledge/不染一尘机器人操作指南.txt
+  h_26b9a38f4942dd 18
+  s_40681318f5a20b::t_f34215d1d8c52a 112
+mapper/trace/write.py
+  s_40681318f5a20b::t_f784d2f9e5eba5 190-213
+service/agent.py
+  s_40681318f5a20b::t_f250b98fa934b8 467-469,471-480
+test_scripts/eval/test_behavior_tags.py
+  s_40681318f5a20b::t_f4a2d263053727 243-246
+data/knowledge/不染一尘售后服务.txt
+  h_26b9a38f4942dd 51,95
+  s_40681318f5a20b::t_2f2a44fa7e25a5 10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "505aea05772c7cbf51d86d3b378de113f413d59f",
+  "prompts": {},
+  "humans": {
+    "h_26b9a38f4942dd": {
+      "author": "apkdio <apkdio@163.com>"
+    }
+  },
+  "sessions": {
+    "s_40681318f5a20b": {
+      "agent_id": {
+        "tool": "chengxiaobang",
+        "id": "s_p0tu8b8f9edg",
+        "model": "DeepSeek-V4.1-Flash"
+      },
+      "human_author": null
+    }
+  }
+}
