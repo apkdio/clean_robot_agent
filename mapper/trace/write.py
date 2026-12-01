@@ -187,12 +187,30 @@ def _apply_step(turn: dict, name: str, fields: dict) -> None:
                                  "normalized": bool((rw.get("normalize") or {}).get("changed"))})
     elif name == "retrieve":
         turn["_retrieved"] = True
-        if fields.get("domain") is not None or fields.get("via") is not None:
-            turn["retrieval"]["domain"] = {"value": fields.get("domain"),
-                                           "via": fields.get("via")}
-            node("retrieve", out={"domain": fields.get("domain"),
-                                  "via": fields.get("via"),
-                                  "n": fields.get("n_chunks")})
+        retried = bool(fields.get("retried"))
+        if (fields.get("domain") is not None or fields.get("via") is not None
+                or retried):
+            domain = fields.get("domain")
+            via = fields.get("via")
+            if domain is not None or via is not None:
+                turn["retrieval"]["domain"] = {"value": domain, "via": via}
+            if retried:
+                target = next((n for n in reversed(turn["path"])
+                               if n.get("node") == "retrieve"), None)
+                if target is not None:
+                    target["out"] = target.get("out") or {}
+                    target["out"].update({"n": fields.get("n_chunks"),
+                                          "retried": True})
+                    if domain is not None or via is not None:
+                        target["out"].update({"domain": domain, "via": via})
+                else:
+                    node("retrieve", out={"domain": domain, "via": via,
+                                          "n": fields.get("n_chunks"),
+                                          "retried": True})
+            else:
+                node("retrieve", out={"domain": domain,
+                                      "via": via,
+                                      "n": fields.get("n_chunks")})
     elif name == "generate":
         turn["answer"]["model"] = fields.get("model")
         node("generate", out={"model": fields.get("model")})

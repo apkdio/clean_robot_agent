@@ -145,6 +145,40 @@ def test_turn_index_increments_and_resets():
         reset_trace(sid)
 
 
+def test_retry_updates_final_retrieval_facts():
+    """重检命中后，merge.final 和 retrieve.n 必须是最终值，不能停在首轮的 0。"""
+    sid = "tracetest-retry-final"
+    reset_trace(sid)
+    try:
+        trace_store.begin_turn(sid, "重检")
+        trace_store.retrieval(
+            passes=[{"pass": 1}],
+            merge={"dense_only": 0, "sparse_only": 0, "both": 0, "final": 0},
+            source="first")
+        trace_store.step("retrieve", domain="repair", via="top1", n_chunks=0)
+        trace_store.retrieval(
+            passes=[{"pass": 1}],
+            merge={"dense_only": 0, "sparse_only": 1, "both": 0, "final": 1},
+            source="retry",
+            retry={"rewrite_via": "rule", "first_n_chunks": 0, "n_chunks": 1})
+        trace_store.step("retrieve", retried=True, domain=None, via="no-domain",
+                         n_chunks=1)
+        trace_store.end_turn(reply="ok")
+        rec = read_last_turn(sid)
+    finally:
+        reset_trace(sid)
+
+    _assert_eq((rec.get("retrieval") or {}).get("merge", {}).get("final"), 1,
+               "重检后的 merge.final 是最终召回数")
+    _assert_eq((rec.get("retrieval") or {}).get("retry", {}).get("n_chunks"), 1,
+               "retry 保留重检召回数")
+    nodes = [n for n in (rec.get("path") or []) if n.get("node") == "retrieve"]
+    _assert_eq(len(nodes), 1, "重检更新原 retrieve 节点，不重复追加")
+    _assert_eq((nodes[0].get("out") or {}).get("n"), 1, "retrieve.n 更新为重检结果")
+    _assert_true((nodes[0].get("out") or {}).get("retried"), "retrieve 节点标记 retried")
+    _assert_eq((nodes[0].get("out") or {}).get("via"), "no-domain", "重检是全库原文检索")
+
+
 def test_trace_dir_isolation():
     root = trace_store._root_dir()
     _assert_true(os.path.abspath(root).startswith(os.path.abspath("temp/trace_test")),
@@ -158,7 +192,9 @@ TESTS = [test_facade_reexports_public_api,
          test_prune_events_only_target_turn_and_lock_degrades,
          test_sop_slots_and_intent_degraded_survive,
          test_sop_step_spans_match_flow,
-         test_turn_index_increments_and_resets, test_trace_dir_isolation]
+         test_turn_index_increments_and_resets,
+         test_retry_updates_final_retrieval_facts,
+         test_trace_dir_isolation]
 
 
 def run():

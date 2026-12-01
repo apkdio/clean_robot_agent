@@ -464,13 +464,20 @@ def _stage_retrieve(ctx: TurnContext) -> StageOutcome:
             and _rewrite_cfg().get("retry_with_origin", True)):
         logger.info("[Rewrite] no hit via %s, retry with origin over full KB: %s",
                     rewrite_via, ctx.q[:40])
-        ranked = hr.search_with_scores(ctx.q, filter=None)
+        retry_facts = {}
+        first_n_chunks = len(chunks)
+        ranked = hr.search_with_scores(ctx.q, filter=None, trace_out=retry_facts)
         chunks = [doc for doc, _score, _meta in ranked]
-        trace_store.retrieval(source="retry",
-                              retry={"rewrite_via": rewrite_via,
-                                     "n_chunks": len(chunks)})
-        trace_store.step("retrieve", retried=True, n_chunks=len(chunks),
-                         chunks=trace_store.chunk_brief(ranked))
+        # 重检是最终采用的结果：把 merge/passes 覆盖成重检事实，首轮数量留在 retry 里。
+        retry_facts.update(
+            source="retry",
+            domain={"value": None, "via": "no-domain"},
+            retry={"rewrite_via": rewrite_via,
+                   "first_n_chunks": first_n_chunks,
+                   "n_chunks": len(chunks)})
+        trace_store.retrieval(**retry_facts)
+        trace_store.step("retrieve", retried=True, domain=None, via="no-domain",
+                         n_chunks=len(chunks), chunks=trace_store.chunk_brief(ranked))
 
     trace_store.chunks(ranked)
     if chunks:

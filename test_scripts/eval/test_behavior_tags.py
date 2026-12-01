@@ -240,6 +240,10 @@ def test_trace_report_flags():
     _assert_in("aborted 未跑完", trace_report._flags({"aborted": True}), "未跑完的轮会被标出")
     _assert_in("0 召回/兜底", trace_report._flags({"tag": "no_answer_fallback", "path": []}),
                "兜底轮会被标出")
+    _assert_not_in("0 召回/兜底", trace_report._flags({
+        "path": [{"node": "retrieve", "out": {"n": 0}}],
+        "retrieval": {"retry": {"n_chunks": 1}}}),
+        "重检实际命中时不再误标 0 召回")
     _assert_in("慢 45s", trace_report._flags({"ms": {"total": 45000}}), "超时阈值会标「慢」")
     _assert_eq(trace_report._flags({}), [], "平轮不给标记")
     line = trace_report._turn_lines({"turn_index": 2, "query": "那这个多少钱", "tag": "chitchat",

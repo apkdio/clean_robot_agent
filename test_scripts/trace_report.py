@@ -56,6 +56,11 @@ def _flags(rec: dict) -> list:
     path = rec.get("path") or []
     retrieve = next((n for n in path if n.get("node") == "retrieve"), {})
     n_chunks = (retrieve.get("out") or {}).get("n")
+    ret = rec.get("retrieval") or {}
+    if n_chunks == 0:
+        retry_n = (ret.get("retry") or {}).get("n_chunks")
+        if isinstance(retry_n, int):
+            n_chunks = retry_n
     ms = rec.get("ms") or {}
     out = []
     if rec.get("aborted"):
@@ -66,7 +71,6 @@ def _flags(rec: dict) -> list:
         out.append("retry 重答")
     if n_chunks == 0 or rec.get("tag") == "no_answer_fallback":
         out.append("0 召回/兜底")
-    ret = rec.get("retrieval") or {}
     if (ret.get("twice_retrieval") or {}).get("active"):
         out.append("撤域二遍召回")
     if any((p.get("rerank") or {}).get("degraded") for p in ret.get("passes") or []):
