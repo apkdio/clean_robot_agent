@@ -24,3 +24,12 @@ operations:
   floor: 1.20            # 分数下限（0~2.5 量纲）；实测正确项最低 1.80、干扰项中位 1.30
   gap: 0.10              # 前两名分差小于它 → 判 ambiguous，问用户选 1/2
                          # 实测：28 条里只有 1 条（0.04）触发；知识类多候选分差 ≥0.79
+
+# 公共语义词表判别：精确命中优先；shadow 只记录，on 才使用混合结果
+match:
+  mode: "shadow"
+  floor: 0.62
+  # 可按 stage 覆盖；网点政策入口容易被“公司/品牌”类泛问蹭到，收到 0.70
+  stages:
+    "service_point:consult":
+      floor: 0.70

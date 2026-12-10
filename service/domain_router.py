@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from utils.config_tool import get_config
 from utils.log_tool import get_logger
+from service.hybrid_match import score_words
 
 logger = get_logger(name="domain_router")
 
@@ -39,13 +40,13 @@ def domain_scores(query: str) -> list:
     for name, words in (("brand", BRAND_WORDS), ("aftersales", AFTERSALES_WORDS),
                         ("repair", REPAIR_ROUTE_WORDS), ("maintain", MAINTAIN_WORDS),
                         ("operation", OPERATION_WORDS)):
-        hit = [w for w in words if w in query]
-        if hit:
-            scores[name] = float(sum(len(w) for w in hit))
-    buy = [w for w in BUY_WORDS if w in query]
-    consult = [w for w in CONSULT_WORDS if w in query]
+        value = score_words(query, words, stage="domain:%s" % name)
+        if value:
+            scores[name] = value
+    buy = score_words(query, BUY_WORDS, stage="domain:consulting:buy")
+    consult = score_words(query, CONSULT_WORDS, stage="domain:consulting:consult")
     if buy and consult:
-        scores["consulting"] = float(sum(len(w) for w in buy + consult))
+        scores["consulting"] = buy + consult
     return sorted(scores.items(), key=lambda kv: (-kv[1], _DOMAIN_ORDER.index(kv[0])))
 
 

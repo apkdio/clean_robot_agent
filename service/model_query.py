@@ -17,6 +17,7 @@ from utils.metadata_rules import format_model_line
 from service.metadata_query import extract_series, resolve_budget_range
 from utils.prompts_tool import render
 from service.model_catalog import find_models
+from service.hybrid_match import match as hybrid_match
 from utils.date_rules import parse_date, publish_int
 from config.word_dict_config import (
     BRAND_EVENT_WORDS,
@@ -93,7 +94,7 @@ def resolve_model_constraints(query: str, allow_llm: bool = True):
     """把 query 收敛成 (ModelQueryConstraints, kind)；allow_llm=False 只走规则。"""
     budget = parse_budget(query, allow_llm=allow_llm)
     publish = None
-    if not any(w in query for w in BRAND_EVENT_WORDS):
+    if not hybrid_match(query, BRAND_EVENT_WORDS, stage="model:brand_event"):
         publish = parse_publish(query, allow_llm=allow_llm)
     # 日期常是陪衬：没有预算、也没有发布/选型信号时不独立直出
     if publish and not budget and not DATE_SELECT_HINT_RE.search(query):
@@ -180,7 +181,7 @@ def has_model_ref(query: str) -> bool:
     """query 是否指向具体型号：指代词或直接出现的型号名。"""
     from config.word_dict_config import MODEL_REF_WORDS
 
-    if any(w in query for w in MODEL_REF_WORDS):
+    if hybrid_match(query, MODEL_REF_WORDS, stage="model:ref"):
         return True
     try:
         from service.model_catalog import model_name_in_query
@@ -194,9 +195,10 @@ def is_model_detail_query(query: str) -> bool:
     """型号详情/对比入口：强触发词，或咨询词 + 具体型号指代。"""
     from config.word_dict_config import MODEL_CONSULT_WORDS, MODEL_QUERY_WORDS
 
-    if any(w in query for w in MODEL_QUERY_WORDS):
+    if hybrid_match(query, MODEL_QUERY_WORDS, stage="model:detail"):
         return True
-    return any(w in query for w in MODEL_CONSULT_WORDS) and has_model_ref(query)
+    return (hybrid_match(query, MODEL_CONSULT_WORDS, stage="model:consult")
+            and has_model_ref(query))
 
 
 def is_model_catalog_intent(query: str) -> bool:
@@ -204,7 +206,7 @@ def is_model_catalog_intent(query: str) -> bool:
     from config.word_dict_config import MODEL_LIST_WORDS
 
     words = tuple(MODEL_LIST_WORDS) + ("哪几款", "有哪些")
-    return any(w in query for w in words) or bool(MODEL_LIST_RE.search(query or ""))
+    return hybrid_match(query, words, stage="model:catalog") or bool(MODEL_LIST_RE.search(query or ""))
 
 
 def resolve_model_query(query: str):

@@ -396,9 +396,10 @@ def _stage_intent_exit(ctx: TurnContext) -> StageOutcome:
     """other 拒答 / casual 闲聊出口。"""
     if ctx.intent == "other":
         from config.word_dict_config import REPAIR_STRONG_WORDS
+        from service.hybrid_match import match as hybrid_match
         from service.sops import match_sop
 
-        if any(w in ctx.q for w in REPAIR_STRONG_WORDS):
+        if hybrid_match(ctx.q, REPAIR_STRONG_WORDS, stage="agent:repair_strong"):
             sop_id = match_sop(ctx.q)
             if sop_id == "repair":
                 reply = _enter_sop_result(ctx.session_id, sop_id, ctx.q,

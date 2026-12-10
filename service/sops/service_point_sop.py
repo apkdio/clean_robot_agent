@@ -6,6 +6,7 @@
 import re
 
 from config.word_dict_config import SERVICE_POINT_CONSULT_WORDS, SERVICE_POINT_WORDS
+from service.hybrid_match import match as hybrid_match
 from service.sops.base import register
 from utils.dto.sop import ExtractResult
 from utils.log_tool import get_logger
@@ -14,7 +15,7 @@ logger = get_logger(name="sops_service_point")
 
 
 def _is_consult(query: str) -> bool:
-    return any(w in query for w in SERVICE_POINT_CONSULT_WORDS)
+    return hybrid_match(query, SERVICE_POINT_CONSULT_WORDS, stage="service_point:consult")
 
 
 def _choice_prompt(candidates: list) -> str:

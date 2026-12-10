@@ -12,6 +12,7 @@ from utils.dto.sop import ExtractResult, SopStepResult
 from utils.log_tool import get_logger
 from utils.prompts_tool import render
 from service.safety import with_safety_hint
+from service.hybrid_match import match as hybrid_match
 from mapper.state_store import StateStore
 from config.word_dict_config import (
     AFTERSALES_WORDS,BUY_WORDS, CONSULT_WORDS, BRAND_WORDS,
@@ -42,19 +43,19 @@ def is_consulting(query: str) -> bool:
     """判断是否是「选购咨询」（选购要注意什么），而非「选购动作」（我要买）。
     需要同时命中两个词表才能判True
     """
-    has_buy = any(w in query for w in BUY_WORDS)
-    has_consult = any(w in query for w in CONSULT_WORDS)
+    has_buy = hybrid_match(query, BUY_WORDS, stage="sops:consulting:buy")
+    has_consult = hybrid_match(query, CONSULT_WORDS, stage="sops:consulting:consult")
     return has_buy and has_consult
 
 
 def is_aftersales(query: str) -> bool:
     """判断是否是「售后咨询」（保修/售后/退换货），而非「选购咨询」。"""
-    return any(w in query for w in AFTERSALES_WORDS)
+    return hybrid_match(query, AFTERSALES_WORDS, stage="sops:aftersales")
 
 
 def is_brand(query: str) -> bool:
     """判断是否是「品牌咨询」（为什么买/优势/介绍），而非「选购动作」。"""
-    return any(w in query for w in BRAND_WORDS)
+    return hybrid_match(query, BRAND_WORDS, stage="sops:brand")
 
 
 def _def_ver(sop: dict) -> str:
@@ -330,7 +331,7 @@ def match_sop(query: str, sop_id: str = None, log: bool = True):
     for sid, sop in SOPS.items():
         if sop_id and sid != sop_id:
             continue
-        if not any(kw in query for kw in sop.get("trigger", [])):
+        if not hybrid_match(query, sop.get("trigger", []), stage="sop:%s" % sid):
             continue
         if any(g["check"](query) for g in sop.get("guards", [])):
             continue
@@ -370,16 +371,17 @@ def sop_needs_enter_confirm(sop_id: str, query: str = None) -> bool:
         return False
     # 强触发词 = 全部命中词 - 弱触发词
     strong = [w for w in sop.get("trigger", []) if w not in weak]
-    if any(w in query for w in strong):
+    if hybrid_match(query, strong, stage="sop:%s:strong" % sop_id):
         return False
-    return any(w in query for w in weak)
+    return hybrid_match(query, weak, stage="sop:%s:weak" % sop_id)
 
 
 def sop_has_strong_trigger(sop_id: str, query: str) -> bool:
     """命中强触发词（不是只用弱词表命中的泛问）；用于打分加分与拒绝后的放行。"""
     sop = SOPS.get(sop_id) or {}
     weak = set(sop.get("weak_trigger") or [])
-    return any(w in query for w in sop.get("trigger", []) if w not in weak)
+    return hybrid_match(query, [w for w in sop.get("trigger", []) if w not in weak],
+                        stage="sop:%s:strong" % sop_id)
 
 
 def enter_confirm_text(sop_id: str) -> str:

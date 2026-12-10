@@ -18,6 +18,7 @@ from config.word_dict_config import (
     REL_SUPER,
 )
 from service.model_catalog import RELATIVE_SPEC, filter_by_relative
+from service.hybrid_match import match as hybrid_match
 from mapper.context_store import get_last_models, set_last_models
 from utils.metadata_rules import format_models
 from service.metadata_query import enumerate_models
@@ -87,11 +88,11 @@ def handle_followup(session_id: str, query: str):
     以上一轮展示过的边界为门槛，在全库取越过边界、最接近边界的几款。
     """
     # 最近发布类：全局检索（不依赖上一轮上下文）
-    latest_hit = any(w in query for w in LATEST_WORDS)
+    latest_hit = hybrid_match(query, LATEST_WORDS, stage="followup:latest")
     vague_recent = (
             "最近" in query
             and not re.search(r"最近(?:半|几|[0-9一二两三四五六七八九十]|个?[月年周天])", query)
-            and any(w in query for w in RECENT_VAGUE_WORDS)
+            and hybrid_match(query, RECENT_VAGUE_WORDS, stage="followup:recent")
     )
     if latest_hit or vague_recent:
         models = _search_global("publish_date", True, "publish_date")[:5]

@@ -10,6 +10,7 @@
 - **query 入口归一化**：进链路先做纯规则清洗（标点、空格、全半角、同义词映射如「扫托→扫拖」，也兼容型号名不带空格的写法「云顶X2」）；清洗后的文本用于**硬规则（注入/危险/退出/「0」）**、SOP 触发、操作判别、域路由与检索，**判到领域外或低置信闲聊时会拿原文再判一次**，两遍里任一遍判域内就按域内走（宁可多检索一轮，也不误拒答）；原文仍用于生成与对话记录，整条链路可用开关一键关闭
 - **结构化查询**：识别"预算 1000 以内""净白 S 系列"等约束，通过 Chroma metadata 过滤精确枚举预算内/系列内产品；支持"云顶 X2 多少钱"等型号属性精准查询；型号名**精确优先**（问"P2"不会连带返回 P2 Lite / P2 Pro，系列名仍可多命中）；上一轮答复提到的型号会写入 `last_models`，「这两款 / 分别介绍 / 这两款的价格」优先绑定该状态，不靠拼接上一轮用户问题；「适合宠物家庭」等受控标签可直接参与筛选，LDS 等参数条件暂不在 SOP 外直出，先走 RAG/SOP，等 LLM 规格预填方案
 - **操作判别与澄清**：用关键句 + 稠密/BM25 双路召回给 6 类操作（追问 / 型号 / 网点 / SOP / 型号筛选 / 知识问答）打分，先过分数阈值、再看词表命中；前两名分差过近时问用户选 1/2，按选择重放原问题
+- **公共语义词表判别**：各 stage 的 `any(w in query for w in words)` 统一走 `service/hybrid_match.py`：精确命中优先，未命中时用同一套词表做稠密 + BM25 混合召回；混合能力不可用时自动降级为精确匹配。默认 `shadow` 只记录不改行为，`agent.yaml` 的 `match.mode` 切到 `on` 才启用语义命中
 - **工具调用**：LLM function calling，内置日期/预算/故障分类/型号提取/售后网点五个单次抽取 schema，支持"最近半年""一千来块"等口语化结构化提取；预算同时识别"2000吧"这类语气词尾音
 - **多轮 SOP 引导**：选购推荐、故障排查等场景按标准流程多轮引导，进入时给开场提示；**SOP 触发入口默认先问一句是否要走引导**（进入确认门，SOP 自己声明 `enter_confirm`，默认 `always`；网点查询同样先问），流程内说退出也要先确认（退出确认门）；型号查询在直出失败后进入 `model_query` 补槽属于确定性续接；**拒绝引导后会在答案前补一句「之后怎么再进」**（举的是强触发说法）；**同一轮刚拒绝时先按原问题作答，强触发也不能反向重进**；同会话拒绝过该 SOP 后，泛问不再问门、强触发仍可直接进；支持追问（比较新/更便宜/最贵）与最近发布查询；**「重新回答」按上一轮出口决定重算**——上一轮是 SOP 收尾轮就重开该流程（重开同样先过确认门），SOP 中途不给重发；重答按**覆盖上一轮**处理，同一句不会在历史里落两遍、也不留两版回答。槽位收口语短答（预算「800」按上限、宠物「不」/「没」算没有）；筛出 0 款时给"预算内暂时没有 + 下一步"的成品话术，**不点型号与价格**（型号与价格只允许来自知识库原文）
 - **售后网点定位**：识别"最近的售后网点"等查询，通过 geonamescache 离线解析城市经纬度 + Haversine 距离排序返回最近网点；解析顺序是 **query 规则 → LLM 抽城市 → 进入网点 SOP 问城市**，不再使用浏览器定位（"离杭州最近"直接按杭州算；"离我最近"由 SOP 问城市），重名城市（如"洛阳"）多轮消歧（走 SOP 状态机：先问城市，重名再问一次序号）；当前网点清单覆盖大陆 31 个省级行政区（40 个网点），数量/覆盖类问题走知识库问答，位置查询走网点 SOP
@@ -120,6 +121,7 @@ clean_robot_agent/
 │   │   ├── test_retrieval.py    # 检索链路（域路由/分词/过滤/RRF/阈值/精排/条目切分）
 │   │   ├── test_agent_guards.py # Agent 前置防护（情绪/注入/危险/退出意图/域外拒答门）
 │   │   ├── test_operations.py   # 操作判别器（注册表形状/入口判据/三态出口/打分与三段过滤）
+│   │   ├── test_hybrid_match.py # 公共词表判别（精确优先/shadow/on/降级）
 │   │   ├── test_pending_store.py # 澄清状态存储（业务 id 隔离 / 重试 / 过期 / 重建）
 │   │   ├── test_query_normalizer.py # query 入口归一化（标点/空格/全半角/同义词/幂等）
 │   │   ├── test_hot_ingest.py   # 知识库热更新（增量同步的删除/重入语义）
@@ -137,6 +139,7 @@ clean_robot_agent/
 │       ├── test_retrieval_eval.py  # 检索质量评测（hit@k/MRR；评测集 data/eval/retrieval）
 │       ├── test_context_eval.py    # 多轮行为评测（按 trace 的 branch 判出口行为；评测集 data/eval/context）
 │       ├── test_sop_eval.py        # SOP 行为轨（槽位 / flow / 重试；纯确定性，不依赖模型）
+│       ├── test_match_eval.py      # 公共词表判别轨（精确/负例硬门禁，语义召回先出报表；评测集 data/eval/match）
 │       └── test_intent_eval.py     # 意图分类评测（留出集；口径见 data/datasets/README.md）
 ├── intent_classifier_training/  # 意图分类模型训练工具
 │   ├── build_intent_dataset.py  # 数据集构建（从知识库抽取 + 规则改写）
@@ -172,6 +175,7 @@ clean_robot_agent/
 | `service/session_service.py` | 会话上下文门面：session_id 校验、列表、历史消息、删除与失败轮回滚 |
 | `service/status_service.py` | 运行状态门面：当前 RAG 模式、展示标签与模型名 |
 | `service/operations.py` | 操作判别器：把"这一轮算哪个操作"（追问 / 型号详情 / 售后网点 / SOP 触发 / 型号筛选）从编排的 if 链里抽出来，变成可断言、可留痕的一次判定。6 个操作各配一组**关键句**，用稠密 + BM25 双路打分，主链路按**三段过滤**派发：分数过 `floor` → 词表/结构判据命中 → 前两名分差小于 `gap` 时问用户选哪个；判定与分数落 trace 的 `route.ops` |
+| `service/hybrid_match.py` | 公共词表判别：精确命中优先；精确未中时用同一套词表做稠密 + BM25 混合召回，混合不可用自动降级精确匹配；`shadow/on/off` 与 stage 阈值由 `agent.yaml` 的 `match` 控制 |
 | `service/intent_router.py` | 意图分类：本地分类头（bge-m3 + Linear）判 robot/casual/other/unknown |
 | `utils/query_normalizer.py` | query 入口归一化（纯规则、幂等）：标点 / 空格 / 全半角 / 同义词映射 |
 | `service/hybrid_retriever.py` | 召回编排：dense + sparse → RRF 融合 → 精排 →（域内 top1 不过阈值时）撤域过滤二次全库召回 + 两池限额合并 → 截断 |
@@ -464,6 +468,7 @@ python intent_classifier_training/train_intent_classifier.py
 | `context.yaml` | `intent.low_conf_margin`（低置信降级阈值，0 关闭）、`intent.high_conf_margin`（安全告警窗口内的放行阀，0 关闭）、`context.topic_window`（回看多少条会话记录判定话题与安全告警）、`context.safety_carry_max`（同一告警最多硬承接几次，0 关闭；澄清/SOP 软提醒不计入）、`context.rewrite.*`（改写开关/模式/选轮相似度阈值） |
 | `redis.yaml` | `host`/`port`/`password`（Redis 连接）、`sop_ttl`（SOP 会话过期）、`clarify_ttl`（澄清状态过期：SOP 进入/退出确认 / 操作澄清共用，**须 ≥ `sop_ttl`**）、`lock_ttl`（锁过期） |
 | `agent.yaml` 的 `operations` | 操作判别打分：`scoring`（`off` 不算分 / `shadow` 只记分不改派发 / `on` 按分派发，默认 on）、`floor`（分数下限，默认 1.20）、`gap`（前两名分差小于它 → 问用户选哪个，默认 0.10） |
+| `agent.yaml` 的 `match` | 公共词表判别：`mode`（`off` 只用精确匹配 / `shadow` 只记录语义命中 / `on` 才采用混合结果，默认 shadow）、`floor`（混合分阈值，默认 0.62）、`stages`（按 stage 覆盖 mode/floor） |
 
 ## 问答流程
 

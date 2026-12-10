@@ -15,6 +15,7 @@ from config.word_dict_config import (
 from mapper import pending_store
 from mapper import trace_store
 from service.clarify_service import match_op_choice, register_clarify_handler
+from service.hybrid_match import match as hybrid_match
 from utils.dto.clarify import ClarifyResult
 from utils.log_tool import get_logger
 from service.safety import with_safety_hint
@@ -33,9 +34,9 @@ def _p_followup(query: str) -> bool:
     """命中追问触发词（要不要取上一轮推荐，由执行体判断）。"""
     from config.word_dict_config import (LATEST_WORDS, RECENT_VAGUE_WORDS, CHEAPER_WORDS,
                                          PRICIER_WORDS, NEWER_WORDS, OLDER_WORDS)
-    words = LATEST_WORDS + RECENT_VAGUE_WORDS + CHEAPER_WORDS + PRICIER_WORDS + NEWER_WORDS + OLDER_WORDS
-    return any(w in query for w in words) or any(
-        w in query for w in ("最贵", "最便宜", "价格最高", "价格最低"))
+    words = (LATEST_WORDS + RECENT_VAGUE_WORDS + CHEAPER_WORDS + PRICIER_WORDS
+             + NEWER_WORDS + OLDER_WORDS + ["最贵", "最便宜", "价格最高", "价格最低"])
+    return hybrid_match(query, words, stage="ops:followup")
 
 
 def _p_model(query: str) -> bool:

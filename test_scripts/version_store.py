@@ -27,12 +27,13 @@ EVALS_REL = "data/versions/evals"
 SNAPSHOT_REL = "data/versions/exports"
 REGISTRY_SCHEMA = 1
 
-TRACKS = ("retrieval", "intent", "sop", "context")
-ACTIVE_TRACKS = ("retrieval", "intent", "sop")
+TRACKS = ("retrieval", "intent", "sop", "match", "context")
+ACTIVE_TRACKS = ("retrieval", "intent", "sop", "match")
 EVAL_PATHS = {
     "retrieval": "data/eval/retrieval/golden.jsonl",
     "intent": "data/eval/intent/golden.jsonl",
     "sop": "data/eval/sop/golden.jsonl",
+    "match": "data/eval/match/golden.jsonl",
     "context": "data/eval/context/golden.jsonl",
 }
 _CONFIG_FILES = ("config/rag.yaml", "config/chroma.yaml", "config/agent.yaml",
@@ -156,7 +157,9 @@ def _config_meta() -> dict:
     pairs = [(rel, _sha256(_abs(rel))) for rel in _CONFIG_FILES if os.path.isfile(_abs(rel))]
     try:
         rag = load_config("rag") or {}
-        ops = (load_config("agent") or {}).get("operations") or {}
+        agent = load_config("agent") or {}
+        ops = agent.get("operations") or {}
+        match = agent.get("match") or {}
         key = {"retrieval.score_threshold": rag["retrieval"]["score_threshold"],
                "retrieval.final_top_k": rag["retrieval"]["final_top_k"],
                "retrieval.domain_margin": rag["retrieval"].get("domain_margin", 0),
@@ -166,7 +169,10 @@ def _config_meta() -> dict:
                "chunk.chunk_size": rag["chunk"]["chunk_size"],
                "operations.scoring": ops.get("scoring"),
                "operations.floor": ops.get("floor"),
-               "operations.gap": ops.get("gap")}
+               "operations.gap": ops.get("gap"),
+               "match.mode": match.get("mode"),
+               "match.floor": match.get("floor"),
+               "match.stages": match.get("stages")}
     except Exception:  # noqa: BLE001
         key = {}
     return {"files": [p for p, _ in pairs], "fingerprint": _pairs_digest(pairs),
@@ -716,7 +722,8 @@ def check(strict: bool = False) -> list:
             issues.append("%s 同时有多个 active：%s" % (track, ", ".join(keys)))
 
     # 基线 pinned 必须指向账本里真实存在的版本
-    baseline_paths = ["data/eval/retrieval/baseline.json", "data/eval/intent/baseline.json"]
+    baseline_paths = ["data/eval/retrieval/baseline.json", "data/eval/intent/baseline.json",
+                      "data/eval/match/baseline.json"]
     baseline_paths += glob.glob("data/eval/context/archive/*/baseline.json")
     for rel in baseline_paths:
         path = _abs(rel)
