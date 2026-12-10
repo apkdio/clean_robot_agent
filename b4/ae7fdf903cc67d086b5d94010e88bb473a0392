@@ -1,0 +1,85 @@
+config/agent_template.yaml
+  s_40681318f5a20b::t_673dcd4f2afe72 32-35
+  s_40681318f5a20b::t_2c468276e9670c 26-31
+service/sops/service_point_sop.py
+  s_40681318f5a20b::t_1f4bc6b6c580e4 9
+  s_40681318f5a20b::t_9b8f52d64c44f3 18
+service/domain_router.py
+  s_40681318f5a20b::t_8007b10a5c66e7 9
+  s_40681318f5a20b::t_19bd96d7a25121 43-47,49
+service/hybrid_match.py
+  s_40681318f5a20b::t_ea63fe75760a26 1-168,188-191
+  s_40681318f5a20b::t_f77859791a2b73 169-187
+README.md
+  s_40681318f5a20b::t_ca7c5fc3703997 13
+  s_40681318f5a20b::t_c11abada3210ae 178
+  s_321753db235424::t_1b6ef341967b9d 142
+  s_40681318f5a20b::t_c938e76205bd08 124
+  s_40681318f5a20b::t_e1a7f0d57b7cf6 471
+test_scripts/eval/match_stages.py
+  s_321753db235424::t_3633cba06a61a8 1-80
+test_scripts/version_store.py
+  s_321753db235424::t_463217fb6971a5 725-726
+  s_321753db235424::t_bf69f2823b9c6c 160-162,172-175
+  s_321753db235424::t_866712bea588e8 30-31,36
+test_scripts/run_tests.py
+  s_321753db235424::t_41afa4be72f88b 21,30
+  s_321753db235424::t_30827f654929a3 100
+  s_321753db235424::t_df3b474e54d3ad 1
+service/followup.py
+  s_40681318f5a20b::t_732833f3703466 91,95
+  s_40681318f5a20b::t_73bc539b232ade 21
+service/model_query.py
+  s_40681318f5a20b::t_51efcf9219316b 184
+  s_40681318f5a20b::t_5a75155f80cb11 97
+  s_40681318f5a20b::t_6b028aaabf7ace 209
+  s_40681318f5a20b::t_aa3739403a754c 20
+  s_40681318f5a20b::t_c4ff02283fd8f3 198,200-201
+service/sops/base.py
+  s_40681318f5a20b::t_fc76e5143929c2 15
+  s_40681318f5a20b::t_c7d2f71e617243 334
+service/agent.py
+  s_40681318f5a20b::t_837bdacf53347c 399,402
+test_scripts/unit/test_hybrid_match.py
+  s_40681318f5a20b::t_45f42345bc94f5 84-85
+  s_40681318f5a20b::t_aef6e5d98ed13b 1-67,80-83,86-95
+  s_40681318f5a20b::t_a97944237ee731 68-79
+service/operations.py
+  s_40681318f5a20b::t_6dea1466649dc2 18
+  s_40681318f5a20b::t_94d24993dc4278 37-39
+test_scripts/eval/test_match_eval.py
+  s_321753db235424::t_7fb333747115c5 15
+  s_321753db235424::t_b608d9a5e8fafd 72-128
+  s_321753db235424::t_a579c33f692472 29-30
+  s_321753db235424::t_d7ba8ce265ced7 1-14,16-28,31-71,129-163,165-184,188-205,222-227
+  s_321753db235424::t_c6a9c351b5a261 164,185-187,206-221
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "b4ae7fdf903cc67d086b5d94010e88bb473a0392",
+  "prompts": {},
+  "humans": {
+    "h_26b9a38f4942dd": {
+      "author": "apkdio <apkdio@163.com>"
+    }
+  },
+  "sessions": {
+    "s_321753db235424": {
+      "agent_id": {
+        "tool": "chengxiaobang",
+        "id": "s_vqwohz01c4pd",
+        "model": "DeepSeek-V4.1-Flash"
+      },
+      "human_author": "apkdio <apkdio@163.com>"
+    },
+    "s_40681318f5a20b": {
+      "agent_id": {
+        "tool": "chengxiaobang",
+        "id": "s_p0tu8b8f9edg",
+        "model": "DeepSeek-V4.1-Flash"
+      },
+      "human_author": "apkdio <apkdio@163.com>"
+    }
+  }
+}
