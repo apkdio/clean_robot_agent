@@ -1,0 +1,36 @@
+test_scripts/unit/test_webapp_routes.py
+  s_40681318f5a20b::t_606e8ed4511988 214-246
+  s_40681318f5a20b::t_2cdc1d798cc2eb 257
+service/chat_service.py
+  s_40681318f5a20b::t_bd65b6e4ae183d 125-130
+test_scripts/unit/test_context.py
+  s_40681318f5a20b::t_dec2c09f89f413 222
+  s_40681318f5a20b::t_e93c516089ec5c 67-83
+test_scripts/unit/test_chat_service.py
+  s_40681318f5a20b::t_d978870f9dcd0f 156-182,190
+mapper/context_store.py
+  s_40681318f5a20b::t_1693dba5fcdc60 258-305
+webapp/app.py
+  s_40681318f5a20b::t_ac7aa7e0f6d77b 201,205,217-219
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "ddd7499b07630c298575d88d28e178b08632ac3e",
+  "prompts": {},
+  "humans": {
+    "h_26b9a38f4942dd": {
+      "author": "apkdio <apkdio@163.com>"
+    }
+  },
+  "sessions": {
+    "s_40681318f5a20b": {
+      "agent_id": {
+        "tool": "chengxiaobang",
+        "id": "s_p0tu8b8f9edg",
+        "model": "DeepSeek-V4.1-Flash"
+      },
+      "human_author": "apkdio <apkdio@163.com>"
+    }
+  }
+}
