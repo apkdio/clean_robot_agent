@@ -36,7 +36,6 @@ from service.session_service import (
     normalize_session_id,
     recent_messages,
     remove_session as remove_session_record,
-    rollback_last_user,
 )
 from service.status_service import agent_display_config
 from utils.dto.feedback import FeedbackRequest
@@ -199,11 +198,11 @@ def chat_stream():
     logger.info(f"[Stream] query: {query[:60]}... session={session_id}")
 
     def generate():
-        completed = False
+        events = stream_turn(chat_request, ask_stream_func=ask_stream)
         try:
             import json
 
-            for event in stream_turn(chat_request, ask_stream_func=ask_stream):
+            for event in events:
                 if event.kind == "delta":
                     yield f"data: {json.dumps(event.text, ensure_ascii=False)}\n\n"
                 elif event.kind == "error":
@@ -214,15 +213,10 @@ def chat_stream():
                     yield f"event: meta\ndata: {json.dumps(event.meta, ensure_ascii=False)}\n\n"
                 elif event.kind == "done":
                     yield "data: [DONE]\n\n"
-            completed = True
         finally:
-            # 客户端断连（GeneratorExit，BaseException 捕不住上面的 except）与
-            # 停止同一语义：回滚这轮的 user 消息，不留「问了没答」的上下文残局
-            if not completed:
-                try:
-                    rollback_last_user(session_id)
-                except Exception as e:  # noqa: BLE001
-                    logger.warning(f"[Stream] rollback on disconnect failed: {e}")
+            # 回滚归 stream_turn（异常 / 停止 / 断连统一在那里收尾）。这里显式
+            # close，确保客户端断连时内层 finally 立即执行且只执行一次。
+            events.close()
             release_turn_lock(session_id)
             clear_stop(session_id)
 

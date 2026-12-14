@@ -211,6 +211,39 @@ def test_knowledge_route_examples():
         wa.ingest_uploaded_file = saved_ingest
 
 
+def test_stream_disconnect_rolls_back_current_turn_only():
+    """断连只回滚当前未完成轮，不能把上一轮完整问答一起删掉。"""
+    import webapp.app as wa
+    from mapper.context_store import append_message, delete_session, get_recent
+
+    sid = "cccccccc-1111-2222-3333-444444444444"
+    delete_session(sid)
+    append_message(sid, "user", "上一轮问题")
+    append_message(sid, "assistant", "上一轮回答")
+    saved = wa.ask_stream
+
+    def fake_ask(request, stop_check=None):  # noqa: ARG001
+        append_message(request.session_id, "user", request.query)
+        yield "本轮开头"
+        yield "本轮继续"
+
+    wa.ask_stream = fake_ask
+    try:
+        c = _client()
+        r = c.post("/api/chat/stream",
+                   json={"query": "本轮问题", "session_id": sid}, buffered=False)
+        _assert_eq(r.status_code, 200, "流式回答建立成功")
+        _assert_in(b"data:", next(r.response), "先读到本轮第一个片段")
+        r.close()   # 模拟客户端断连，关闭外层生成器
+
+        roles = [(m.get("role"), m.get("content")) for m in get_recent(sid, n=1000)]
+        _assert_eq(roles, [("user", "上一轮问题"), ("assistant", "上一轮回答")],
+                   "只回滚本轮，上一轮完整问答保留")
+    finally:
+        wa.ask_stream = saved
+        delete_session(sid)
+
+
 TESTS = [
     test_index_and_config,
     test_sessions_list_and_invalid_sid,
@@ -221,6 +254,7 @@ TESTS = [
     test_feedback_anchor_example,
     test_knowledge_route_examples,
     test_stream_error_rolls_back_user_message,
+    test_stream_disconnect_rolls_back_current_turn_only,
 ]
 
 

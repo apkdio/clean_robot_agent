@@ -153,6 +153,33 @@ def test_stream_turn_stopped_rolls_back_user():
         delete_session(sid)
 
 
+def test_stream_turn_repairs_orphan_before_new_turn():
+    """新轮开始前清掉上一轮崩溃留下的孤儿 user，再正常落本轮。"""
+    from mapper.context_store import append_message
+
+    sid = "11111111-2222-3333-4444-555566667782"
+    delete_session(sid)
+    append_message(sid, "user", "上一轮问题")
+    append_message(sid, "assistant", "上一轮回答")
+    append_message(sid, "user", "崩溃留下的孤儿")
+
+    def fake_ask(request, *_args, **_kwargs):
+        append_message(request.session_id, "user", request.query)
+        yield "本轮回答"
+
+    try:
+        events = list(cs.stream_turn(ChatRequest("本轮问题", sid),
+                                     ask_stream_func=fake_ask))
+        _assert_eq([e.kind for e in events], ["delta", "meta", "done"],
+                   "孤儿清理后本轮事件契约不变")
+        roles = [(m.get("role"), m.get("content")) for m in get_recent(sid, n=100)]
+        _assert_eq(roles, [("user", "上一轮问题"), ("assistant", "上一轮回答"),
+                           ("user", "本轮问题"), ("assistant", "本轮回答")],
+                   "孤儿被清掉，完整轮次保留")
+    finally:
+        delete_session(sid)
+
+
 TESTS = [
     test_stop_flags_expire_in_local_mode,
     test_stream_turn_accepts_chat_request,
@@ -160,6 +187,7 @@ TESTS = [
     test_stream_turn_error_rolls_back_user,
     test_stream_turn_stopped_rolls_back_user,
     test_stream_turn_clears_stop_after_finish,
+    test_stream_turn_repairs_orphan_before_new_turn,
 ]
 
 

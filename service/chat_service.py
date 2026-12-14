@@ -122,6 +122,13 @@ def stream_turn(request: ChatRequest, ask_stream_func=None) -> Iterator[TurnEven
     completed = False
     stopped = False
     try:
+        # 上一轮若在 user 落盘后、assistant 落盘前被进程杀掉，会留下尾部孤儿；
+        # 新轮开始前清掉，避免它进入本轮历史。清理失败不影响正常回答。
+        from mapper.context_store import repair_orphan_user
+        repair_orphan_user(sid)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[ChatService] repair orphan user failed: %s", e)
+    try:
         try:
             for chunk in ask_stream_func(req, stop_check=probe):
                 if probe():

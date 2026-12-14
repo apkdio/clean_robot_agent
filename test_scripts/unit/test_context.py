@@ -64,6 +64,23 @@ def test_recent_from_file():
     ctx.delete_session(sid)
 
 
+def test_repair_orphan_user_tail():
+    """进程中断留下的尾部 user 被清理，之前的完整轮次保留。"""
+    sid = _new_sid()
+    ctx.append_message(sid, "user", "上一轮问题")
+    ctx.append_message(sid, "assistant", "上一轮回答")
+    ctx.append_message(sid, "user", "崩溃前的问题")
+    ctx.append_message(sid, "user", "崩溃后残留的问题")
+
+    removed = ctx.repair_orphan_user(sid)
+    _assert_eq(removed, 2, "尾部两条未配对 user 都清理")
+    _assert_eq([(m.get("role"), m.get("content")) for m in ctx.get_recent(sid, n=100)],
+               [("user", "上一轮问题"), ("assistant", "上一轮回答")],
+               "保留上一轮完整问答")
+    _assert_eq(ctx.repair_orphan_user(sid), 0, "没有孤儿时是幂等的")
+    ctx.delete_session(sid)
+
+
 # ──────────────────────────────────────────────────────────────
 # 2. meta：推荐结果 / 会话标题
 # ──────────────────────────────────────────────────────────────
@@ -202,6 +219,7 @@ TESTS = [
     test_append_and_recent,
     test_recent_truncation,
     test_recent_from_file,
+    test_repair_orphan_user_tail,
     test_last_models_roundtrip,
     test_session_title_roundtrip,
     test_meta_io_failures_are_degraded,

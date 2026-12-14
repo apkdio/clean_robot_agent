@@ -255,6 +255,54 @@ def rollback_last_user_message(session_id: str):
         pass
 
 
+def repair_orphan_user(session_id: str) -> int:
+    """清理文件末尾未配对的 user 消息（进程中断留下的孤儿）。
+
+    只处理「最后一条有效消息是 user」的尾部连续 user；中间历史和之前的完整
+    轮次不动。正常生成结束后一定有 assistant；因此尾部 user 只可能来自
+    停止/异常回滚失败，或进程在 user 落盘后、assistant 落盘前被杀。
+    返回删除条数；读失败或没有孤儿返回 0。
+    """
+    fp = _file_path(session_id)
+    if not os.path.exists(fp):
+        return 0
+    try:
+        with open(fp, encoding="utf-8") as f:
+            raw_lines = f.readlines()
+    except OSError:
+        return 0
+
+    parsed = []
+    for raw in raw_lines:
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            parsed.append((line, json.loads(line)))
+        except json.JSONDecodeError:
+            continue
+
+    cut = len(parsed)
+    while cut and parsed[cut - 1][1].get("role") == "user":
+        cut -= 1
+    removed = len(parsed) - cut
+    if not removed:
+        return 0
+
+    try:
+        tmp = fp + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.writelines(line + "\n" for line, _msg in parsed[:cut])
+        os.replace(tmp, fp)
+    except OSError as e:
+        logger.warning("[Context] repair orphan user failed: %s (%s)", fp, e)
+        return 0
+
+    _cache.pop(session_id, None)
+    logger.warning("[Context] removed %d orphan user message(s): %s", removed, session_id)
+    return removed
+
+
 def get_recent(session_id: str, n: int = None) -> list:
     """取最近 n 条消息（默认 6 轮 = 12 条）。
 
