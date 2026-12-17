@@ -141,6 +141,7 @@ def begin_turn(session_id: str, query: str, retry: bool = None) -> None:
             "sop": {},
             "sop_gate": {},
             "answer": {},
+            "model_price": {},
             "span_seq": 0,
             "span_stack": [],
             "_day": key[1],
@@ -399,6 +400,18 @@ def retrieval(**facts) -> None:
         turn["retrieval"].update(facts)
         turn["_retrieved"] = True
         sidecar._event("retrieval", facts=fact_utils.to_facts(facts))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def model_price(**facts) -> None:
+    """记录型号实时价格查询的结构化事实块（保留嵌套 counts）。"""
+    turn = getattr(_local, "turn", None)
+    if not turn:
+        return
+    try:
+        turn["model_price"] = dict(facts or {})
+        sidecar._event("model_price", facts=fact_utils.to_facts(facts or {}))
     except Exception:  # noqa: BLE001
         pass
 

@@ -413,6 +413,7 @@ def turn_view(rec: dict, chunks: list, feedback: dict, max_chunk: int) -> dict:
         "twice": ret.get("twice_retrieval") or {},
         "sop": rec.get("sop") or {}, "sop_gate": rec.get("sop_gate") or {},
         "ops": (rec.get("route") or {}).get("ops") or {},
+        "model_price": rec.get("model_price") or {},
         "path": rec.get("path") or [], "answer": rec.get("answer") or {}, "ms": ms,
         "chunks": views, "feedback": feedback, "slow": (ms.get("total") or 0) >= _SLOW_MS,
         "norm": bool((rewrite.get("normalize") or {}).get("changed")),
@@ -581,6 +582,7 @@ TEMPLATE = """{% macro kvtable(title, d) -%}
         {% if t.twice and t.twice.active %}{{ kvtable('twice_retrieval · 撤域二次召回', t.twice) }}{% endif %}
         {% if t.sop_gate %}{{ kvtable('sop_gate · SOP 门', t.sop_gate) }}{% endif %}
         {% if t.ops %}{{ kvtable('route.ops · 操作判别', t.ops) }}{% endif %}
+        {% if t.model_price %}{{ kvtable('model_price · 实时价格', t.model_price) }}{% endif %}
       </details>
       {% if t.chunks %}
       <details><summary>召回片段 {{ t.chunks|length }} 片（正文）</summary>

@@ -115,6 +115,7 @@ def test_extract_model_info():
     from utils.metadata_rules import extract_model_info
     text = (
         "1. **不染一尘云顶 X2**\n"
+        "   - model_id：BR-X2\n"
         "   - 系列：云顶 X\n"
         "   - 吸力：13500Pa｜导航：LDS激光｜避障：AI双摄\n"
         "   - 参考价：7999\n"
@@ -122,6 +123,9 @@ def test_extract_model_info():
     )
     info = extract_model_info(_FakeDoc(text, {"min_price": 7999}))
     _assert_eq(info["name"], "不染一尘云顶 X2", "name 提取")
+    _assert_eq(info["model_id"], "BR-X2", "model_id 提取")
+    from utils.metadata_rules import extract_spec_metadata
+    _assert("param_model_id" not in extract_spec_metadata(text), "model_id 不进通用规格参数")
     _assert_eq(info["series"], "云顶 X", "series 含空格不截断")
     _assert_eq(info["price"], 7999, "price 来自 metadata")
     _assert_eq(info["suction"], "13500Pa", "suction 提取")

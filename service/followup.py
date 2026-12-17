@@ -134,7 +134,10 @@ def handle_followup(session_id: str, query: str):
 
 def _search_global(sort_key: str = "price", reverse: bool = False, require_field: str = "price"):
     """全局枚举所有型号并按指定字段排序（价格升序 / 发布时间倒序等）。"""
-    models = enumerate_models({"file_name": {"$ne": "__never__"}}, require_field=require_field)
+    from service.model_price import enrich_models
+
+    models = enrich_models(enumerate_models(
+        {"file_name": {"$ne": "__never__"}}, require_field=require_field))
     default = "" if sort_key == "publish_date" else 0
     models.sort(key=lambda m: m.get(sort_key) or default, reverse=reverse)
     return models

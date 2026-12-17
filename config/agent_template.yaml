@@ -25,6 +25,10 @@ operations:
   gap: 0.10              # 前两名分差小于它 → 判 ambiguous，问用户选 1/2
                          # 实测：28 条里只有 1 条（0.04）触发；知识类多候选分差 ≥0.79
 
+# 型号实时价格：off=不查；shadow=查询并记录 trace/log，不改变展示；on=命中则覆盖实时价格
+model_price:
+  mode: "off"
+
 # 公共语义词表判别：精确命中优先；shadow 只记录，on 才使用混合结果
 match:
   mode: "shadow"

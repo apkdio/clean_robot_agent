@@ -35,6 +35,7 @@ from mapper.trace.write import (
     chunks,
     end_span,
     end_turn,
+    model_price,
     note_behavior,
     note_error,
     node,
@@ -55,7 +56,7 @@ __all__ = [
     "effective_feedbacks", "event", "events_of", "feedback_of", "feedback_turn",
     "prune_turn_events",
     "add_ms", "begin_span", "begin_turn", "brief", "chunk_brief", "chunks",
-    "end_span", "end_turn", "note_behavior", "note_error", "node",
+    "end_span", "end_turn", "model_price", "note_behavior", "note_error", "node",
     "reset_sequence", "retrieval", "route", "stage", "step", "turn_anchor", "verify",
     "session_dirs",
 ]

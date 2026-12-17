@@ -9,6 +9,7 @@
 - **意图分类**：本地深度学习分类头（bge-m3 embedding + Linear 分类器）前置判断用户意图，毫秒级推理
 - **query 入口归一化**：进链路先做纯规则清洗（标点、空格、全半角、同义词映射如「扫托→扫拖」，也兼容型号名不带空格的写法「云顶X2」）；清洗后的文本用于**硬规则（注入/危险/退出/「0」）**、SOP 触发、操作判别、域路由与检索，**判到领域外或低置信闲聊时会拿原文再判一次**，两遍里任一遍判域内就按域内走（宁可多检索一轮，也不误拒答）；原文仍用于生成与对话记录，整条链路可用开关一键关闭
 - **结构化查询**：识别"预算 1000 以内""净白 S 系列"等约束，通过 Chroma metadata 过滤精确枚举预算内/系列内产品；支持"云顶 X2 多少钱"等型号属性精准查询；型号名**精确优先**（问"P2"不会连带返回 P2 Lite / P2 Pro，系列名仍可多命中）；上一轮答复提到的型号会写入 `last_models`，「这两款 / 分别介绍 / 这两款的价格」优先绑定该状态，不靠拼接上一轮用户问题；「适合宠物家庭」等受控标签可直接参与筛选，LDS 等参数条件暂不在 SOP 外直出，先走 RAG/SOP，等 LLM 规格预填方案
+- **型号实时价格（可选 MySQL）**：静态型号属性仍在知识库，型号条目带稳定 `model_id`（如 `BR-X2`）与 `model_realtime_price` 同步；表只存会变动的 `publish_price/display_price/discount_text/discount_start/discount_end`。按 `model_price.mode`（`off` / `shadow` / `on`）决定是否查询和覆盖；活动价仅在 `discount_start <= now < discount_end` 时展示，过期自动回退原价并隐藏折扣原因；查询失败回退知识库静态价格，不阻断回答；trace 增加 `model_price` span 与事实块（只记概要，全量查询不展开逐款明细）
 - **操作判别与澄清**：用关键句 + 稠密/BM25 双路召回给 6 类操作（追问 / 型号 / 网点 / SOP / 型号筛选 / 知识问答）打分，先过分数阈值、再看词表命中；前两名分差过近时问用户选 1/2，按选择重放原问题
 - **公共语义词表判别**：各 stage 的 `any(w in query for w in words)` 统一走 `service/hybrid_match.py`：精确命中优先，未命中时用同一套词表做稠密 + BM25 混合召回；混合能力不可用时自动降级为精确匹配。默认 `shadow` 只记录不改行为，`agent.yaml` 的 `match.mode` 切到 `on` 才启用语义命中
 - **工具调用**：LLM function calling，内置日期/预算/故障分类/型号提取/售后网点五个单次抽取 schema，支持"最近半年""一千来块"等口语化结构化提取；预算同时识别"2000吧"这类语气词尾音
@@ -33,6 +34,7 @@
 | 检索 | Chroma（向量库）+ BM25（rank-bm25）+ RRF 融合 + bge-reranker-v2-m3 精排 |
 | Embedding | bge-m3（本地 Ollama） |
 | 生成模型 | qwen2.5:7b（本地 Ollama） |
+| 型号实时价格 | MySQL（可选；`PyMySQL` 只读，未配置时回退知识库静态价格） |
 | 意图分类 | bge-m3 + PyTorch 分类头（本地推理） |
 | 文档解析 | pypdf + Docling + 标准库多策略 |
 
@@ -47,6 +49,7 @@ clean_robot_agent/
 │   ├── prompts.yaml             # Prompt 模板路径映射
 │   ├── context.yaml             # 上下文承接与查询改写（低置信阈值、改写开关）
 │   ├── redis.yaml               # Redis 连接与各 TTL（可选，缺失即走本地内存降级）
+│   ├── mysql.yaml               # MySQL 连接（可选，仅型号实时价格使用；缺失时回退静态价格）
 │   ├── word_dict_config.py      # 词表配置中心（情绪/退出/域/触发/症状/型号系列/词表型正则/固定话术等集中管理）
 │   └── *_template.yaml          # 对应模板（含注释说明，复制后填值）
 ├── data/
@@ -62,11 +65,13 @@ clean_robot_agent/
 │   ├── vector_store/            # Chroma 持久化向量库
 │   └── eval/                    # 评测集与基线：retrieval/ 单轮检索 · context/ 多轮行为 · intent/ 意图分类（本地数据，已 gitignore）
 ├── prompts/                     # Prompt 完整模板（主系统提示 + 各链路模板）
+├── sql/                         # 表结构升级语句（model_realtime_price.sql）
 ├── mapper/                      # 数据访问层（M）
 │   ├── context_store.py         # 会话上下文（jsonl + meta）
 │   ├── state_store.py           # Redis/本地双写状态
 │   ├── pending_store.py         # 澄清状态（业务 id 隔离）
 │   ├── models_repo.py / vector_store.py / sparse_retriever.py
+│   ├── model_price_repo.py      # 型号实时价格表只读查询
 │   ├── service_points_repo.py   # 网点清单与城市解析
 │   ├── trace_store.py + trace/  # trace 存储实现（paths / write / read / sidecar）
 ├── gateway/                     # 外部依赖适配
@@ -82,6 +87,7 @@ clean_robot_agent/
 │   │                            # 生成、答案校验、改写、安全
 │   ├── intent_router.py / domain_router.py / model_query.py / model_catalog.py
 │   │                            # 意图、域路由、型号查询/目录
+│   ├── model_price.py           # 型号实时价格 enrich、活动日期校验与 trace 概要
 │   ├── followup.py / hybrid_retriever.py / hot_ingest.py
 │   │                            # 追问、双路召回、热更新
 │   ├── llm_extract.py / metadata_query.py / service_point.py
@@ -185,6 +191,9 @@ clean_robot_agent/
 | `gateway/reranker.py` | Cross-Encoder 精排（bge-reranker-v2-m3，本地推理；不可用时降级回 RRF 顺序）|
 | `utils/metadata_rules.py` / `service/metadata_query.py` | 结构化元数据纯规则 / 型号数据查询与 LLM 兜底 |
 | `mapper/models_repo.py` | 型号记录唯一缓存：基础字段 + `param_*` + `tag_*`，去重合并与懒重建 |
+| `mapper/model_price_repo.py` | 按 `model_id` 批量读取 MySQL `model_realtime_price`；连接/依赖不可用时交给上层降级 |
+| `utils/model_price.py` | 实时价格纯规则：活动窗口校验（`discount_start <= now < discount_end`）与对客价格文案 |
+| `service/model_price.py` | 型号实时价格 enrich：按 `model_price.mode` 决定 off/shadow/on，合并价格并写 `model_price` trace 概要 |
 | `utils/selection.py` | 序号解析：`parse_index` 统一「第/选/个/项/号」、中文数字、整串匹配与越界；`parse_multi_select` 建在它上面，只认序号与固定跳过命令 |
 | `service/model_query.py` | 模型查询业务：约束解析 → `find_models` → 结构化直出（不处理型号详情/追问） |
 | `service/llm_extract.py` | 主链单次 FC 抽取：日期 / 预算 / 型号名 / 症状 / 城市；只取 args，不承担流程 |
@@ -408,6 +417,7 @@ python intent_classifier_training/train_intent_classifier.py
 | `unit/test_repair_sop.py` | 故障排查 SOP（症状映射 + 流程） | |
 | `unit/test_context.py` | 上下文存储（消息读写 / meta / UUID 校验 / 会话列表） | |
 | `unit/test_metadata.py` | 结构化提取（价格 / 日期 / 型号 / 系列 / 过滤） | |
+| `unit/test_model_price.py` | 型号实时价格（活动窗口 / shadow-on 合并 / trace 概要 / MySQL 查询 / 文案） | |
 | `unit/test_model_query.py` | 模型查询收敛（预算 / 日期 / 组合 / 守卫） | |
 | `unit/test_selection_tags.py` | 单/多选序号解析（整串 / 越界 / 跳过）与型号标签过滤 | |
 | `unit/test_clarify_safety.py` | 澄清注册制 / A10 / SafetyDecision | |
@@ -467,6 +477,8 @@ python intent_classifier_training/train_intent_classifier.py
 | `chroma.yaml` | `persist_dir`、`collection_name`、`embedding.model` |
 | `context.yaml` | `intent.low_conf_margin`（低置信降级阈值，0 关闭）、`intent.high_conf_margin`（安全告警窗口内的放行阀，0 关闭）、`context.topic_window`（回看多少条会话记录判定话题与安全告警）、`context.safety_carry_max`（同一告警最多硬承接几次，0 关闭；澄清/SOP 软提醒不计入）、`context.rewrite.*`（改写开关/模式/选轮相似度阈值） |
 | `redis.yaml` | `host`/`port`/`password`（Redis 连接）、`sop_ttl`（SOP 会话过期）、`clarify_ttl`（澄清状态过期：SOP 进入/退出确认 / 操作澄清共用，**须 ≥ `sop_ttl`**）、`lock_ttl`（锁过期） |
+| `mysql.yaml` | `host`/`port`/`user`/`password`/`database`/`charset`/`timeout`；型号实时价格表 `model_realtime_price` 只读连接，字段见 `sql/model_realtime_price.sql` |
+| `agent.yaml` 的 `model_price` | `mode`：`off` 不查 / `shadow` 查询并记录 trace/log 但不改变展示 / `on` 命中后覆盖实时价格；MySQL 失败自动回退静态价格 |
 | `agent.yaml` 的 `operations` | 操作判别打分：`scoring`（`off` 不算分 / `shadow` 只记分不改派发 / `on` 按分派发，默认 on）、`floor`（分数下限，默认 1.20）、`gap`（前两名分差小于它 → 问用户选哪个，默认 0.10） |
 | `agent.yaml` 的 `match` | 公共词表判别：`mode`（`off` 只用精确匹配 / `shadow` 只记录语义命中 / `on` 才采用混合结果，默认 shadow）、`floor`（混合分阈值，默认 0.62）、`stages`（按 stage 覆盖 mode/floor） |
 

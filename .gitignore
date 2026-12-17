@@ -22,6 +22,7 @@ config/rag.yaml
 config/prompts.yaml
 config/redis.yaml
 config/context.yaml
+config/mysql.yaml
 
 # IDE
 .idea/

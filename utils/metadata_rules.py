@@ -19,6 +19,7 @@ from config.word_dict_config import (
 )
 from utils.date_rules import publish_int
 from utils.log_tool import get_logger
+from utils.model_price import format_price_text
 
 logger = get_logger(name="metadata_rules")
 _BUDGET_HINT_RE = BUDGET_HINT_RE
@@ -142,8 +143,13 @@ def extract_model_info(doc) -> Dict:
         mm = re.search(r"特点[:：]\s*([^\n]+)", text)
         return mm.group(1).strip() if mm else ""
 
+    def _model_id() -> str:
+        mm = re.search(r"(?:model_id|型号ID)[:：]\s*([^\s｜|，,]+)", text, re.I)
+        return mm.group(1).strip() if mm else ""
+
     return {
         "name": name,
+        "model_id": _model_id(),
         "series": _series(),
         "price": price,
         "suction": _field("吸力"),
@@ -159,6 +165,10 @@ def format_model_line(info: Dict, aspect: str = None) -> str:
     """
     name = info.get("name", "")
     if aspect:
+        if aspect == "价格":
+            text = format_price_text(info)
+            if text:
+                return f"- **{name}**：{text}"
         entry = MODEL_ASPECTS.get(aspect)
         if entry:
             field, fmt = entry
@@ -180,8 +190,9 @@ def format_model_line(info: Dict, aspect: str = None) -> str:
     line = f"- **{name}**"
     if spec_str:
         line += f"：{spec_str}"
-    if info.get("price") is not None:
-        line += f"，参考价 {info['price']} 元"
+    price_text = format_price_text(info)
+    if price_text:
+        line += f"，{price_text}"
     if info.get("publish_date") is not None:
         line += f"（发布日期:{info['publish_date']}）"
     return line
@@ -214,8 +225,10 @@ def format_model_line_full(info: Dict) -> str:
     name = info.get("name", "")
     lines = [f"- **{name}**"]
     seen = set()
+    internal = {"model_id", "publish_price", "price_type", "discount_text",
+                "discount_end", "expired_fallback", "price_source"}
     for key, value in info.items():
-        if key == "name" or value in (None, ""):
+        if key == "name" or key in internal or value in (None, ""):
             continue
         if key.startswith("tag_"):
             continue
@@ -232,7 +245,9 @@ def format_model_line_full(info: Dict) -> str:
         if label in seen:
             continue
         seen.add(label)
-        if key == "price":
+        if key == "price" and info.get("price_type") == "discount":
+            lines.append("  - " + format_price_text(info))
+        elif key == "price":
             lines.append("  - 参考价：%s 元" % value)
         else:
             lines.append(f"  - {label}：{value}")

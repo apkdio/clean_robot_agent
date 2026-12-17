@@ -372,7 +372,9 @@ def build_constraints(args: Dict, query: str = "") -> tuple:
 def find_models(constraints: ModelQueryConstraints,
                 prev_models: "List[Dict] | None" = None) -> FindModelsResult:
     """按已校验的 ModelQueryConstraints 执行筛选 → 排序 → limit。"""
-    models = all_records()
+    from service.model_price import enrich_models
+
+    models = enrich_models(all_records())
 
     rels = [s for s in constraints.scope if s in RELATIVE_SPEC]
     if rels:

@@ -78,6 +78,9 @@ def _resolve_model_query(session_id: str, query: str):
             model_names = extract_model_names(query, history=history_block(session_id))
             models = search_models_by_names(model_names) if model_names else []
         if models:
+            from service.model_price import enrich_models
+
+            models = enrich_models(models)
             set_last_models(session_id, models)
             aspect = extract_model_aspect(query)
             if aspect:

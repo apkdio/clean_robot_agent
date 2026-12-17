@@ -12,11 +12,12 @@ _CONFIG_PATHS = {
     "agent": "config/agent.yaml",
     "redis": "config/redis.yaml",
     "context": "config/context.yaml",
+    "mysql": "config/mysql.yaml",
 }
 
 _CACHE = {}
 _LOCK = threading.RLock()
-_OPTIONAL = ("redis", "context")
+_OPTIONAL = ("redis", "context", "mysql")
 
 
 def _config_path(name: str) -> str:

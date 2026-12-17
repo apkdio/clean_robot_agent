@@ -379,7 +379,7 @@ ASPECT_KEYWORDS = [
 ]
 
 # 已有专用抽取器的规格键（min_price/max_price/publish_date），通用规格解析要跳过
-SPEC_SKIP_KEYS = {"参考价", "发布时间", "标签", "常见问法"}
+SPEC_SKIP_KEYS = {"model_id", "型号ID", "参考价", "发布时间", "标签", "常见问法"}
 # 价格类条件的键名
 PRICE_KEYS = ("参考价", "价格", "价钱", "价位")
 # 发布时间类条件的键名（同上）
@@ -568,6 +568,7 @@ TRACE_NODE_LABELS = {
     "find_models": "型号筛选",
     "guard.refuse": "域外拒答门",
     "followup": "追问筛选",
+    "model_price": "实时价格",
     "model_query": "选购/型号查询",
     "series_query": "系列枚举",
     "service_point": "售后网点",

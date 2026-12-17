@@ -1,0 +1,9 @@
+# MySQL 连接配置（复制本文件为 mysql.yaml 后填值）
+# 用于读取 model_realtime_price 表；只读账号即可。
+host: localhost
+port: 3306
+user: <YOUR_MYSQL_USER>
+password: <YOUR_MYSQL_PASSWORD>
+database: clean_robot_agent
+charset: utf8mb4
+timeout: 2          # 连接/读取超时（秒）
