@@ -1,0 +1,96 @@
+config/word_dict_config.py
+  s_40681318f5a20b::t_9b30e7aa978912 382
+  s_40681318f5a20b::t_ba1337c6d5a264 571
+requirements.txt
+  s_40681318f5a20b::t_17ceff7f12f885 20
+test_scripts/unit/test_metadata.py
+  s_40681318f5a20b::t_bb4dc789cfba91 118,126-128
+service/followup.py
+  s_40681318f5a20b::t_65ba48a0388d0e 137-140
+utils/model_price.py
+  s_40681318f5a20b::t_8104415579c179 29-35,40-41,57,66
+  h_26b9a38f4942dd 55,64
+  s_40681318f5a20b::t_c64885e6d55999 1-28,36-39,42-54,56,58-63,65,67-90,92-106
+  s_40681318f5a20b::t_e0c384b1cbd613 91
+mapper/trace_store.py
+  s_40681318f5a20b::t_8994291ca7f740 38
+  s_40681318f5a20b::t_6e7831454fc3ed 59
+config/mysql_template.yaml
+  s_40681318f5a20b::t_0cec93077e758f 1-9
+test_scripts/trace_report.py
+  s_40681318f5a20b::t_1f53f8456f3cea 416
+  s_40681318f5a20b::t_1a4d5ce4298f1c 585
+data/knowledge/不染一尘具体型号.txt
+  s_40681318f5a20b::t_30e8065d7fa089 9,19,29,41,51,61,71,81,93,103,113,123,133,145,155,165
+utils/config_tool.py
+  s_40681318f5a20b::t_68953767b5f515 15,20
+utils/metadata_rules.py
+  s_40681318f5a20b::t_3462b51c821927 146-149,152
+  s_40681318f5a20b::t_ae793122493baf 193-195
+  s_40681318f5a20b::t_a8729558fe17dc 228-229,231,249-250
+  s_40681318f5a20b::t_43d630eb5b9c30 22
+  s_40681318f5a20b::t_01b6d1589af781 248
+mapper/trace/write.py
+  s_40681318f5a20b::t_d4a0536066683e 144
+  s_40681318f5a20b::t_388d73e6fef387 407-418
+test_scripts/unit/test_model_price.py
+  s_40681318f5a20b::t_d3756237365d94 1,3-4,9-10,12-13,15-21,23-31,33-37,39-47,49-51,65-124,128,133-134,136-138,140-148,170-217,219-220,223-233
+  s_40681318f5a20b::t_61a2cf71dfdc99 38
+  s_40681318f5a20b::t_4d5a0e0924099d 32,48
+  s_40681318f5a20b::t_d6438dde057323 125-127,129-132
+  s_40681318f5a20b::t_c50968b54654fb 149-169
+  s_40681318f5a20b::t_4d68dd6a14e155 52-64
+  s_40681318f5a20b::t_a39b6fa55ad828 11
+  s_40681318f5a20b::t_fd5b570883e831 14
+  s_40681318f5a20b::t_8811359441561d 2,5-8
+  h_26b9a38f4942dd 22,135,139,221
+  s_40681318f5a20b::t_08b91864870b02 222
+  s_40681318f5a20b::t_1da33f42127909 218
+mapper/model_price_repo.py
+  s_40681318f5a20b::t_530a041e9e92d8 1-54
+service/op_executors.py
+  s_40681318f5a20b::t_494f0328e49b05 81-83
+sql/model_realtime_price.sql
+  s_40681318f5a20b::t_6c47da65d6a062 1-3,5-18
+  s_40681318f5a20b::t_34b060f907a42b 4
+service/model_price.py
+  h_26b9a38f4942dd 74
+  s_40681318f5a20b::t_7afb0a16088493 97,101-109
+  s_40681318f5a20b::t_435bc120c7658e 1-73,75-96,98-100,110-117
+service/model_catalog.py
+  s_40681318f5a20b::t_de13d2d40f225f 375-377
+README.md
+  s_40681318f5a20b::t_6ead38bd9bcd60 68
+  s_40681318f5a20b::t_087ef8b2ac08d5 194-196
+  s_40681318f5a20b::t_0a2ac4d05c3beb 74
+  s_40681318f5a20b::t_6add6ae7fdad6f 12
+  s_40681318f5a20b::t_9edab930c688e4 480-481
+  s_40681318f5a20b::t_8633e52f3626af 420
+  s_40681318f5a20b::t_76457aade41aac 37
+  s_40681318f5a20b::t_ea7b166a7f7686 52
+config/agent_template.yaml
+  s_40681318f5a20b::t_4b759d53c20314 28-31
+.gitignore
+  s_40681318f5a20b::t_4da1b266716d07 25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "80b47cef127d76eda14861282f6eed9cc01f73b6",
+  "prompts": {},
+  "humans": {
+    "h_26b9a38f4942dd": {
+      "author": "apkdio <apkdio@163.com>"
+    }
+  },
+  "sessions": {
+    "s_40681318f5a20b": {
+      "agent_id": {
+        "tool": "chengxiaobang",
+        "id": "s_p0tu8b8f9edg",
+        "model": "DeepSeek-V4.1-Flash"
+      },
+      "human_author": "apkdio <apkdio@163.com>"
+    }
+  }
+}
