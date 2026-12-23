@@ -45,12 +45,16 @@ class ContextBuilderTests(unittest.TestCase):
         self.assertIn("输出格式", phase.system)
         self.assertIn("domain", phase.system)
         self.assertIn("不可信资料边界", phase.system)
-        content = phase.messages[0]["content"]
+        self.assertIn("## 会话状态", phase.system)
+        self.assertIn("active_sop", phase.system)
+        self.assertEqual([m["role"] for m in phase.messages],
+                         ["user", "assistant", "user"])
+        self.assertEqual(phase.messages[0]["content"], "你好")
+        self.assertEqual(phase.messages[1]["content"], "你好，请问有什么可以帮您")
+        content = phase.messages[-1]["content"]
         positions = [content.index(h) for h in (
-            "## 会话状态", "## 最近对话", "## 当前 query",
-            "## 阶段输入", "## 工具结果", "## 预算与停止条件")]
+            "## 当前 query", "## 阶段输入", "## 工具结果", "## 预算与停止条件")]
         self.assertEqual(positions, sorted(positions))
-        self.assertIn("active_sop", content)
         self.assertIn("原始 query：云顶 X2 多少钱", content)
         self.assertEqual(set(phase.summary), {
             "history_msgs", "est_tokens", "truncated", "tools"})
@@ -59,6 +63,24 @@ class ContextBuilderTests(unittest.TestCase):
         self.assertNotIn("你是扫地机器人客服", str(phase.summary))
         self.assertEqual(phase.provider_spec(_spec("main")).system, phase.system)
         self.assertEqual(phase.to_messages()[0]["role"], "system")
+
+    def test_history_preserves_tool_role_messages(self):
+        turn = _turn("继续查")
+        history = [
+            {"role": "user", "content": "查价格"},
+            {"role": "assistant", "content": "",
+             "tool_calls": [{"id": "call_1", "type": "function",
+                             "function": {"name": "search", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "call_1", "name": "search",
+             "content": "price=7999"},
+        ]
+        phase = ContextBuilder().build(
+            turn, LoopContext(session_id="s1"), _spec(), history=history)
+        self.assertEqual([m["role"] for m in phase.messages],
+                         ["user", "assistant", "tool", "user"])
+        self.assertEqual(phase.messages[1]["tool_calls"][0]["id"], "call_1")
+        self.assertEqual(phase.messages[2]["tool_call_id"], "call_1")
+        self.assertEqual(phase.messages[2]["content"], "price=7999")
 
     def test_history_truncated_by_count_and_token(self):
         turn = _turn()
@@ -69,11 +91,12 @@ class ContextBuilderTests(unittest.TestCase):
                                               max_history_tokens=1000,
                                               max_context_tokens=4000))
         phase = builder.build(turn, loop, _spec(), history=history)
-        content = phase.messages[0]["content"]
+        messages = phase.messages[:-1]
         self.assertEqual(phase.summary["history_msgs"], 2)
         self.assertTrue(phase.summary["truncated"])
-        self.assertNotIn("消息-1", content)
-        self.assertIn("消息-6", content)
+        self.assertEqual([m["content"] for m in messages], ["消息-5", "消息-6"])
+        all_text = "\n".join(m["content"] for m in phase.messages)
+        self.assertNotIn("消息-1", all_text)
 
         small = ContextBuilder(ContextBudget(max_history_msgs=10,
                                              max_history_tokens=5,
@@ -91,9 +114,11 @@ class ContextBuilderTests(unittest.TestCase):
             {"role": "user", "content": "现在价格"},
         ]
         phase = ContextBuilder().build(turn, loop, _spec(), history=history)
-        content = phase.messages[0]["content"]
-        self.assertNotIn("旧回答", content)
+        history_messages = phase.messages[:-1]
+        self.assertEqual([m["content"] for m in history_messages], ["旧问题"])
+        self.assertNotIn("旧回答", str(history_messages))
         # 当前 user 消息不作为历史重复注入，只出现在“当前 query”段。
+        content = phase.messages[-1]["content"]
         self.assertEqual(content.count("现在价格"), 2)
         self.assertEqual(phase.summary["history_msgs"], 1)
 
@@ -106,7 +131,8 @@ class ContextBuilderTests(unittest.TestCase):
              "reasoning": "SECRET_THOUGHT", "api_key": "SECRET_KEY"},
         ]
         phase = ContextBuilder().build(turn, loop, _spec(), history=history)
-        text = phase.system + phase.messages[0]["content"]
+        text = phase.system + "\n" + "\n".join(
+            m.get("content", "") for m in phase.messages)
         self.assertNotIn("SECRET_KEY", text)
         self.assertNotIn("SECRET_THOUGHT", text)
         self.assertNotIn("SECRET_KEY", str(phase.summary))

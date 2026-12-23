@@ -25,6 +25,16 @@ class ToolSpec:
     parameters: dict = field(default_factory=dict)
     counts_as_search: bool = False
 
+    def openai_schema(self) -> dict:
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description or "",
+                "parameters": self.parameters or {"type": "object", "properties": {}},
+            },
+        }
+
 
 @dataclass
 class PhaseSpec:
@@ -152,6 +162,7 @@ class LLMResponse:
     usage: dict = field(default_factory=dict)
     model: str = ""
     raw: Any = None
+    tool_calls: list = field(default_factory=list)
 
 
 @dataclass

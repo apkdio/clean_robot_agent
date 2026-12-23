@@ -1,6 +1,12 @@
 import unittest
 
 from provider.loop_provider import LoopProvider, parse_json_object
+from provider.messages import (
+    assistant_message,
+    normalize_messages,
+    tool_message,
+    user_message,
+)
 from provider.transport import ProviderError
 from provider.types import (
     LLMResponse,
@@ -147,6 +153,65 @@ class LoopProviderTests(unittest.TestCase):
         self.assertEqual(len(outcome.llm_calls), 2)
         self.assertEqual(outcome.llm_calls[0]["max_search_turns"], 3)
         self.assertIn("观察结果", transport.calls[1]["messages"][-1]["content"])
+
+    def test_native_tool_calls_use_tool_role(self):
+        seen = []
+
+        def search(args):
+            seen.append(args)
+            return "云顶 X2 参考价 7999"
+
+        transport = FakeTransport([
+            LLMResponse(tool_calls=[{
+                "id": "call_1",
+                "type": "function",
+                "function": {"name": "search",
+                             "arguments": '{"query":"云顶 X2 价格"}'},
+            }]),
+            '{"action":"finish","stop_reason":"sufficient"}',
+        ])
+        spec = PhaseSpec(
+            phase="retrieval",
+            system="sys",
+            tools=[ToolSpec("search", search, counts_as_search=True,
+                            parameters={"type": "object",
+                                        "required": ["query"]})],
+            max_search_turns=3,
+        )
+        ctx = LoopContext(session_id="s1", turn_index=1)
+        outcome = _provider(transport).run(spec, [user_message("q")],
+                                           loop_context=ctx)
+        self.assertTrue(outcome.ok)
+        self.assertEqual(seen, [{"query": "云顶 X2 价格"}])
+        self.assertEqual(ctx.search_turns, 1)
+        self.assertEqual(transport.calls[0]["tools"][0]["function"]["name"], "search")
+        first_messages = transport.calls[0]["messages"]
+        self.assertEqual(first_messages[0]["role"], "system")
+        second_messages = transport.calls[1]["messages"]
+        self.assertEqual([m["role"] for m in second_messages],
+                         ["system", "user", "assistant", "tool"])
+        self.assertEqual(second_messages[2]["tool_calls"][0]["id"], "call_1")
+        self.assertEqual(second_messages[3]["tool_call_id"], "call_1")
+        self.assertEqual(second_messages[3]["name"], "search")
+        self.assertIn("云顶 X2 参考价", second_messages[3]["content"])
+
+    def test_message_helpers_and_normalization(self):
+        assistant = assistant_message("", [{
+            "id": "call_1", "type": "function",
+            "function": {"name": "search", "arguments": "{}"},
+        }])
+        tool = tool_message("call_1", "结果", name="search")
+        messages = normalize_messages([
+            user_message("hi"), assistant, tool,
+            {"role": "tool", "content": "缺少 call_id"},
+            {"role": "unknown", "content": "drop"},
+        ])
+        self.assertEqual([m["role"] for m in messages],
+                         ["user", "assistant", "tool"])
+        self.assertEqual(messages[1]["tool_calls"][0]["id"], "call_1")
+        self.assertEqual(messages[2]["tool_call_id"], "call_1")
+        with self.assertRaises(ValueError):
+            tool_message("", "bad")
 
     def test_tool_loop_max_turns(self):
         transport = FakeTransport([

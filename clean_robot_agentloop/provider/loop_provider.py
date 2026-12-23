@@ -7,6 +7,14 @@ from typing import Any, Callable
 
 from common.config import get_loop_config
 from common.logging import get_logger
+from provider.messages import (
+    assistant_message,
+    normalize_messages,
+    system_message,
+    tool_call_arguments,
+    tool_call_name,
+    tool_message,
+)
 from provider.transport import OpenRouterTransport, ProviderError
 from provider.types import (
     LoopContext,
@@ -48,9 +56,9 @@ def _stage_for(phase: str) -> str:
 
 
 def _prepare_messages(spec: PhaseSpec, messages: list[dict] | None) -> list[dict]:
-    out = [dict(m) for m in (messages or [])]
+    out = normalize_messages(messages)
     if spec.system and not any(m.get("role") == "system" for m in out):
-        out.insert(0, {"role": "system", "content": spec.system})
+        out.insert(0, system_message(spec.system))
     return out
 
 
@@ -200,6 +208,18 @@ class LoopProvider:
                                     ok=False, error=code, degraded=True,
                                     stop_reason="tool_error")
             _sum_usage(usage, resp.usage)
+            if resp.tool_calls:
+                native = self._execute_native_tool_calls(
+                    started, spec, model, resp, messages, tools, steps, calls,
+                    usage, loop_context, call_started, max_obs, max_tool_calls,
+                    tool_calls, turn,
+                )
+                if native is not None:
+                    return native
+                tool_calls += len(resp.tool_calls)
+                turn += 1
+                invalid_left = retries
+                continue
             obj = parse_json_object(resp.text)
             if not isinstance(obj, dict):
                 self._call_record(calls, spec, model, status="invalid_json",
@@ -327,6 +347,86 @@ class LoopProvider:
             return {k: v for k, v in obj.items() if k not in ("action", "reason")}
         return args if isinstance(args, dict) else {}
 
+    def _execute_native_tool_calls(self, started, spec, model, resp, messages,
+                                   tools, steps, calls, usage, loop_context,
+                                   call_started, max_obs, max_tool_calls,
+                                   tool_calls_before, turn):
+        """处理 OpenAI 原生 tool_calls；返回非 None 表示本轮已终止。"""
+        normalized_calls = []
+        for index, call in enumerate(resp.tool_calls, 1):
+            call_id = str(call.get("id") or "").strip() or "call_%d_%d" % (turn, index)
+            normalized_calls.append({
+                "id": call_id,
+                "type": call.get("type") or "function",
+                "function": {
+                    "name": tool_call_name(call),
+                    "arguments": tool_call_arguments(call),
+                },
+            })
+        messages.append(assistant_message(resp.text, normalized_calls))
+        self._call_record(calls, spec, model, status="ok",
+                          ms=now_ms(call_started), usage=resp.usage,
+                          loop_context=loop_context)
+        tool_calls = tool_calls_before
+        for call in normalized_calls:
+            action = call["function"]["name"]
+            if action not in tools:
+                return self._finish(
+                    started, spec, model, loop_context, calls=calls, steps=steps,
+                    usage=usage, ok=False, error="unknown_action", degraded=True,
+                    stop_reason="tool_error",
+                    validation={"ok": False, "state": "invalid",
+                                "errors": ["unknown_action"]})
+            tool = tools[action]
+            try:
+                args = json.loads(call["function"]["arguments"] or "{}")
+            except (ValueError, TypeError):
+                args = None
+            if not isinstance(args, dict):
+                return self._finish(
+                    started, spec, model, loop_context, calls=calls, steps=steps,
+                    usage=usage, ok=False, error="invalid_args", degraded=True,
+                    stop_reason="tool_error",
+                    validation={"ok": False, "state": "invalid",
+                                "errors": ["invalid_args"]})
+            arg_errors = validate_schema(args, tool.parameters) if tool.parameters else []
+            if arg_errors:
+                return self._finish(
+                    started, spec, model, loop_context, calls=calls, steps=steps,
+                    usage=usage, ok=False, error="invalid_schema", degraded=True,
+                    stop_reason="tool_error",
+                    validation={"ok": False, "state": "invalid",
+                                "errors": arg_errors})
+            t0 = time.perf_counter()
+            try:
+                result = tool.handler(args)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[Provider] tool %s failed: %s", action, type(exc).__name__)
+                self._add_step(steps, spec, action=action, reason="tool_error",
+                               payload=args, ms=now_ms(t0))
+                return self._finish(
+                    started, spec, model, loop_context, calls=calls, steps=steps,
+                    usage=usage, ok=False, error="tool_error", degraded=True,
+                    stop_reason="tool_error")
+            if isinstance(result, ToolResult):
+                observation = result.text or ""
+            elif isinstance(result, str):
+                observation = result
+            else:
+                observation = json.dumps(result, ensure_ascii=False, default=str)
+            observation = observation[:max(0, max_obs)]
+            self._add_step(steps, spec, action=action, reason="tool_call",
+                           payload=args, observation=observation, ms=now_ms(t0))
+            messages.append(tool_message(call["id"], observation, name=action))
+            tool_calls += 1
+            if tool.counts_as_search and loop_context is not None:
+                loop_context.search_turns += 1
+            if max_tool_calls and tool_calls >= max_tool_calls:
+                return self._finish(
+                    started, spec, model, loop_context, calls=calls, steps=steps,
+                    usage=usage, ok=True, decision=None, stop_reason="max_turns")
+        return None
+
     # ---- stream ----
 
     def _run_stream(self, started: float, spec: PhaseSpec, model: str,
@@ -425,6 +525,7 @@ class LoopProvider:
             timeout_ms=(spec.timeout_ms if spec.timeout_ms is not None
                         else self.config.timeout_ms),
             response_format=spec.response_format,
+            tools=([t.openai_schema() for t in spec.tools] if spec.tools else None),
         )
 
     def _call_record(self, calls: list[dict], spec: PhaseSpec, model: str, *,
