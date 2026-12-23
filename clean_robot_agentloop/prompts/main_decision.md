@@ -46,7 +46,7 @@ domain=robot 且 safety.level=none 时，ops 必须且只能选择一个操作�
     - maintain：清洁维护、耗材、滤网、滚刷、拖布保养
     - operation：首次使用、APP、建图、充电座、操作设置
     不要编造不存在的域值；拿不准就填 null。
-- find_models：用户要求按预算、户型、养宠、需求筛选或推荐具体型号时。args 优先使用规范字段：budget_max / budget_min（数字，单位元）、series（字符串）、requirements（字符串数组）、query（字符串）；没有可提取条件时输出 {}，不要把预算写成「3000元以内」这类字符串。
+- find_models：用户要求按预算、户型、养宠、需求筛选或推荐具体型号时。args 字段与提取规则见下方「find_models 服务」说明。
 - model_detail：用户已明确某个型号，需要查询型号详情、参数或价格等结构化型号信息时。
 - service_point：用户询问售后网点、维修网点、地址、到店/上门服务地点等信息时。
 - followup：用户承接上一轮推荐或筛选结果继续追问型号、对比或条件时。

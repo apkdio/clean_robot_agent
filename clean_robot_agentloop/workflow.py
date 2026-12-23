@@ -10,6 +10,7 @@ from context.turn_context import TurnContext
 from provider.loop_provider import LoopProvider
 from provider.mock_client import build_mock_provider
 from stages.agent_loop import AgentLoopStage
+from stages.generation import GenerationStage
 from stages.guards import InjectGuard, RecordUserGuard, _append_message
 from stages.ops_dispatch import OpsDispatchStage
 from stages.runner import StageRunner, StageSpec
@@ -25,7 +26,7 @@ class WorkflowResult:
 
 def default_stages(*, message_sink=None, provider: Any = None,
                    ops_registry: Any = None) -> tuple[StageSpec, ...]:
-    """当前 MVP 链：注入守卫 → 记录用户消息 → 主 AgentLoop Stage → Ops 分发。"""
+    """当前 MVP 链：注入守卫 → 记录用户消息 → 主 AgentLoop Stage → Ops 分发 → 生成输出。"""
     sink = message_sink if message_sink is not None else session_store
     active_provider = provider if provider is not None else build_mock_provider()
     return (
@@ -35,6 +36,7 @@ def default_stages(*, message_sink=None, provider: Any = None,
                   AgentLoopStage(provider=active_provider, history_source=sink)),
         StageSpec("ops_dispatch", "stage.ops_dispatch",
                   OpsDispatchStage(registry=ops_registry)),
+        StageSpec("generation", "stage.generate", GenerationStage()),
     )
 
 

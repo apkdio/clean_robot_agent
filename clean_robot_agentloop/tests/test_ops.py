@@ -107,15 +107,18 @@ class OpsDispatchStageTests(unittest.TestCase):
 
         stage = OpsDispatchStage(ExecutorRegistry({"find_models": executor}))
         trace_store.begin_turn(self.sid, "预算3000推荐哪款")
-        outcome = stage(self._ctx())
-        trace_store.end_turn(reply=outcome.text if isinstance(outcome, Finish) else "")
+        ctx = self._ctx()
+        outcome = stage(ctx)
+        trace_store.end_turn(reply="")
 
-        self.assertIsInstance(outcome, Finish)
-        self.assertEqual(outcome.text, "找到 2 款：A、B")
+        self.assertIsInstance(outcome, Continue)
+        self.assertEqual(outcome.handoff.target, "generation")
+        self.assertEqual(ctx.direct_answer["text"], "找到 2 款：A、B")
         self.assertEqual(seen, [{"budget_max": 3000}])
         row = self._latest()
         self.assertEqual(row["route"]["ops"]["dispatch"], "find_models")
         self.assertEqual(row["route"]["ops"]["outcome"], "reply")
+        self.assertEqual(row["route"]["ops"]["next"], "generation")
         self.assertEqual(row["branch"], "structured")
 
     def test_dispatch_handoff(self):
@@ -219,9 +222,12 @@ class OpsDispatchStageTests(unittest.TestCase):
         row = self._latest("ops-wf")
         nodes = {n["node"]: n["status"] for n in row["path"]}
         self.assertEqual(nodes["stage.agent_loop"], "ok")
-        self.assertEqual(nodes["stage.ops_dispatch"], "hit")
+        self.assertEqual(nodes["stage.ops_dispatch"], "ok")
+        self.assertEqual(nodes["stage.generate"], "hit")
         self.assertEqual(row["route"]["ops"]["op"], "find_models")
         self.assertEqual(row["route"]["ops"]["dispatch"], "find_models")
+        self.assertEqual(row["route"]["ops"]["next"], "generation")
+        self.assertEqual(row["route"]["generation"]["source"], "prepared_text")
         self.assertEqual(row["branch"], "structured")
 
 

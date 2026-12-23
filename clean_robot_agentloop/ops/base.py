@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from common.logging import get_logger
-from stages.contracts import Handoff
+
+if TYPE_CHECKING:
+    from stages.contracts import Handoff
 
 logger = get_logger("ops")
 
@@ -21,7 +23,11 @@ class OpReply:
     trace: dict | None = None
 
     def __post_init__(self):
-        if self.handoff is not None and not isinstance(self.handoff, Handoff):
+        if self.handoff is None:
+            return
+        # 延迟导入：避免 ops 单独 import 时触发 stages/__init__ 的循环依赖。
+        from stages.contracts import Handoff
+        if not isinstance(self.handoff, Handoff):
             raise TypeError("OpReply.handoff 必须是 Handoff")
 
 

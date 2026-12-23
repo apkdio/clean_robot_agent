@@ -67,6 +67,8 @@ class OpsDispatchStage:
             "dispatch": name,
             "outcome": "handoff" if result.handoff is not None else "reply",
         }
+        if result.handoff is None:
+            facts["next"] = "generation"
         if isinstance(result.trace, dict):
             facts.update(result.trace)
         trace_store.route("ops", **facts)
@@ -74,8 +76,10 @@ class OpsDispatchStage:
             trace_store.note_behavior(result.behavior, result.behavior_detail)
         logger.info("[OpsDispatch] op=%s -> %s", name,
                     "handoff:%s" % result.handoff.target
-                    if result.handoff is not None else "reply")
+                    if result.handoff is not None else "generation")
 
         if result.handoff is not None:
             return Continue(prefix=result.text, handoff=result.handoff)
-        return Finish(text=result.text)
+        ctx.direct_answer = {"text": result.text or "", "citations": []}
+        return Continue(handoff=Handoff(target="generation",
+                                        query=ctx.query_text))

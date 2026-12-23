@@ -50,6 +50,10 @@ def validate_schema(value: Any, schema: dict | None, path: str = "$") -> list[st
         for key, sub in props.items():
             if key in value:
                 errors.extend(validate_schema(value[key], sub, "%s.%s" % (path, key)))
+        if "minProperties" in schema and len(value) < int(schema["minProperties"]):
+            errors.append("%s: min_properties" % path)
+        if "maxProperties" in schema and len(value) > int(schema["maxProperties"]):
+            errors.append("%s: max_properties" % path)
         if schema.get("additionalProperties") is False:
             for key in value:
                 if key not in props:

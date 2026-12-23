@@ -19,8 +19,11 @@ class ValidationRegistryTests(unittest.TestCase):
         entries = {item["op"]: item for item in VALIDATORS}
         for op in allowed:
             self.assertIn(op, entries)
-            self.assertEqual(entries[op]["stage"], "agent_loop")
+            expected_stage = "find_models" if op == "find_models" else "agent_loop"
+            self.assertEqual(entries[op]["stage"], expected_stage)
             self.assertTrue(callable(get_validator(op)))
+        self.assertEqual(entries["find_models"]["validator"].__module__,
+                         "service.find_models.validator")
 
     def test_pass_validator_passes_args_through(self):
         result = OpValidationHarness().validate(
@@ -76,6 +79,46 @@ class AgentLoopValidatorTests(unittest.TestCase):
             "knowledge_search", {"query": "价格", "domain": "unknown"})
         self.assertFalse(bad_domain.ok)
         self.assertIn("domain", bad_domain.issues[0].message)
+
+    def test_find_models_schema_normalizes_and_validates_enums(self):
+        scoped = self.harness.validate("find_models", {"scope": "cheaper,newer"})
+        self.assertTrue(scoped.ok)
+        self.assertEqual(scoped.normalized_args["scope"], ["cheaper", "newer"])
+
+        tagged = self.harness.validate("find_models", {"tags": "养宠,静音"})
+        self.assertTrue(tagged.ok)
+        self.assertEqual(tagged.normalized_args["tags"],
+                         ["pet_friendly", "quiet"])
+
+        params = self.harness.validate("find_models", {
+            "params": [{"key": "吸力", "op": ">=", "value": 5000}],
+            "order": "desc",
+            "limit": "10",
+        })
+        self.assertTrue(params.ok)
+        self.assertEqual(params.normalized_args["limit"], 10)
+        self.assertEqual(params.normalized_args["params"][0]["value"], "5000")
+
+        self.assertFalse(self.harness.validate(
+            "find_models", {"scope": ["unknown"]}).ok)
+        self.assertFalse(self.harness.validate(
+            "find_models", {"tags": ["unknown_tag"]}).ok)
+        self.assertFalse(self.harness.validate(
+            "find_models", {"params": [{"key": "吸力", "op": "大于", "value": "5000"}]}).ok)
+        self.assertFalse(self.harness.validate(
+            "find_models", {"limit": 0, "order": "desc"}).ok)
+        self.assertFalse(self.harness.validate(
+            "find_models", {"limit": 60, "order": "desc"}).ok)
+        self.assertFalse(self.harness.validate("find_models", {}).ok)
+        self.assertFalse(self.harness.validate(
+            "find_models", {"budget_max": 3000, "order": "desc"}).ok)
+        self.assertFalse(self.harness.validate(
+            "find_models", {"budget_max": 3000, "limit": 5}).ok)
+        paired = self.harness.validate(
+            "find_models", {"budget_max": 3000, "order": "desc", "limit": 5})
+        self.assertTrue(paired.ok)
+        self.assertEqual(paired.normalized_args,
+                         {"budget_max": 3000, "order": "desc", "limit": 5})
 
     def test_find_models_normalizes_budget_and_rejects_bad_values(self):
         result = self.harness.validate(

@@ -23,7 +23,7 @@ TRACE_NODE_LABELS = {
     "retrieval.assess": "证据评估",
     "retrieval.finish": "检索结束",
     "stage.generate": "阶段：生成",
-    "generate": "LLM 生成",
+    "generate": "生成输出",
     "answer.verify": "答案校验",
     "stage.clarify": "阶段：待澄清",
     "stage.sop": "阶段：活跃 SOP",
@@ -67,6 +67,7 @@ BEHAVIOR_BY_TAG = {
     "sop_step": "sop_step",
     "exit_sop": "exit_sop",
     "block_inject": "block_inject",
+    "fallback_refuse": "refuse",
 }
 
 PHASES = ("main", "retrieval", "generation")
@@ -103,8 +104,12 @@ NO_RECALL_CAUSES = ("no_hit", "all_filtered", "invalid_citation",
 ANSWER_REASONS = ("grounded", "chitchat", "forced_final", "fallback",
                   "no_answer", "verification_failed")
 NO_RECALL_REASONS = ("no_recall",)
-FALLBACK_REASONS = ("provider_timeout", "invalid_json", "invalid_state",
-                    "op_not_recognized", "tool_error")
+FALLBACK_REASONS = (
+    "provider_timeout", "provider_network", "provider_auth", "provider_error",
+    "invalid_json", "invalid_schema", "invalid_state", "invalid_args",
+    "validation_error", "max_attempts", "aborted", "tool_error",
+    "op_not_recognized",
+)
 REASON_SOURCES = ("llm", "validator", "rule_fallback", "budget", "tool", "system")
 
 REASON_SETS = {
