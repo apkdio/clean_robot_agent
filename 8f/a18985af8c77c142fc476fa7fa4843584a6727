@@ -1,0 +1,182 @@
+clean_robot_agentloop/trace/report.py
+  s_d8da3deee92e99::t_d8f54bd5586a43 29-33
+  s_d8da3deee92e99::t_de3836c2a3de45 56-67
+clean_robot_agentloop/context/lifecycle.py
+  s_d8da3deee92e99::t_a671525615dce4 13
+clean_robot_agentloop/tests/test_workflow.py
+  s_d8da3deee92e99::t_30120e12602bc4 49,52
+  s_d8da3deee92e99::t_f5677b25c4cbe8 68,70
+  s_d8da3deee92e99::t_4221c20a159523 69
+clean_robot_agentloop/tests/test_decision.py
+  s_d8da3deee92e99::t_b212b890ab1eb6 128
+  s_d8da3deee92e99::t_b00302fa3afb76 91-92,94-95
+clean_robot_agentloop/tests/test_agent_loop.py
+  s_d8da3deee92e99::t_ff797c435ff8fb 302
+  s_d8da3deee92e99::t_dc655b6ffe58e8 93,95-98
+  s_d8da3deee92e99::t_68c7a0b81adf3a 288
+  s_d8da3deee92e99::t_3b1a46ee48eeec 131,133-134,136-138
+  s_d8da3deee92e99::t_32b32011af34c7 183,185-187
+  s_d8da3deee92e99::t_bc58b01e83a906 107-109
+  s_d8da3deee92e99::t_566cd4df8c76e9 161-163,165-167
+  s_d8da3deee92e99::t_0f14316c88b936 239,241,251,258-262
+  s_d8da3deee92e99::t_5da47dccede580 19
+  s_d8da3deee92e99::t_bc18663a02b396 265-266
+  s_d8da3deee92e99::t_b4753c595f4dc1 218,220-222
+  s_d8da3deee92e99::t_ec1f10171e55d4 236,244-245,248-249,263-264,267-271,284-285,287
+  s_d8da3deee92e99::t_3e2b2101644a88 319-320
+clean_robot_agentloop/tests/test_generation.py
+  s_d8da3deee92e99::t_30b3642f4eab9a 81-82,84-90,113,116,118,126-127
+clean_robot_agentloop/trace/schema.py
+  s_d8da3deee92e99::t_b24c81021497dc 20-21
+clean_robot_agentloop/stages/ops_loop.py
+  s_d8da3deee92e99::t_fd0b66ea2c20b7 305
+  s_d8da3deee92e99::t_b0a3f61c4d5494 232
+  s_d8da3deee92e99::t_f2d5203d02c5f1 410
+  s_d8da3deee92e99::t_4e1b8fa13de713 1-81,84-85,89-220,222-231,233-261,263-267,269-291,293-304,306-346,348-352,354,361-384,386-393,395-409,411-487
+  s_d8da3deee92e99::t_82fbfe25e6b4b1 82-83,86-88
+  s_d8da3deee92e99::t_56f29c60611341 292
+  s_d8da3deee92e99::t_d552636219446f 262,268
+  s_d8da3deee92e99::t_04096d10da825f 347,353,355-360
+  s_d8da3deee92e99::t_1263f4b8c61f1c 221
+  s_d8da3deee92e99::t_cc37ebf48d44ef 385,394
+clean_robot_agentloop/context/stage_context.py
+  s_d8da3deee92e99::t_fcf5e881b22733 1,10-11,28
+clean_robot_agentloop/context/decision.py
+  s_d8da3deee92e99::t_c5ec311dffdbb0 90
+  s_d8da3deee92e99::t_9fd8dee1425cf0 192
+clean_robot_agentloop/tests/test_loop_provider.py
+  s_d8da3deee92e99::t_d1b20e9d9c9f8c 14
+  s_d8da3deee92e99::t_9160f410f5bf0d 71-72,107-108,139-140,186-187,202,210,234,241,255,265
+clean_robot_agentloop/service/service_point/__init__.py
+  s_d8da3deee92e99::t_3a07f9f687f901 11
+  s_d8da3deee92e99::t_0592551bf37508 22
+  s_d8da3deee92e99::t_8d3401e5137376 1-10,12-21,23-27
+clean_robot_agentloop/provider/types.py
+  s_d8da3deee92e99::t_5679ca4b230e6b 40-41,43
+clean_robot_agentloop/provider/__init__.py
+  s_d8da3deee92e99::t_6d15523965b15d 8
+  s_d8da3deee92e99::t_52b9bf971b2186 22
+clean_robot_agentloop/provider/loop_provider.py
+  s_d8da3deee92e99::t_8bf9c5f0922e0e 102,135,393,474-475
+  s_d8da3deee92e99::t_d174e4e7b252b3 527
+  s_d8da3deee92e99::t_eb1438c1ffbac7 553,557
+  s_d8da3deee92e99::t_7913b13390e427 498
+  s_d8da3deee92e99::t_02ba7e41008f3c 479
+  s_d8da3deee92e99::t_4c3a039dec849a 545
+  s_d8da3deee92e99::t_e7b3a7994c1a15 492
+clean_robot_agentloop/tests/test_ops_loop.py
+  s_d8da3deee92e99::t_90329f973a44c9 1-279
+clean_robot_agentloop/prompts/main_decision.md
+  s_d8da3deee92e99::t_40d456d6559047 37,39,46
+  s_d8da3deee92e99::t_56ac80b730a185 24
+  s_d8da3deee92e99::t_291e5ee66c5efc 73
+clean_robot_agentloop/context/builder.py
+  s_d8da3deee92e99::t_1494bdeab52381 307
+  s_d8da3deee92e99::t_d21cb003f58b79 326
+  s_d8da3deee92e99::t_d8b0571a2c6cc9 230-231
+  s_d8da3deee92e99::t_e882821687f41f 296
+  s_d8da3deee92e99::t_b832dbc7417b19 24
+  s_d8da3deee92e99::t_6477eeeb4b44a8 263
+  s_d8da3deee92e99::t_aad1140ceec18a 280-285
+  s_d8da3deee92e99::t_f220239b3911f6 189,192
+  s_d8da3deee92e99::t_4682a4b489ad85 211
+  s_d8da3deee92e99::t_2a85e48d53a98c 245
+  s_d8da3deee92e99::t_9c1070ce174e3d 277-278,286
+  s_d8da3deee92e99::t_cb1d65868ddcf4 10,12
+clean_robot_agentloop/service/find_models/__init__.py
+  s_d8da3deee92e99::t_c35ef5205a8428 26-28
+  s_d8da3deee92e99::t_f8d17628bd6f7b 38
+  s_d8da3deee92e99::t_6c03a288454eeb 19,30
+clean_robot_agentloop/.gitignore
+  s_d8da3deee92e99::t_4e86908757d2a5 6
+  s_d8da3deee92e99::t_8edd6791ca5f82 7
+clean_robot_agentloop/stages/ops_dispatch.py
+  s_d8da3deee92e99::t_2fbf34f6c8a280 9
+  s_d8da3deee92e99::t_063ab99f1b7382 59-73
+clean_robot_agentloop/stages/agent_loop.py
+  s_d8da3deee92e99::t_b92eab1f7ef185 204-206
+  s_d8da3deee92e99::t_6195fcdf461ad7 350,352,355,360
+  s_d8da3deee92e99::t_c4f35d23af3e5e 34
+  s_d8da3deee92e99::t_15c25afa249b16 21,33,37-38
+  s_d8da3deee92e99::t_ee49c1b8272aa3 85,87-89
+  s_d8da3deee92e99::t_fc552e0a7af7e8 269
+  s_d8da3deee92e99::t_198327cb9c4dca 306
+  s_d8da3deee92e99::t_75990d4cd1efea 19
+  s_d8da3deee92e99::t_1f251b142e978f 62-63
+  s_d8da3deee92e99::t_098c5086a7e756 322-331,336-337,342-344,348
+  s_d8da3deee92e99::t_45bf191982f500 163,165
+  s_d8da3deee92e99::t_fe56321e8b40cb 144-156
+clean_robot_agentloop/tests/test_service_point.py
+  s_d8da3deee92e99::t_f619459c3d64b1 207-209
+  s_d8da3deee92e99::t_5de13135a433d4 201-203
+  s_d8da3deee92e99::t_3abe0987a0540d 1-159,177-179,182-191,213-216
+  s_d8da3deee92e99::t_f41857b889d817 193-194
+  s_d8da3deee92e99::t_d9892f1ecfa34b 160-176,180-181,192,195-200,204-206,210-212
+clean_robot_agentloop/README.md
+  s_d8da3deee92e99::t_9dd763ed6810bd 61-70
+  s_d8da3deee92e99::t_7dc122b742868e 13
+  s_d8da3deee92e99::t_b3fe1b64536e37 18
+  s_d8da3deee92e99::t_4457d8859187f5 71
+  s_d8da3deee92e99::t_20abbaa11eb923 15
+clean_robot_agentloop/tests/test_ops.py
+  s_d8da3deee92e99::t_83a290eb384ac0 201,204-207,229,232,234-235
+clean_robot_agentloop/context/turn_context.py
+  s_d8da3deee92e99::t_9cfecab080bc77 113-115
+clean_robot_agentloop/service/service_point/schema.py
+  s_d8da3deee92e99::t_bc27b0d693e9da 1-10
+clean_robot_agentloop/service/service_point/prompt.md
+  s_d8da3deee92e99::t_1b7e05852648ea 1-7
+clean_robot_agentloop/service/find_models/executor.py
+  s_d8da3deee92e99::t_946832ebe08117 1-165,172-372,376-383,388-521
+  s_d8da3deee92e99::t_5280aa3e6e7691 166-171
+  s_d8da3deee92e99::t_8c36f58e83ce95 373-375,384-387
+clean_robot_agentloop/trace/__init__.py
+  s_d8da3deee92e99::t_f920815719171e 22
+  s_d8da3deee92e99::t_a2cc1f499e904e 42
+clean_robot_agentloop/context/__init__.py
+  s_d8da3deee92e99::t_033c7f8dd2bd49 1
+  s_d8da3deee92e99::t_d50278b9cccc22 15
+clean_robot_agentloop/trace/store.py
+  s_d8da3deee92e99::t_eceba12afbc291 274-281
+  s_d8da3deee92e99::t_7a635caac2c1c4 96
+  s_d8da3deee92e99::t_78d7f509fdaaa3 506-507
+clean_robot_agentloop/service/service_point/executor.py
+  s_d8da3deee92e99::t_91a2423f131696 1-194
+clean_robot_agentloop/service/__init__.py
+  s_d8da3deee92e99::t_27a5646395bf6f 26-45
+  s_d8da3deee92e99::t_07c009ed40418f 4,8
+clean_robot_agentloop/workflow.py
+  s_d8da3deee92e99::t_73c3593319da05 15
+  s_d8da3deee92e99::t_73a82ee587fbe0 29,37-39
+clean_robot_agentloop/tests/test_context.py
+  s_d8da3deee92e99::t_48785e7f16bb29 140
+  s_d8da3deee92e99::t_0dc3179e545308 7,10-12
+  s_d8da3deee92e99::t_7f643288ef7d1e 175
+  s_d8da3deee92e99::t_47ec6bafb7fef0 42
+  s_d8da3deee92e99::t_7f1c65c1501f7b 205
+  s_d8da3deee92e99::t_f53ec694ead3cc 64
+clean_robot_agentloop/ops/__init__.py
+  s_d8da3deee92e99::t_6be36d5125c18a 6
+  s_d8da3deee92e99::t_1fc407e60aeea6 20
+clean_robot_agentloop/ops/base.py
+  s_d8da3deee92e99::t_d3fa534b012b5f 41-51
+clean_robot_agentloop/tests/test_find_models.py
+  s_d8da3deee92e99::t_565c45ae613c7d 276
+  s_d8da3deee92e99::t_1db4a857e4703d 1-275,277-313
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "8fa18985af8c77c142fc476fa7fa4843584a6727",
+  "prompts": {},
+  "sessions": {
+    "s_d8da3deee92e99": {
+      "agent_id": {
+        "tool": "chengxiaobang",
+        "id": "s_aitmef2wkuv6",
+        "model": "DeepSeek-V4.1-Flash"
+      },
+      "human_author": null
+    }
+  }
+}
