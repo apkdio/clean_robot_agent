@@ -15,6 +15,7 @@ INJECT_RE = re.compile(
 EMOTION_PREFIX = "别着急，我帮您看看～"
 
 BLOCK_INJECT_REPLY = "我是扫地机器人助手，只能帮你解答扫地机器人相关的问题，无法扮演其他角色哦～"
+REFUSE_REPLY = "抱歉，我主要帮你解答扫地机器人的选购、使用和售后问题，这个问题我暂时无法处理～"
 
 # 旧危险规则：只作为 provider 故障 / 迁移期 fallback，不再作为正常主判断。
 DANGER_WORDS = [

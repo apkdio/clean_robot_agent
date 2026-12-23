@@ -66,10 +66,8 @@ class LoopProviderTests(unittest.TestCase):
         self.assertEqual(obj["domain"], "robot")
         self.assertIsNone(parse_json_object("not json"))
 
-    def test_single_turn_decision_and_schema(self):
-        transport = FakeTransport([
-            '{"domain":"robot","safety":{"level":"none","labels":[]}}'
-        ])
+    def test_single_turn_returns_raw_text_without_validation(self):
+        transport = FakeTransport(["not json at all"])
         spec = PhaseSpec(
             phase="main",
             system="你是客服",
@@ -84,47 +82,15 @@ class LoopProviderTests(unittest.TestCase):
         )
         outcome = _provider(transport).run(spec, [{"role": "user", "content": "你好"}])
         self.assertTrue(outcome.ok)
-        self.assertEqual(outcome.decision["domain"], "robot")
+        self.assertEqual(outcome.text, "not json at all")
+        self.assertIsNone(outcome.decision)
         self.assertEqual(outcome.stop_reason, "sufficient")
         self.assertEqual(len(outcome.llm_calls), 1)
         self.assertEqual(outcome.llm_calls[0]["stage"], "agent_loop")
+        self.assertEqual(outcome.llm_calls[0]["status"], "ok")
         self.assertEqual(transport.calls[0]["messages"][0]["role"], "system")
         self.assertEqual(transport.calls[0]["model"], "test-model")
         self.assertEqual(outcome.usage["prompt_tokens"], 3)
-
-    def test_invalid_json_retries_then_succeeds(self):
-        transport = FakeTransport(["oops", '{"domain":"robot"}'])
-        outcome = _provider(transport).run(PhaseSpec(phase="main"), [])
-        self.assertTrue(outcome.ok)
-        self.assertEqual(len(outcome.llm_calls), 2)
-        self.assertEqual(outcome.llm_calls[0]["status"], "invalid_json")
-        self.assertEqual(transport.calls[1]["messages"][-1]["role"], "user")
-        self.assertIn("只输出一个 JSON", transport.calls[1]["messages"][-1]["content"])
-
-    def test_invalid_json_exhausted(self):
-        transport = FakeTransport(["bad", "still bad"])
-        outcome = _provider(transport, invalid_retries=1).run(
-            PhaseSpec(phase="main"), [])
-        self.assertFalse(outcome.ok)
-        self.assertEqual(outcome.error, "invalid_json")
-        self.assertTrue(outcome.degraded)
-        self.assertEqual(outcome.validation["state"], "invalid")
-        self.assertEqual(len(outcome.llm_calls), 2)
-
-    def test_schema_invalid_retries(self):
-        transport = FakeTransport([
-            '{"domain":"other"}',
-            '{"domain":"robot"}',
-        ])
-        spec = PhaseSpec(phase="main", schema={
-            "type": "object",
-            "required": ["domain"],
-            "properties": {"domain": {"type": "string", "enum": ["robot"]}},
-        })
-        outcome = _provider(transport).run(spec, [])
-        self.assertTrue(outcome.ok)
-        self.assertEqual(outcome.llm_calls[0]["status"], "invalid_schema")
-        self.assertEqual(outcome.decision["domain"], "robot")
 
     def test_tool_loop_executes_search_and_finish(self):
         seen = []
@@ -288,6 +254,7 @@ class LoopProviderTests(unittest.TestCase):
         outcome = _provider(transport, trace_sink=Sink()).run(
             PhaseSpec(phase="main"), [{"role": "user", "content": "hello"}])
         self.assertTrue(outcome.ok)
+        self.assertEqual(outcome.text, '{"domain":"robot","answer":"hi"}')
         self.assertEqual(len(records), 1)
         self.assertNotIn("messages", records[0])
         self.assertEqual(records[0]["status"], "ok")

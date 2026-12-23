@@ -45,26 +45,26 @@ class WorkflowTests(unittest.TestCase):
     def test_default_stages_chain(self):
         stages = default_stages()
         self.assertEqual([s.id for s in stages],
-                         ["inject_guard", "record_user", "mock_llm"])
+                         ["inject_guard", "record_user", "agent_loop"])
         self.assertEqual([s.node for s in stages],
-                         ["stage.inject_guard", "stage.record_user", "stage.mock_llm"])
+                         ["stage.inject_guard", "stage.record_user", "stage.agent_loop"])
 
-    def test_default_turn_persists_user_tool_assistant(self):
+    def test_default_turn_persists_user_and_assistant(self):
         result = run_turn("wf-roles", "云顶 X2 价格")
-        self.assertIn("模拟回答", result.text)
+        self.assertIn("模拟主决策回答", result.text)
         rows = session_store.get_recent("wf-roles")
-        self.assertEqual([r["role"] for r in rows], ["user", "tool", "assistant"])
+        self.assertEqual([r["role"] for r in rows], ["user", "assistant"])
         self.assertEqual(rows[0]["content"], "云顶 X2 价格")
-        self.assertEqual(rows[1]["tool_call_id"], "mock_call_1")
-        self.assertEqual(rows[1]["name"], "search")
-        self.assertEqual(rows[2]["content"], result.text)
+        self.assertEqual(rows[1]["content"], result.text)
 
         row = self._latest("wf-roles")
         self.assertFalse(row["aborted"])
         nodes = {n["node"]: n["status"] for n in row["path"]}
         self.assertEqual(nodes["stage.inject_guard"], "skipped")
         self.assertEqual(nodes["stage.record_user"], "ok")
-        self.assertEqual(nodes["stage.mock_llm"], "hit")
+        self.assertEqual(nodes["stage.agent_loop"], "hit")
+        self.assertEqual(row["branch"], "chitchat")
+        self.assertEqual(row["agent_loop"]["attempts"], 1)
         self.assertEqual(trace_store.events_of("wf-roles"), [])
 
     def test_inject_blocked_turn_writes_trace_and_session(self):
@@ -143,7 +143,7 @@ class WorkflowTests(unittest.TestCase):
     def test_stage_error_after_prior_turn_keeps_completed_turn(self):
         run_turn("wf-keep", "第一轮")
         before = session_store.get_recent("wf-keep")
-        self.assertEqual([r["role"] for r in before], ["user", "tool", "assistant"])
+        self.assertEqual([r["role"] for r in before], ["user", "assistant"])
 
         def broken(ctx):
             raise RuntimeError("boom")
@@ -178,9 +178,9 @@ class WorkflowTests(unittest.TestCase):
         session_store.append_message("wf-crash", "user", "上次中断")
         result = run_turn("wf-crash", "新的问题")
         rows = session_store.get_recent("wf-crash")
-        self.assertEqual([r["role"] for r in rows], ["user", "tool", "assistant"])
+        self.assertEqual([r["role"] for r in rows], ["user", "assistant"])
         self.assertEqual(rows[0]["content"], "新的问题")
-        self.assertIn("模拟回答", result.text)
+        self.assertIn("模拟主决策回答", result.text)
 
     def test_turn_index_increments_across_turns(self):
         first = run_turn("wf-multi", "你好")

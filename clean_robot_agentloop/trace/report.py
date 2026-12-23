@@ -31,12 +31,22 @@ def render_turn(turn: dict) -> str:
                 call.get("status"), call.get("ms"), call.get("model")))
     if turn.get("agent_loop"):
         al = turn["agent_loop"]
-        lines.append("agent_loop: steps=%s stop=%s" % (
-            al.get("steps_used"), al.get("stop_reason")))
-        for step in al.get("steps") or []:
-            lines.append("  %s %s/%s validation=%s reason=%s" % (
-                step.get("i"), step.get("action"), step.get("ops"),
-                step.get("validation"), step.get("reason")))
+        if "attempt_log" in al or "attempts" in al:
+            lines.append("agent_loop: attempts=%s/%s stop=%s state=%s" % (
+                al.get("attempts"), al.get("max_attempts"),
+                al.get("stop_reason"), al.get("state")))
+            for item in al.get("attempt_log") or []:
+                lines.append("  #%s %s validation=%s errors=%s" % (
+                    item.get("attempt"), item.get("status"),
+                    item.get("decision_state"),
+                    ",".join(str(e) for e in (item.get("errors") or []))))
+        else:
+            lines.append("agent_loop: steps=%s stop=%s" % (
+                al.get("steps_used"), al.get("stop_reason")))
+            for step in al.get("steps") or []:
+                lines.append("  %s %s/%s validation=%s reason=%s" % (
+                    step.get("i"), step.get("action"), step.get("ops"),
+                    step.get("validation"), step.get("reason")))
     if turn.get("retrieval_loop"):
         rl = turn["retrieval_loop"]
         lines.append("retrieval_loop: search_turns=%s/%s stop=%s usable=%s" % (

@@ -113,61 +113,33 @@ class LoopProvider:
     def _run_single(self, started: float, spec: PhaseSpec, model: str,
                     messages: list[dict], loop_context: LoopContext | None,
                     *, stop_check: Callable[[], bool] | None) -> LoopOutcome:
+        """单轮纯客户端调用：不解析、不校验、不重试，校验由 Stage 负责。"""
         calls: list[dict] = []
         steps: list[LoopStep] = []
         usage: dict = {}
-        retries = spec.invalid_retries if spec.invalid_retries is not None else self.config.invalid_retries
-        attempts = 0
-        while True:
-            if stop_check is not None and stop_check():
-                return self._finish(started, spec, model, loop_context,
-                                    calls=calls, steps=steps, usage=usage,
-                                    ok=False, aborted=True, stop_reason="aborted")
-            call_started = time.perf_counter()
-            try:
-                resp = self._complete(spec, model, messages)
-            except Exception as exc:  # noqa: BLE001
-                code = getattr(exc, "code", "provider_error")
-                self._call_record(calls, spec, model, status="error",
-                                  ms=now_ms(call_started), error=code,
-                                  loop_context=loop_context)
-                return self._finish(started, spec, model, loop_context,
-                                    calls=calls, steps=steps, usage=usage,
-                                    ok=False, error=code, degraded=True)
-            _sum_usage(usage, resp.usage)
-            obj = parse_json_object(resp.text)
-            errors = self._validate_decision(obj, spec)
-            if errors or obj is None:
-                status = "invalid_json" if obj is None else "invalid_schema"
-                self._call_record(calls, spec, model, status=status,
-                                  ms=now_ms(call_started), usage=resp.usage,
-                                  loop_context=loop_context)
-                if attempts < retries:
-                    attempts += 1
-                    messages.append({"role": "assistant", "content": resp.text})
-                    messages.append({"role": "user", "content":
-                                     "格式不对。只输出一个 JSON 对象，不要解释或代码块。"})
-                    continue
-                error = "invalid_json" if obj is None else "invalid_schema"
-                return self._finish(started, spec, model, loop_context,
-                                    calls=calls, steps=steps, usage=usage,
-                                    ok=False, error=error, degraded=True,
-                                    validation={"ok": False, "state": "invalid",
-                                                "errors": errors or ["invalid_json"]})
-            self._call_record(calls, spec, model, status="ok",
-                              ms=now_ms(call_started), usage=resp.usage,
+        if stop_check is not None and stop_check():
+            return self._finish(started, spec, model, loop_context,
+                                calls=calls, steps=steps, usage=usage,
+                                ok=False, aborted=True, stop_reason="aborted")
+        call_started = time.perf_counter()
+        try:
+            resp = self._complete(spec, model, messages)
+        except Exception as exc:  # noqa: BLE001
+            code = getattr(exc, "code", "provider_error")
+            self._call_record(calls, spec, model, status="error",
+                              ms=now_ms(call_started), error=code,
                               loop_context=loop_context)
             return self._finish(started, spec, model, loop_context,
                                 calls=calls, steps=steps, usage=usage,
-                                ok=True, decision=obj, stop_reason="sufficient",
-                                validation={"ok": True, "state": None, "errors": []})
-
-    def _validate_decision(self, obj: dict | None, spec: PhaseSpec) -> list[str]:
-        if not isinstance(obj, dict):
-            return ["invalid_json"]
-        if spec.schema:
-            return validate_schema(obj, spec.schema)
-        return []
+                                ok=False, error=code, degraded=True)
+        _sum_usage(usage, resp.usage)
+        self._call_record(calls, spec, model, status="ok",
+                          ms=now_ms(call_started), usage=resp.usage,
+                          loop_context=loop_context)
+        return self._finish(started, spec, model, loop_context,
+                            calls=calls, steps=steps, usage=usage,
+                            ok=True, text=resp.text or "", stop_reason="sufficient",
+                            validation={"ok": True, "state": None, "errors": []})
 
     # ---- tool loop ----
 

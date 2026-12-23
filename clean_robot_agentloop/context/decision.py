@@ -5,7 +5,15 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from common.config import get_decision_config
+from common.word_dict import DOMAIN_FILES
 from provider.validation import validate_schema
+from trace.schema import (
+    EMOTION_REASONS,
+    MAIN_DOMAIN_REASONS,
+    OPS_REASONS,
+    REWRITE_REASONS,
+    SAFETY_REASONS,
+)
 
 DOMAINS = ("robot", "chitchat", "offtopic", "ambiguous")
 STATES = ("safety_stop", "chitchat", "refuse", "execute_ops",
@@ -20,7 +28,10 @@ DEFAULT_OP_SCHEMAS = {
         "required": ["query"],
         "properties": {
             "query": {"type": "string", "minLength": 1},
-            "domain": {"type": ["string", "null"]},
+            "domain": {
+                "type": ["string", "null"],
+                "enum": list(DOMAIN_FILES.keys()) + [None],
+            },
         },
     },
 }
@@ -45,6 +56,80 @@ def _default_allowed_ops() -> tuple[str, ...]:
 
 def _default_op_schemas() -> dict:
     return {k: dict(v) for k, v in DEFAULT_OP_SCHEMAS.items()}
+
+
+def build_main_decision_schema(allowed_ops=None) -> dict:
+    """完整的 MainDecision JSON schema；ops 闭集跟随 decision 配置。"""
+    ops = list(allowed_ops or _default_allowed_ops())
+    return {
+        "type": "object",
+        "required": [
+            "schema_version", "domain", "safety", "rewrite",
+            "ops", "answer", "emotion", "confidence", "reason",
+        ],
+        "properties": {
+            "schema_version": {"type": "integer", "enum": [1]},
+            "domain": {"type": "string", "enum": list(DOMAINS)},
+            "safety": {
+                "type": "object",
+                "required": ["level", "labels"],
+                "properties": {
+                    "level": {"type": "string", "enum": ["none", "stop"]},
+                    "labels": {"type": "array", "items": {"type": "string"}},
+                },
+            },
+            "rewrite": {
+                "type": "object",
+                "required": ["text", "changed"],
+                "properties": {
+                    "text": {"type": "string"},
+                    "changed": {"type": "boolean"},
+                },
+            },
+            "ops": {
+                "type": ["object", "null"],
+                "required": ["name", "args"],
+                "properties": {
+                    "name": {"type": "string", "enum": ops},
+                    "args": {"type": "object"},
+                },
+            },
+            "answer": {
+                "type": ["object", "null"],
+                "required": ["text"],
+                "properties": {
+                    "text": {"type": "string"},
+                    "citations": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                    },
+                },
+            },
+            "emotion": {"type": "string", "enum": ["good", "bad"]},
+            "confidence": {
+                "type": "object",
+                "properties": {
+                    "domain": {"type": ["number", "null"]},
+                    "safety": {"type": ["number", "null"]},
+                    "ops": {"type": ["number", "null"]},
+                },
+            },
+            "reason": {
+                "type": "object",
+                "properties": {
+                    "domain": {"type": "string",
+                               "enum": list(MAIN_DOMAIN_REASONS)},
+                    "safety": {"type": "string", "enum": list(SAFETY_REASONS)},
+                    "rewrite": {"type": "string", "enum": list(REWRITE_REASONS)},
+                    "ops": {"type": "string", "enum": list(OPS_REASONS)},
+                    "emotion": {"type": "string", "enum": list(EMOTION_REASONS)},
+                },
+            },
+        },
+    }
+
+
+MAIN_DECISION_SCHEMA = build_main_decision_schema()
 
 
 class DecisionValidator:
