@@ -15,6 +15,7 @@ TRACE_NODE_LABELS = {
     "stage.inject_guard": "阶段：注入守卫",
     "stage.record_user": "阶段：记录用户消息",
     "stage.agent_loop": "阶段：AgentLoop",
+    "stage.mock_llm": "阶段：Mock LLM 对话",
     "agent_loop.decision": "主决策",
     "stage.retrieval": "阶段：检索",
     "retrieval.search": "检索",

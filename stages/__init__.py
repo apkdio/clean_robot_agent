@@ -8,6 +8,7 @@ from stages.guards import (
     SopRetryGuard,
 )
 from stages.legacy import LegacyGateAdapter, NullLegacyGateAdapter
+from stages.mock_llm import MockLLMStage
 from stages.migration import (
     LEGACY_STAGE_DECISIONS,
     MIGRATION_ACTIONS,
@@ -31,7 +32,7 @@ __all__ = [
     "StageSpec", "StageRunner",
     "MigrationDecision", "MigrationPolicy", "LEGACY_STAGE_DECISIONS",
     "MIGRATION_ACTIONS", "MIGRATION_MODES", "migration_decision",
-    "LegacyGateAdapter", "NullLegacyGateAdapter",
+    "LegacyGateAdapter", "NullLegacyGateAdapter", "MockLLMStage",
     "InjectGuard", "RecordUserGuard", "PendingClarifyGuard",
     "ActiveSopGuard", "SopRetryGuard",
     "SafetyConfig", "SafetyDecision", "SafetyGuards",

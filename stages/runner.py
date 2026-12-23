@@ -23,7 +23,8 @@ def _ctx_mark(ctx: TurnContext) -> str:
 
 def _stage_acted(outcome: StageOutcome, changed: bool) -> bool:
     return (isinstance(outcome, Finish) or bool(outcome.prefix)
-            or outcome.handoff is not None or changed)
+            or outcome.handoff is not None
+            or bool(getattr(outcome, "acted", False)) or changed)
 
 
 def _stage_out(outcome: StageOutcome | None, acted: bool,

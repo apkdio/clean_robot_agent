@@ -24,6 +24,7 @@ class Handoff:
 class Continue:
     prefix: str = ""
     handoff: Handoff | None = None
+    acted: bool = False
 
 
 @dataclass(frozen=True)
