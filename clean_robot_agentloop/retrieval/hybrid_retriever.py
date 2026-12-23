@@ -20,9 +20,10 @@ def _rag_cfg() -> dict:
 
 
 class HybridRetriever:
-    def __init__(self) -> None:
-        self.dense = DenseRetriever()
-        self.sparse = SparseRetriever()
+    def __init__(self, dense=None, sparse=None, rerank_fn=None) -> None:
+        self.dense = dense if dense is not None else DenseRetriever()
+        self.sparse = sparse if sparse is not None else SparseRetriever()
+        self.rerank_fn = rerank_fn if rerank_fn is not None else rerank
 
     def ensure_sparse_index(self) -> int:
         n = build_hybrid_index(self.sparse)
@@ -45,18 +46,21 @@ class HybridRetriever:
         fused = reciprocal_rank_fusion(dense_results, sparse_results,
                                        top_k=candidate_top_k)
         started = time.perf_counter()
-        reranked = rerank(query, fused) if rerank_on else None
+        reranked = self.rerank_fn(query, fused) if rerank_on else None
         if rerank_on:
             trace_store.add_ms("rerank", started)
         if reranked is not None:
             out, degraded = reranked, False
+            score_kind = "rerank"
         else:
             out = self._drop_without_dense_support(fused, dense_results)
+            out = self._with_dense_scores(out, dense_results)
             degraded = rerank_on
+            score_kind = "dense"
         if facts is not None:
             facts.update(
                 filter=filter, dense=len(dense_results), sparse=len(sparse_results),
-                fused=len(fused),
+                fused=len(fused), score_kind=score_kind,
                 rerank={"model": rerank_cfg.get("model") if rerank_on else None,
                         "in": len(fused), "out": len(out), "degraded": degraded},
             )
@@ -100,8 +104,10 @@ class HybridRetriever:
             twice = {"active": False, "kept": 0}
         top = ranked[:final_top_k]
         if trace_out is not None:
+            score_kind = facts.get("score_kind") or ("dense" if degraded else "rerank")
             trace_out.update(passes=passes, merge=self._source_mix(top),
-                             source="first", twice_retrieval=twice)
+                             source="first", twice_retrieval=twice,
+                             score_kind=score_kind)
         logger.info("[Hybrid] query='%s' → %d result(s)", query[:40], len(top))
         return top
 
@@ -134,10 +140,12 @@ class HybridRetriever:
         merged = []
         used = 0
         for item in sorted(best.values(), key=lambda x: x[1], reverse=True):
-            if item[0].page_content in fallback_only:
+            doc, score, meta = item
+            if doc.page_content in fallback_only:
                 if used >= quota:
                     continue
                 used += 1
+                item = (doc, score, {**(meta or {}), "from_full_kb": True})
             merged.append(item)
             if len(merged) == top_k:
                 break
@@ -147,6 +155,17 @@ class HybridRetriever:
     def _drop_without_dense_support(fused, dense_results):
         supported = {doc.page_content for doc, _score in dense_results}
         return [item for item in fused if item[0].page_content in supported]
+
+    @staticmethod
+    def _with_dense_scores(items, dense_results):
+        """降级/未精排时用稠密相似度作为分数，避免 RRF 量纲被下游阈值误杀。"""
+        dense_scores = {doc.page_content: score for doc, score in dense_results}
+        out = []
+        for doc, score, meta in items:
+            new_meta = dict(meta or {})
+            new_meta["score_kind"] = "dense"
+            out.append((doc, dense_scores.get(doc.page_content, score), new_meta))
+        return out
 
 
 _default_retriever = None

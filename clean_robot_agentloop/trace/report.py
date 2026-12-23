@@ -43,8 +43,9 @@ def render_turn(turn: dict) -> str:
             rl.get("search_turns"), rl.get("max_search_turns"),
             rl.get("stop_reason"), rl.get("usable_chunks")))
         for step in rl.get("steps") or []:
-            lines.append("  %s %s %s reason=%s" % (
+            lines.append("  %s %s %s domain=%s full_kb=%s reason=%s" % (
                 step.get("i"), step.get("action"), step.get("query") or "",
+                step.get("domain") or "-", step.get("full_kb", "-"),
                 step.get("reason")))
     if turn.get("answer"):
         lines.append("answer: %s" % _compact(turn["answer"]))
@@ -78,8 +79,9 @@ def main(argv=None) -> int:
     if args.chunks:
         rows = read.read_chunks(args.session, date=args.date, turn_index=args.turn)
         for row in rows:
-            print("step=%s query=%s n_chunks=%s" % (
-                row.get("step"), row.get("query"), row.get("n_chunks")))
+            print("step=%s query=%s full_kb=%s n_chunks=%s" % (
+                row.get("step"), row.get("query"), row.get("full_kb"),
+                row.get("n_chunks")))
             for chunk in row.get("chunks") or []:
                 print("  %s kept=%s reason=%s score=%s" % (
                     chunk.get("cid"), chunk.get("kept"),

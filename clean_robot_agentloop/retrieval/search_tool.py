@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from common.logging import get_logger
+from common.word_dict import domain_filter
 from retrieval.types import Candidate
 
 logger = get_logger("retrieval.search")
@@ -21,6 +22,9 @@ class SearchResult:
     degraded: bool = False
     error: str | None = None
     ms: int = 0
+    full_kb: bool = False
+    score_kind: str = "dense"
+    rerank_degraded: bool = False
 
     @property
     def ok(self) -> bool:
@@ -36,7 +40,25 @@ class SearchResult:
             "degraded": self.degraded,
             "error": self.error,
             "ms": self.ms,
+            "full_kb": self.full_kb,
+            "score_kind": self.score_kind,
+            "rerank_degraded": self.rerank_degraded,
         }
+
+
+def _first_pass(facts: dict) -> dict:
+    passes = facts.get("passes") if isinstance(facts, dict) else None
+    if isinstance(passes, list) and passes and isinstance(passes[0], dict):
+        return passes[0]
+    return facts if isinstance(facts, dict) else {}
+
+
+def _rerank_info(facts: dict) -> dict:
+    first = _first_pass(facts)
+    info = first.get("rerank") if isinstance(first.get("rerank"), dict) else None
+    if info is None and isinstance(facts, dict) and isinstance(facts.get("rerank"), dict):
+        info = facts.get("rerank")
+    return info or {}
 
 
 def _doc_text(doc: Any) -> str:
@@ -65,7 +87,7 @@ class SearchTool:
                step: int = 1) -> SearchResult:
         started = time.perf_counter()
         facts: dict = {}
-        file_filter = {"file_name": domain} if domain else None
+        file_filter = {"file_name": domain_filter(domain)} if domain else None
         try:
             data = self.retriever.search_with_scores(
                 query, filter=file_filter, trace_out=facts)
@@ -94,8 +116,17 @@ class SearchTool:
                 text=_doc_text(doc), score=score_num, metadata=metadata,
                 file=metadata.get("file_name") or metadata.get("file"),
             ))
+        rerank_info = _rerank_info(facts)
+        rerank_degraded = bool(rerank_info.get("degraded"))
+        first = _first_pass(facts)
+        score_kind = str(facts.get("score_kind") or first.get("score_kind")
+                         or ("dense" if rerank_degraded else "rerank"))
+        twice = facts.get("twice_retrieval") if isinstance(facts.get("twice_retrieval"), dict) else {}
         return SearchResult(
             query=query, domain=domain, step=step, candidates=candidates,
-            facts=facts, degraded=bool(facts.get("rerank", {}).get("degraded")),
+            facts=facts, degraded=rerank_degraded,
             ms=int((time.perf_counter() - started) * 1000),
+            full_kb=bool(twice.get("active")),
+            score_kind=score_kind,
+            rerank_degraded=rerank_degraded,
         )

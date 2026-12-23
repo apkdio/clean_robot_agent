@@ -2,4 +2,6 @@ PyYAML>=6.0
 openai>=1.0
 chromadb>=1.5.5
 rank-bm25>=0.2
-# rerank 依赖（可按需安装）：transformers, torch
+# 精排（bge-reranker-v2-m3）；未安装或模型不可用时检索自动降级为稠密分排序
+torch>=2.0
+transformers>=4.40
