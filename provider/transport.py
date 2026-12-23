@@ -1,6 +1,7 @@
 """OpenAI 兼容模型传输层；只负责发请求和取文本，不理解 loop 或业务。"""
 from __future__ import annotations
 
+import json
 import os
 import time
 from typing import Any, Callable, Iterator
@@ -45,6 +46,28 @@ def _normalize_base_url(base_url: str) -> str:
     return url
 
 
+def _tool_calls_of(message: Any) -> list[dict]:
+    calls = getattr(message, "tool_calls", None) or []
+    out = []
+    for call in calls:
+        data = call.model_dump() if hasattr(call, "model_dump") else call
+        if not isinstance(data, dict):
+            continue
+        fn = data.get("function") if isinstance(data.get("function"), dict) else {}
+        args = fn.get("arguments")
+        if not isinstance(args, str):
+            args = json.dumps(args or {}, ensure_ascii=False)
+        out.append({
+            "id": str(data.get("id") or ""),
+            "type": data.get("type") or "function",
+            "function": {
+                "name": str(fn.get("name") or ""),
+                "arguments": args,
+            },
+        })
+    return out
+
+
 class OpenRouterTransport:
     """OpenRouter / OpenAI 兼容接口的薄传输实现。"""
 
@@ -70,7 +93,8 @@ class OpenRouterTransport:
     def complete(self, messages: list[dict], *, model: str = "",
                  temperature: float = 0.0, max_tokens: int = 1024,
                  timeout_ms: int = 30000,
-                 response_format: dict | None = None) -> LLMResponse:
+                 response_format: dict | None = None,
+                 tools: list[dict] | None = None) -> LLMResponse:
         model_name = model or self.model
         if not model_name:
             raise ProviderConfigError("missing_model")
@@ -84,6 +108,9 @@ class OpenRouterTransport:
         }
         if response_format:
             kwargs["response_format"] = response_format
+        if tools:
+            kwargs["tools"] = tools
+            kwargs["tool_choice"] = "auto"
         started = time.perf_counter()
         try:
             resp = client.chat.completions.create(**kwargs)
@@ -96,10 +123,12 @@ class OpenRouterTransport:
         text = getattr(message, "content", None) or ""
         finish_reason = getattr(choice, "finish_reason", None)
         usage = _usage_of(getattr(resp, "usage", None))
-        logger.info("[Provider] complete model=%s ms=%d chars=%d",
-                    model_name, int((time.perf_counter() - started) * 1000), len(text))
+        tool_calls = _tool_calls_of(message)
+        logger.info("[Provider] complete model=%s ms=%d chars=%d tool_calls=%d",
+                    model_name, int((time.perf_counter() - started) * 1000),
+                    len(text), len(tool_calls))
         return LLMResponse(text=text, finish_reason=finish_reason, usage=usage,
-                           model=model_name)
+                           model=model_name, tool_calls=tool_calls)
 
     def stream(self, messages: list[dict], *, model: str = "",
                temperature: float = 0.0, max_tokens: int = 1024,

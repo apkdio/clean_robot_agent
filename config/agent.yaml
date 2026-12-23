@@ -33,3 +33,12 @@ decision:
     - service_point
     - followup
     - clarify
+
+safety:
+  enabled: true
+  carry_max: 2
+  high_conf_margin: 0.0
+
+migration:
+  mode: shadow
+  legacy_fallback: true

@@ -1,9 +1,10 @@
-"""Chroma 稠密检索适配；算法和阈值迁移自外层 mapper/vector_store.py。"""
+"""Chroma 稠密检索适配；直接使用 chromadb，不依赖 LangChain。"""
 from __future__ import annotations
 
 from common.config import get_config, resolve_path
 from common.embedding import get_embedding_model
 from common.logging import get_logger
+from retrieval.types import Document
 from trace import store as trace_store
 
 logger = get_logger("retrieval.dense")
@@ -27,14 +28,13 @@ def _get_collection_name() -> str:
     return _chroma_cfg().get("collection_name", "clean_robot_kb")
 
 
-def get_vector_store():
-    from langchain_chroma import Chroma
+def get_vector_collection():
+    import chromadb
 
-    return Chroma(
-        collection_name=_get_collection_name(),
-        embedding_function=get_embedding_model(),
-        persist_directory=_get_persist_dir(),
-        collection_metadata={"hnsw:space": "cosine"},
+    client = chromadb.PersistentClient(path=_get_persist_dir())
+    return client.get_or_create_collection(
+        name=_get_collection_name(),
+        metadata={"hnsw:space": "cosine"},
     )
 
 
@@ -44,39 +44,48 @@ class DenseRetriever:
         import time
 
         k = top_k if top_k is not None else _rag_cfg().get("retrieval", {}).get("dense_top_k", 10)
-        store = get_vector_store()
-        embedding_fn = getattr(store, "_embedding_function", None)
-        if embedding_fn is not None:
-            started = time.perf_counter()
-            query_embedding = embedding_fn.embed_query(query)
-            trace_store.add_ms("embed_query", started)
-            started = time.perf_counter()
-            results = store.similarity_search_by_vector_with_relevance_scores(
-                query_embedding, k=k, filter=filter)
-            trace_store.add_ms("chroma_dense", started)
-            relevance = store._select_relevance_score_fn()
-            results = [(doc, relevance(score)) for doc, score in results]
-        else:
-            started = time.perf_counter()
-            results = store.similarity_search_with_relevance_scores(query, k=k, filter=filter)
-            trace_store.add_ms("chroma_dense", started)
+        collection = get_vector_collection()
+        total = collection.count()
+        if total <= 0:
+            return []
+        k = max(1, min(int(k), int(total)))
 
+        embedding_fn = get_embedding_model()
+        started = time.perf_counter()
+        query_embedding = embedding_fn.embed_query(query)
+        trace_store.add_ms("embed_query", started)
+
+        started = time.perf_counter()
+        kwargs = {
+            "query_embeddings": [query_embedding],
+            "n_results": k,
+            "include": ["documents", "metadatas", "distances"],
+        }
+        if filter:
+            kwargs["where"] = filter
+        result = collection.query(**kwargs)
+        trace_store.add_ms("chroma_dense", started)
+
+        documents = (result.get("documents") or [[]])[0]
+        metadatas = (result.get("metadatas") or [[]])[0]
+        distances = (result.get("distances") or [[]])[0]
         threshold = _rag_cfg().get("retrieval", {}).get("score_threshold", 0) or 0
-        kept = results
-        if threshold > 0:
-            kept = [(doc, score) for doc, score in results if score >= threshold]
+        kept = []
+        for text, meta, distance in zip(documents, metadatas, distances):
+            score = 1.0 - float(distance) if distance is not None else 0.0
+            if threshold > 0 and score < threshold:
+                continue
+            kept.append((Document(page_content=text or "", metadata=meta or {}), score))
         logger.info("[Dense] query='%s' filter=%s → %d results (threshold=%.2f, kept=%d)",
-                    query[:50], filter, len(results), threshold, len(kept))
+                    query[:50], filter, len(documents), threshold, len(kept))
         return kept
 
 
-def all_documents() -> list:
-    from langchain_core.documents import Document
-
-    store = get_vector_store()
-    data = store._collection.get(include=["metadatas", "documents"])
+def all_documents() -> list[Document]:
+    collection = get_vector_collection()
+    data = collection.get(include=["metadatas", "documents"])
     return [
-        Document(page_content=text, metadata=meta or {})
+        Document(page_content=text or "", metadata=meta or {})
         for text, meta in zip(data.get("documents") or [], data.get("metadatas") or [])
     ]
 

@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 
+from common.embedding import EmbeddingClient
 from retrieval.filters import (
     FilterConfig,
     apply_llm_relevance,
@@ -41,6 +42,32 @@ class FakeRetriever:
 def _candidate(cid, text, score=0.8, metadata=None, rank=1):
     return Candidate(cid=cid, rank=rank, text=text, score=score,
                      metadata=metadata or {}, file=(metadata or {}).get("file_name"))
+
+
+class EmbeddingClientTests(unittest.TestCase):
+    def test_direct_openai_embeddings_interface(self):
+        class Resp:
+            data = [
+                type("Item", (), {"index": 1, "embedding": [2.0, 2.5]})(),
+                type("Item", (), {"index": 0, "embedding": [1.0, 1.5]})(),
+            ]
+
+        class Embeddings:
+            def create(self, **kwargs):
+                self.kwargs = kwargs
+                return Resp()
+
+        class Client:
+            embeddings = Embeddings()
+
+        client = EmbeddingClient(
+            model="bge-m3", base_url="http://ollama/v1", api_key="k",
+            client_factory=lambda *args, **kwargs: Client(),
+        )
+        self.assertEqual(client.embed_documents(["a", "b"]),
+                         [[1.0, 1.5], [2.0, 2.5]])
+        self.assertEqual(client.embed_query("a"), [1.0, 1.5])
+        self.assertEqual(client.embed_documents([]), [])
 
 
 class SearchToolTests(unittest.TestCase):
