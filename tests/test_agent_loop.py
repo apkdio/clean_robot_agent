@@ -13,6 +13,7 @@ from context import store as session_store
 from context.turn_context import TurnContext
 from provider.loop_provider import LoopProvider
 from provider.mock_client import MockLLMClient
+from provider.transport import ProviderError
 from stages.agent_loop import AgentLoopStage
 from stages.contracts import Continue, Finish
 from stages.guards import InjectGuard, RecordUserGuard
@@ -101,6 +102,9 @@ class AgentLoopStageTests(unittest.TestCase):
         self.assertIn("主决策模块", system_content)
         self.assertIn("MainDecision", system_content)
         self.assertIn("schema_version", system_content)
+        self.assertIn("find_models 服务", system_content)
+        self.assertIn("服务参数规范", system_content)
+        self.assertIn("budget_max", system_content)
         row = self._latest()
         self.assertEqual(row["branch"], "chitchat")
         self.assertEqual(row["agent_loop"]["attempts"], 1)
@@ -182,12 +186,39 @@ class AgentLoopStageTests(unittest.TestCase):
         self.assertEqual(row["agent_loop"]["attempts"], 3)
         self.assertEqual(row["agent_loop"]["stop_reason"], "max_attempts")
         self.assertEqual(row["agent_loop"]["fallback"], "refuse")
+        self.assertEqual(row["agent_loop"]["refuse_reason"], "invalid_json")
+        self.assertEqual(row["branch"], "refuse")
+        self.assertEqual(row["tag"], "fallback_refuse")
+        self.assertEqual(row["route"]["fallback"]["reason"], "invalid_json")
+        self.assertEqual(row["route"]["fallback"]["stop_reason"], "max_attempts")
+        self.assertEqual(row["route"]["fallback"]["attempts"], 3)
         self.assertEqual([c["status"] for c in row["llm_calls"]],
                          ["invalid_json", "invalid_json", "invalid_json"])
         node = next(n for n in row["path"] if n["node"] == "agent_loop.decision")
         self.assertEqual(node["status"], "degraded")
-        self.assertTrue(any("stopped without valid decision" in line
+        self.assertTrue(any("refused by fallback" in line
                             for line in logs.output))
+        self.assertIn("refuse: reason=invalid_json fallback=refuse",
+                      report.render_turn(row))
+
+    def test_provider_error_refuses_with_reason(self):
+        client = MockLLMClient(responses=[ProviderError("provider_timeout")])
+        stage = AgentLoopStage(provider=_provider_from_client(client))
+        trace_store.begin_turn(self.sid, "你好")
+        ctx = TurnContext.from_query(self.sid, "你好")
+        with self.assertLogs("stages.agent_loop", level="WARNING"):
+            outcome = stage(ctx)
+        trace_store.end_turn(reply=outcome.text if isinstance(outcome, Finish) else "")
+
+        self.assertIsInstance(outcome, Finish)
+        self.assertEqual(outcome.text, REFUSE_REPLY)
+        self.assertEqual(len(client.calls), 1)
+        row = self._latest()
+        self.assertEqual(row["agent_loop"]["stop_reason"], "provider_timeout")
+        self.assertEqual(row["agent_loop"]["refuse_reason"], "provider_timeout")
+        self.assertEqual(row["route"]["fallback"]["reason"], "provider_timeout")
+        self.assertEqual(row["branch"], "refuse")
+        self.assertEqual(row["tag"], "fallback_refuse")
 
     def test_branch_mapping_safety_refuse_ops_and_search(self):
         cases = [
@@ -303,6 +334,9 @@ class AgentLoopStageTests(unittest.TestCase):
         row = self._latest()
         self.assertEqual(row["agent_loop"]["attempts"], 1)
         self.assertEqual(row["agent_loop"]["stop_reason"], "validation_error")
+        self.assertEqual(row["agent_loop"]["refuse_reason"], "validation_error")
+        self.assertEqual(row["branch"], "refuse")
+        self.assertEqual(row["tag"], "fallback_refuse")
 
     def test_missing_op_validator_rejected_at_init(self):
         with self.assertRaises(ValueError):

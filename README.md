@@ -15,6 +15,7 @@ clean_robot_agentloop/
 ├── stages/          # AgentLoop / Retrieval / Generation Stage
 ├── validation/      # 各 Stage 注册的 op 参数校验器与 OpValidationHarness
 ├── ops/             # Ops 执行器契约、注册表与业务 executor 模块
+├── service/         # 业务服务目录：各服务维护自己的 schema / prompt（如 service/find_models）
 ├── retrieval/       # 入库、search 工具、filter、hybrid retriever、rerank、search_knowledge
 ├── trace/           # Trace v5 读写、events/chunks 旁路、report
 ├── workflow.py      # 单轮 workflow 入口：trace 开闭 + StageRunner 编排
@@ -57,12 +58,15 @@ result = search_knowledge("云顶 X2 价格", domain="model")
 
 ## 运行 workflow
 
-当前 MVP 的 Stage 链：`inject_guard` → `record_user` → `agent_loop` → `ops_dispatch`。
-主决策 prompt 在 `prompts/main_decision.md`，完整 MainDecision schema 由 `context/decision.py::build_main_decision_schema` 按配置生成（含 `ops` 闭集）；
+当前 MVP 的 Stage 链：`inject_guard` → `record_user` → `agent_loop` → `ops_dispatch` → `generation`。
+主决策 prompt 在 `prompts/main_decision.md`，完整 MainDecision schema 由 `context/decision.py::build_main_decision_schema` 按配置生成（含 `ops` 闭集）；prompt 文件统一由 `common/prompts.py::load_prompt/load_prompt_file` 读取（UTF-8 + strip），不引入占位模板渲染，动态上下文由 ContextBuilder 的独立 section 提供；
 主 AgentLoop Stage 由代码完成 JSON/schema 校验、互斥状态机校验、`validation/` 提供的 op 参数校验/归一化和最多 3 次尝试（1 次正常 + 2 次修复）；校验失败时只把
 `assistant(上次原文) + user(校验反馈)` 放进 Stage 内存工作消息重试，不写入会话历史。
-各 op 校验器在 `validation/agent_loop.py` 中像 SOP 一样通过 `register(op, fn, stage=...)` 注册进统一列表；暂不需要额外校验的 op 注册 `pass_validator`（返回 `PASS`）。
+各 op 校验器通过 `register(op, fn, stage=...)` 注册进 `validation/` 统一列表：`find_models` 由 `service/find_models/validator.py` 自行维护并注册，其余通用/占位校验在 `validation/agent_loop.py`（暂不需要额外校验的 op 注册 `pass_validator`，返回 `PASS`）。
 `execute_ops` 会 Handoff 给确定性的 `ops_dispatch` Stage，按 `ctx.ops.name` 从 `ops/` 注册表查 executor 执行（`OpReply` 文本/Handoff 或 `NotMine` 兜底）；`knowledge_search` 仍直接 Handoff 给 Retrieval。
+executor 返回 `OpReply(text=...)` 时，`ops_dispatch` 把文案写入 `ctx.direct_answer` 并 Handoff 给 `generation` Stage；`GenerationStage` 不调用 LLM，只应用 `reply_policy` prefix 后用 for 循环按块 yield（`Finish(stream=...)`），由 `Workflow.iter_run` 逐块输出、全部消费后落 assistant 会话。trace 记录 `route.ops.next=generation`、`route.generation`（source/chars/chunks/prefix_kind）、`generate` 节点和 `stage.generate` span（含 `stream_completed`）。
+主 AgentLoop Stage 的 provider 故障 / aborted / 3 次校验耗尽 / 非可重试校验错误统一返回固定拒答 `REFUSE_REPLY`，不接旧危险词算法兜底；trace 会写 `agent_loop.refuse_reason`、`route.fallback{kind,reason,stop_reason,attempts}`、行为 tag `fallback_refuse` → `branch=refuse`，并在报告里打印 `refuse: reason=...`。
+各服务的 schema / prompt / 校验函数放在 `service/<service>/`（当前已有 `service/find_models/{schema.py,prompt.md,validator.py}`）；主 AgentLoop Stage 会把各服务 prompt 拼到主决策 system prompt 的「服务参数规范」段，`validation/` 导入时会触达各 service 的校验器注册。`find_models` 要求 args 非空（任意非空字段组合都是有效查询场景），且 `order` 与 `limit` 必须成对出现或同时省略。
 
 默认使用 mock LLM 会话；本地配置了 `robot_key` 时可用 `--provider real` 调真实模型（OpenRouter）：
 

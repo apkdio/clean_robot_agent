@@ -35,6 +35,9 @@ def render_turn(turn: dict) -> str:
             lines.append("agent_loop: attempts=%s/%s stop=%s state=%s" % (
                 al.get("attempts"), al.get("max_attempts"),
                 al.get("stop_reason"), al.get("state")))
+            if al.get("refuse_reason"):
+                lines.append("refuse: reason=%s fallback=%s" % (
+                    al.get("refuse_reason"), al.get("fallback")))
             for item in al.get("attempt_log") or []:
                 lines.append("  #%s %s validation=%s errors=%s" % (
                     item.get("attempt"), item.get("status"),

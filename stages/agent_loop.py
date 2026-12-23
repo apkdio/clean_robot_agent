@@ -6,6 +6,7 @@ from typing import Any
 from common.logging import get_logger
 from common.prompts import load_prompt
 from common.word_dict import AFTERSALES_HOTLINE, REFUSE_REPLY, SAFETY_STOP_REPLY
+from service import service_prompt_block
 from context import store as session_store
 from context.builder import ContextBuilder
 from context.decision import (
@@ -28,6 +29,12 @@ DEFAULT_MAIN_SYSTEM_PROMPT = (
     "你是扫地机器人客服的主决策助手。读取最近对话与当前 query，输出一个 MainDecision JSON；"
     "只输出 JSON 对象，不要解释或代码块。"
 )
+
+
+def _default_system_prompt() -> str:
+    base = load_prompt("main_decision", DEFAULT_MAIN_SYSTEM_PROMPT)
+    services = service_prompt_block()
+    return base + ("\n\n## 服务参数规范\n\n" + services if services else "")
 
 HANDOFF_TARGETS = {
     "knowledge_search": "retrieval",
@@ -64,7 +71,7 @@ class AgentLoopStage:
         self.spec = PhaseSpec(
             phase="main",
             system=(system_prompt if system_prompt is not None
-                    else load_prompt("main_decision", DEFAULT_MAIN_SYSTEM_PROMPT)),
+                    else _default_system_prompt()),
             schema=self.schema,
             max_turns=1,
             tools=[],
@@ -94,6 +101,7 @@ class AgentLoopStage:
         accepted_validation: ValidationResult | None = None
         last_errors: list[str] = []
         stop_reason = "max_attempts"
+        last_attempt_status = "invalid_state"
         last_model = ""
         llm_seq = 0
 
@@ -176,6 +184,7 @@ class AgentLoopStage:
                         status = "invalid_state"
                         last_errors = list(validation.errors or ["invalid_state"])
 
+            last_attempt_status = status
             self._record_attempt(loop, attempt, False, last_errors,
                                  trial_state, status)
             llm_seq = self._emit_llm_calls(outcome, llm_seq, status, last_errors)
@@ -212,11 +221,20 @@ class AgentLoopStage:
             "state": "invalid",
             "errors": list(last_errors),
         }
-        self._trace_failure(loop, stop_reason, last_errors, last_model,
-                            self.max_attempts)
+        refuse_reason = self._refuse_reason(stop_reason, last_attempt_status,
+                                            last_errors)
+        self._trace_failure(loop, stop_reason, refuse_reason, last_errors,
+                            last_model, self.max_attempts)
+        trace_store.route("fallback", kind="refuse", reason=refuse_reason,
+                          stop_reason=stop_reason,
+                          attempts=len(loop.attempts))
+        trace_store.note_behavior("fallback_refuse", {
+            "reason": refuse_reason,
+            "stop_reason": stop_reason,
+        })
         logger.warning(
-            "[AgentLoop] stopped without valid decision: reason=%s errors=%s",
-            stop_reason, ", ".join(last_errors)[:200])
+            "[AgentLoop] refused by fallback: reason=%s stop=%s errors=%s",
+            refuse_reason, stop_reason, ", ".join(last_errors)[:200])
         return Finish(text=REFUSE_REPLY)
 
     @staticmethod
@@ -293,8 +311,25 @@ class AgentLoopStage:
             out={"state": state, "attempts": len(loop.attempts)})
 
     @staticmethod
+    def _refuse_reason(stop_reason: str, last_status: str,
+                       errors: list[str]) -> str:
+        if stop_reason == "max_attempts":
+            if last_status in ("invalid_json", "invalid_schema",
+                               "invalid_state", "invalid_args"):
+                return last_status
+            return "max_attempts"
+        if stop_reason == "validation_error":
+            first = str(errors[0]) if errors else ""
+            if first == "unknown_op":
+                return "op_not_recognized"
+            if first in ("invalid_args", "validation_error"):
+                return first
+            return "validation_error"
+        return stop_reason or "invalid_state"
+
+    @staticmethod
     def _trace_failure(loop: LoopContext, stop_reason: str,
-                       errors: list[str], model: str,
+                       refuse_reason: str, errors: list[str], model: str,
                        max_attempts: int) -> None:
         clean_errors = [str(e)[:200] for e in errors[:8]]
         trace_store.agent_loop({
@@ -308,10 +343,12 @@ class AgentLoopStage:
             "state": "invalid",
             "errors": clean_errors,
             "fallback": "refuse",
+            "refuse_reason": refuse_reason,
         })
         trace_store.node(
             "agent_loop.decision", kind="decision", status="degraded",
             out={"state": "invalid", "attempts": len(loop.attempts),
+                 "refuse_reason": refuse_reason,
                  "errors": clean_errors[:3]})
 
     def _route_accepted(self, ctx: TurnContext, state: str) -> StageOutcome:
