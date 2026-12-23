@@ -1,0 +1,45 @@
+clean_robot_agentloop/provider/types.py
+  s_40681318f5a20b::t_ad952109b23c3d 135-146
+clean_robot_agentloop/common/word_dict.py
+  s_40681318f5a20b::t_036ac22dbaa855 13-16
+clean_robot_agentloop/tests/test_context.py
+  s_40681318f5a20b::t_3d701c66857f59 1-163,165-171,173-174,176-198
+  s_40681318f5a20b::t_856e94d8165b50 164,172,175
+clean_robot_agentloop/common/config.py
+  s_40681318f5a20b::t_71ec64560a1f33 45-52
+clean_robot_agentloop/context/builder.py
+  s_40681318f5a20b::t_f91d175861636b 1-238,240,242,247,252-336
+  s_40681318f5a20b::t_5983e471392a5f 239,241,243-246,248-251
+clean_robot_agentloop/config/agent.yaml
+  s_40681318f5a20b::t_c0e637c0d3a0ff 20-35
+clean_robot_agentloop/context/lifecycle.py
+  s_40681318f5a20b::t_e8716d3be37521 1-26
+clean_robot_agentloop/config/agent_template.yaml
+  s_40681318f5a20b::t_bab0cd3b56b09f 20-35
+clean_robot_agentloop/context/phase.py
+  s_40681318f5a20b::t_604ed320b44e83 1-29
+clean_robot_agentloop/context/decision.py
+  s_40681318f5a20b::t_53af6b610759fd 1-149
+clean_robot_agentloop/tests/test_decision.py
+  s_40681318f5a20b::t_32af21cfc06e57 1-184
+clean_robot_agentloop/context/__init__.py
+  s_40681318f5a20b::t_3127a2333de067 1-23
+clean_robot_agentloop/context/turn_context.py
+  s_40681318f5a20b::t_df54979016e8d2 1-167
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "3e705cc101b7e31e20b6fe63a16beb3d03dc7f4d",
+  "prompts": {},
+  "sessions": {
+    "s_40681318f5a20b": {
+      "agent_id": {
+        "tool": "chengxiaobang",
+        "id": "s_p0tu8b8f9edg",
+        "model": "DeepSeek-V4.1-Flash"
+      },
+      "human_author": "apkdio <wanqw@trip.com>"
+    }
+  }
+}
