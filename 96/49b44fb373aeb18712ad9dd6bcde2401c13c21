@@ -1,0 +1,113 @@
+clean_robot_agentloop/tests/test_workflow.py
+  s_d8da3deee92e99::t_e784cfbec66a75 49,52-53
+clean_robot_agentloop/tests/test_validation.py
+  s_d8da3deee92e99::t_22875375b2727b 22-23,25-26
+  s_d8da3deee92e99::t_be49d63d7433ba 95
+  s_d8da3deee92e99::t_061fe82d064f58 109,111-121
+  s_d8da3deee92e99::t_a74b1bfaf90b4b 83-94,96-108,110,122
+clean_robot_agentloop/tests/test_import_isolation.py
+  s_d8da3deee92e99::t_00517c9dd25944 35-36
+  s_d8da3deee92e99::t_086df566a6c20c 9-10
+clean_robot_agentloop/service/find_models/schema.py
+  s_d8da3deee92e99::t_077cbbaa3eacea 30
+  s_d8da3deee92e99::t_2e02f707ef7d9e 1-29,31-66
+clean_robot_agentloop/validation/__init__.py
+  s_d8da3deee92e99::t_63a55f92122625 15-16
+clean_robot_agentloop/tests/test_service.py
+  s_d8da3deee92e99::t_689527bb3c938a 18
+  s_d8da3deee92e99::t_db925a28bf60d1 37
+  s_d8da3deee92e99::t_e9bc7b4d7afaca 1-10,12-17,19-32,34-36,38-45
+  s_d8da3deee92e99::t_eccd5d012cb856 33
+clean_robot_agentloop/service/find_models/validator.py
+  s_d8da3deee92e99::t_5f458de3f188fa 118-126
+  s_d8da3deee92e99::t_b344df8f8afc29 1-7,9-56,62-117,127-160
+  s_d8da3deee92e99::t_8b5de8828ae9f0 8
+  s_d8da3deee92e99::t_289481d5bff6ac 57-61
+clean_robot_agentloop/provider/validation.py
+  s_d8da3deee92e99::t_f73d8b96e7edfa 53-56
+clean_robot_agentloop/README.md
+  s_d8da3deee92e99::t_6746c7983d56fd 69
+  s_d8da3deee92e99::t_fc1b23fed1f45e 65
+  s_d8da3deee92e99::t_3bea7ab94bfca7 67
+  s_d8da3deee92e99::t_bb4b308b704811 61
+  s_d8da3deee92e99::t_1f1ecaf0698e6b 68
+  s_d8da3deee92e99::t_16bf054fcb902c 18
+  s_d8da3deee92e99::t_2ef1acfb108cec 62
+clean_robot_agentloop/service/find_models/prompt.md
+  s_d8da3deee92e99::t_17e7881fee25e0 13-14,20
+  s_d8da3deee92e99::t_e67098f7a5756b 1-2,4-12,15-19
+  s_d8da3deee92e99::t_f39685007f2f69 3
+clean_robot_agentloop/tests/test_ops.py
+  s_d8da3deee92e99::t_b51702dda099e1 225-226,229-230
+  s_d8da3deee92e99::t_a1c902acb68d63 110-112,114-116,121
+clean_robot_agentloop/service/find_models/__init__.py
+  s_d8da3deee92e99::t_7986730b1c5c8f 34
+  s_d8da3deee92e99::t_45064b8bee385e 1-5,9-15,17,19-21,23-31,33,35
+  s_d8da3deee92e99::t_3b6c195f87d9df 6-7
+  s_d8da3deee92e99::t_42f180776d8b20 8,16
+  s_d8da3deee92e99::t_0d666847905452 18,22
+  s_d8da3deee92e99::t_c8dfc0e7743354 32
+clean_robot_agentloop/stages/generation.py
+  s_d8da3deee92e99::t_eabbff74199b2e 1-52
+clean_robot_agentloop/stages/agent_loop.py
+  s_d8da3deee92e99::t_364f5b61463ce9 224-234,236-237
+  s_d8da3deee92e99::t_12c4d60eb9aff6 9
+  s_d8da3deee92e99::t_c4f35d23af3e5e 33-38
+  s_d8da3deee92e99::t_53d51d746f97bd 74
+  s_d8da3deee92e99::t_c571d99455faca 104
+clean_robot_agentloop/stages/ops_dispatch.py
+  s_d8da3deee92e99::t_8d4e990601443a 70-71,79,83-85
+clean_robot_agentloop/trace/report.py
+  s_d8da3deee92e99::t_2576aba27f6067 38-40
+clean_robot_agentloop/stages/migration.py
+  s_d8da3deee92e99::t_0099e2a495b042 29-30
+clean_robot_agentloop/stages/__init__.py
+  s_d8da3deee92e99::t_73a7daa7e9b71b 39
+  s_d8da3deee92e99::t_3d07690984fde8 4
+clean_robot_agentloop/tests/test_generation.py
+  s_d8da3deee92e99::t_c4a7ecf6a57586 1-146
+clean_robot_agentloop/common/prompts.py
+  s_d8da3deee92e99::t_4589325298ab4c 1,4-5,9-11,14,17-21
+clean_robot_agentloop/trace/schema.py
+  s_d8da3deee92e99::t_64e8a9e07d4b05 26
+  s_d8da3deee92e99::t_a71e59b028929c 70
+  s_d8da3deee92e99::t_7c6ffea3ee57f2 107-112
+clean_robot_agentloop/tests/test_agent_loop.py
+  s_d8da3deee92e99::t_2094a38a10b3e6 16
+  s_d8da3deee92e99::t_0281437b6c68b4 106
+  s_d8da3deee92e99::t_a06bedfbf8d2a0 189-194,199,201-221
+  s_d8da3deee92e99::t_cd6c3dcbbc1889 105,107
+  s_d8da3deee92e99::t_dd5bdfc6724d1e 337-339
+clean_robot_agentloop/workflow.py
+  s_d8da3deee92e99::t_28ad09897796dc 13
+  s_d8da3deee92e99::t_76256d780be554 29,39
+clean_robot_agentloop/validation/agent_loop.py
+  s_d8da3deee92e99::t_afd69171863736 1-4
+clean_robot_agentloop/ops/base.py
+  s_d8da3deee92e99::t_45d932d5ec1200 5,8-10,26-30
+clean_robot_agentloop/service/__init__.py
+  s_d8da3deee92e99::t_90d2bc2016b6e4 1-3,5-21,23-25
+  s_d8da3deee92e99::t_be983fcbe9833e 4
+  s_d8da3deee92e99::t_99967ba0dc5600 22
+clean_robot_agentloop/tests/test_stages.py
+  s_d8da3deee92e99::t_d185bda566d801 81
+  s_d8da3deee92e99::t_82e254b0516b27 89
+clean_robot_agentloop/prompts/main_decision.md
+  s_d8da3deee92e99::t_529ece1afda384 49
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "9649b44fb373aeb18712ad9dd6bcde2401c13c21",
+  "prompts": {},
+  "sessions": {
+    "s_d8da3deee92e99": {
+      "agent_id": {
+        "tool": "chengxiaobang",
+        "id": "s_aitmef2wkuv6",
+        "model": "DeepSeek-V4.1-Flash"
+      },
+      "human_author": "apkdio <wanqw@trip.com>"
+    }
+  }
+}
