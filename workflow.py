@@ -11,6 +11,7 @@ from provider.loop_provider import LoopProvider
 from provider.mock_client import build_mock_provider
 from stages.agent_loop import AgentLoopStage
 from stages.guards import InjectGuard, RecordUserGuard, _append_message
+from stages.ops_dispatch import OpsDispatchStage
 from stages.runner import StageRunner, StageSpec
 from trace import store as trace_store
 
@@ -22,9 +23,9 @@ class WorkflowResult:
     text: str
 
 
-def default_stages(*, message_sink=None, provider: Any = None
-                   ) -> tuple[StageSpec, ...]:
-    """当前 MVP 链：注入守卫 → 记录用户消息 → 主 AgentLoop Stage（mock LLM 会话）。"""
+def default_stages(*, message_sink=None, provider: Any = None,
+                   ops_registry: Any = None) -> tuple[StageSpec, ...]:
+    """当前 MVP 链：注入守卫 → 记录用户消息 → 主 AgentLoop Stage → Ops 分发。"""
     sink = message_sink if message_sink is not None else session_store
     active_provider = provider if provider is not None else build_mock_provider()
     return (
@@ -32,6 +33,8 @@ def default_stages(*, message_sink=None, provider: Any = None
         StageSpec("record_user", "stage.record_user", RecordUserGuard(sink)),
         StageSpec("agent_loop", "stage.agent_loop",
                   AgentLoopStage(provider=active_provider, history_source=sink)),
+        StageSpec("ops_dispatch", "stage.ops_dispatch",
+                  OpsDispatchStage(registry=ops_registry)),
     )
 
 
@@ -39,11 +42,13 @@ class Workflow:
     """固定 stage 序列的单轮执行器；负责 trace 开闭、会话落盘与中断回滚。"""
 
     def __init__(self, stages: tuple[StageSpec, ...] | list[StageSpec] | None = None,
-                 *, message_sink=None, provider: Any = None):
+                 *, message_sink=None, provider: Any = None,
+                 ops_registry: Any = None):
         self.message_sink = message_sink if message_sink is not None else session_store
         self.stages = (tuple(stages) if stages is not None
                        else default_stages(message_sink=self.message_sink,
-                                           provider=provider))
+                                           provider=provider,
+                                           ops_registry=ops_registry))
 
     def _cleanup(self, session_id: str) -> None:
         cleanup = getattr(self.message_sink, "cleanup_interrupted_turn", None)
@@ -98,22 +103,26 @@ class Workflow:
             trace_store.end_turn(aborted=aborted, reply="".join(pieces))
 
 
-def build_workflow(*, message_sink=None, provider: Any = None) -> Workflow:
-    return Workflow(default_stages(message_sink=message_sink, provider=provider),
+def build_workflow(*, message_sink=None, provider: Any = None,
+                   ops_registry: Any = None) -> Workflow:
+    return Workflow(default_stages(message_sink=message_sink, provider=provider,
+                                   ops_registry=ops_registry),
                     message_sink=message_sink)
 
 
 def run_turn(session_id: str, query: str, *, message_sink=None,
-             provider: Any = None,
+             provider: Any = None, ops_registry: Any = None,
              turn_index: int | None = None) -> WorkflowResult:
-    return build_workflow(message_sink=message_sink, provider=provider).run(
+    return build_workflow(message_sink=message_sink, provider=provider,
+                          ops_registry=ops_registry).run(
         session_id, query, turn_index=turn_index)
 
 
 def iter_run_turn(session_id: str, query: str, *, message_sink=None,
-                  provider: Any = None,
+                  provider: Any = None, ops_registry: Any = None,
                   turn_index: int | None = None) -> Iterator[str]:
-    return build_workflow(message_sink=message_sink, provider=provider).iter_run(
+    return build_workflow(message_sink=message_sink, provider=provider,
+                          ops_registry=ops_registry).iter_run(
         session_id, query, turn_index=turn_index)
 
 
