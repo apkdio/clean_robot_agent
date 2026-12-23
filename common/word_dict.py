@@ -36,4 +36,50 @@ SAFETY_HINT = (
     "建议先保持断电停机，避免出现安全风险。"
 )
 
+# 知识域 → 知识库文件名（data/knowledge/ 下的 basename，与 chunk 的 file_name 一致）。
+DOMAIN_FILES = {
+    "brand": ["不染一尘品牌介绍.txt"],
+    "consulting": ["不染一尘选购指南.txt"],
+    "model": ["不染一尘具体型号.txt"],
+    "repair": ["不染一尘常见维修问题.txt"],
+    "aftersales": ["不染一尘售后服务.txt"],
+    "maintain": ["不染一尘常见维修问题.txt"],
+    "operation": ["不染一尘机器人操作指南.txt"],
+}
+DOMAIN_MAP = {name: files[0] for name, files in DOMAIN_FILES.items()}
+
+
+def domain_files_of(name: str) -> list[str]:
+    """域 key 或主文件名 → 该域包含的文件列表；未知名字按文件名原样返回。"""
+    if name in DOMAIN_FILES:
+        return list(DOMAIN_FILES[name])
+    for files in DOMAIN_FILES.values():
+        if files and files[0] == name:
+            return list(files)
+    return [name]
+
+
+def domain_filter(name: str):
+    """域 → 检索 where 过滤条件；多文件域用 $in。"""
+    files = domain_files_of(name)
+    return files[0] if len(files) == 1 else {"$in": files}
+
+
+def validate_knowledge_domains(data_dir: str) -> list[str]:
+    """启动自检：域指向的文件缺失、目录里未被认领的文件。"""
+    import os
+
+    if not os.path.isdir(data_dir):
+        return ["知识库目录不存在：%s" % data_dir]
+    on_disk = {f for f in os.listdir(data_dir) if os.path.isfile(os.path.join(data_dir, f))}
+    problems, claimed = [], set()
+    for domain, files in DOMAIN_FILES.items():
+        for f in files:
+            claimed.add(f)
+            if f not in on_disk:
+                problems.append("域 %s 指向的文件不存在：%s" % (domain, f))
+    for f in sorted(on_disk - claimed):
+        problems.append("目录里的文件没有被任何域认领：%s" % f)
+    return problems
+
 

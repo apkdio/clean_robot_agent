@@ -90,9 +90,11 @@ class TraceV5Tests(unittest.TestCase):
         c2 = [{"cid": "s2-r1", "rank": 1, "text": "活动价", "score": 0.88,
                "file": "model.txt", "kept": True, "filter_reason": None}]
         rec1 = trace_store.record_chunks(1, "retrieval", "云顶 X2 价格",
-                                         "model", "search", c1)
+                                         "model", "search", c1, full_kb=True)
         rec2 = trace_store.record_chunks(2, "retrieval", "云顶 X2 活动价",
                                          "model", "search", c2)
+        self.assertTrue(rec1["full_kb"])
+        self.assertFalse(rec2["full_kb"])
         self.assertEqual(rec1["n_chunks"], 1)
         self.assertEqual(rec1["chunks"][1]["kept"], False)
         self.assertEqual(rec1["chunks"][1]["filter_reason"], "low_score")

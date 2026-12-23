@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass, replace
 from typing import Callable
 
-from common.word_dict import INJECT_RE
+from common.word_dict import INJECT_RE, domain_files_of
 from retrieval.types import Candidate
 
 RELEVANCE_LABELS = ("relevant", "partial", "irrelevant")
@@ -15,7 +15,7 @@ RELEVANCE_LABELS = ("relevant", "partial", "irrelevant")
 class FilterConfig:
     score_threshold: float = 0.0
     min_chars: int = 1
-    domain_key: str = "domain"
+    domain_key: str = "file_name"
     inject_re: re.Pattern | None = INJECT_RE
 
 
@@ -59,6 +59,14 @@ def _count(reasons: dict[str, int], key: str) -> None:
     reasons[key] = reasons.get(key, 0) + 1
 
 
+def _domain_match(candidate: Candidate, domain: str, key: str) -> bool:
+    file_name = (candidate.file or candidate.metadata.get(key)
+                 or candidate.metadata.get("file_name"))
+    if not file_name:
+        return True
+    return file_name in set(domain_files_of(domain))
+
+
 def deterministic_filter(candidates: list[Candidate], *,
                          domain: str | None = None,
                          config: FilterConfig | None = None) -> FilterResult:
@@ -81,7 +89,7 @@ def deterministic_filter(candidates: list[Candidate], *,
         elif (candidate.score is not None
               and candidate.score < float(cfg.score_threshold or 0.0)):
             reason = "low_score"
-        elif domain and candidate.metadata.get(cfg.domain_key) not in (None, domain):
+        elif domain and not _domain_match(candidate, domain, cfg.domain_key):
             reason = "domain_mismatch"
         if reason:
             dropped.append(replace(candidate, kept=False, filter_reason=reason))

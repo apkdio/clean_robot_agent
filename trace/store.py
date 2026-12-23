@@ -359,7 +359,8 @@ def _normalize_chunk(item, step: int, rank: int) -> dict:
 
 def record_chunks(step: int, phase: str = "retrieval", query: str = "",
                   domain: str | None = None, tool: str = "search",
-                  candidates: list | None = None) -> dict:
+                  candidates: list | None = None,
+                  full_kb: bool = False) -> dict:
     """每次检索追加一条 chunks 旁路记录；丢弃候选也保留。"""
     turn = _require_turn()
     chunks = [_normalize_chunk(item, step, rank)
@@ -374,6 +375,7 @@ def record_chunks(step: int, phase: str = "retrieval", query: str = "",
         "tool": tool,
         "query": query,
         "domain": domain,
+        "full_kb": bool(full_kb),
         "n_chunks": sum(1 for c in chunks if c["kept"]),
         "chunks": chunks,
     }
@@ -388,9 +390,10 @@ def record_chunks(step: int, phase: str = "retrieval", query: str = "",
 
 
 def chunks(candidates: list, *, step: int = 1, phase: str = "retrieval",
-           query: str = "", domain: str | None = None, tool: str = "search") -> dict:
+           query: str = "", domain: str | None = None, tool: str = "search",
+           full_kb: bool = False) -> dict:
     return record_chunks(step, phase=phase, query=query, domain=domain,
-                         tool=tool, candidates=candidates)
+                         tool=tool, candidates=candidates, full_kb=full_kb)
 
 
 def verify(checked: list | None = None, missing: list | None = None,
