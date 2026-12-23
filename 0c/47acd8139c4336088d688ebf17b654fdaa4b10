@@ -1,0 +1,94 @@
+clean_robot_agentloop/prompts/main_decision.md
+  s_d8da3deee92e99::t_0e502d265310ef 49
+  s_d8da3deee92e99::t_2a67bdd20c366e 46
+  s_d8da3deee92e99::t_dd366cb749cdb8 1-45,47-48,50-89
+clean_robot_agentloop/workflow.py
+  s_d8da3deee92e99::t_724b817228eb32 10
+  s_d8da3deee92e99::t_302842c46bfda8 124,126-127
+  s_d8da3deee92e99::t_ef04d89ca78b7e 6,11-12,25-27,29,33-34,42,45-46,101-103,107,109,114,116
+clean_robot_agentloop/provider/types.py
+  s_d8da3deee92e99::t_b5cde77eeea378 139-140,154-155
+clean_robot_agentloop/provider/mock_client.py
+  s_d8da3deee92e99::t_e6e8ee6d704edd 1-80
+clean_robot_agentloop/validation/__init__.py
+  s_d8da3deee92e99::t_e3996604c5bd83 1-25
+clean_robot_agentloop/tests/test_agent_loop.py
+  s_d8da3deee92e99::t_fb98f00617f89e 20
+  s_d8da3deee92e99::t_aa17c8b2c2886f 231-311
+  s_d8da3deee92e99::t_03cc293c91360a 99-101,103
+  s_d8da3deee92e99::t_67c7fdac6f9ba9 22
+  s_d8da3deee92e99::t_2d4c6f638c31d0 102
+  s_d8da3deee92e99::t_054488d605895c 1-5,12-19,21,23-98,104-113,116-199,201-225,228-230,312-351
+  s_d8da3deee92e99::t_87f83331716af0 226-227
+  s_d8da3deee92e99::t_fc82af38e7e82d 200
+  s_d8da3deee92e99::t_a07ffb37a4d8a3 114-115
+  s_d8da3deee92e99::t_a5c2327ede8ced 6-11
+clean_robot_agentloop/stages/__init__.py
+  s_d8da3deee92e99::t_1b43dfb4bc14f7 37
+  s_d8da3deee92e99::t_40d707f02da808 2
+clean_robot_agentloop/trace/report.py
+  s_d8da3deee92e99::t_21213cd20bc2be 34-49
+clean_robot_agentloop/tests/test_loop_provider.py
+  s_d8da3deee92e99::t_0735e5596adf01 69-70,85-86,90
+  s_d8da3deee92e99::t_46b09a95283589 257
+clean_robot_agentloop/common/prompts.py
+  s_d8da3deee92e99::t_fffd4e999351ec 1-15
+clean_robot_agentloop/context/__init__.py
+  s_d8da3deee92e99::t_e754736ff569a7 7,11
+  s_d8da3deee92e99::t_75f8303e40399a 23
+clean_robot_agentloop/common/word_dict.py
+  s_d8da3deee92e99::t_270a3cb0c167eb 18
+clean_robot_agentloop/context/decision.py
+  s_d8da3deee92e99::t_e5acf6a9684e45 31-34
+  s_d8da3deee92e99::t_bd1d5801ff9a14 8,10-16
+  s_d8da3deee92e99::t_8fea666f60e4cd 61
+  s_d8da3deee92e99::t_a7b5d4fe002ab2 62-134
+clean_robot_agentloop/validation/agent_loop.py
+  s_d8da3deee92e99::t_f6ab04b00e323d 1-108
+clean_robot_agentloop/README.md
+  s_d8da3deee92e99::t_d6b1b356096904 59-60,62,65,69
+  s_d8da3deee92e99::t_aadd4a4f42fcc3 11-12
+  s_d8da3deee92e99::t_09bc47628d109d 61,63
+  s_d8da3deee92e99::t_989e7fd7baced0 13
+  s_d8da3deee92e99::t_4235cf2466fb66 16
+clean_robot_agentloop/provider/loop_provider.py
+  s_d8da3deee92e99::t_a5ace64341c114 116,120-130,134-142
+clean_robot_agentloop/tests/test_workflow.py
+  s_d8da3deee92e99::t_ddc3be1411a5df 146
+  s_d8da3deee92e99::t_3297c62a8dde88 48,50,52,54,56,58,65-67
+clean_robot_agentloop/validation/base.py
+  s_d8da3deee92e99::t_3a931f914dfba4 1-133
+clean_robot_agentloop/stages/agent_loop.py
+  s_d8da3deee92e99::t_37a89571e23b35 235-240,245
+  s_d8da3deee92e99::t_af5dda1224e377 242
+  s_d8da3deee92e99::t_7058435c5b33eb 204
+  s_d8da3deee92e99::t_b7014a84e50868 7,11-15
+  s_d8da3deee92e99::t_9a5243deb59420 132-133,146-177,182,184,186-190,197
+  s_d8da3deee92e99::t_d21550c7d0dde1 321-322
+  s_d8da3deee92e99::t_e6568a2b989154 8
+  s_d8da3deee92e99::t_18d3b3483e8cb2 46,54-58
+  s_d8da3deee92e99::t_0b4675815e67ad 215-216
+  s_d8da3deee92e99::t_0a797838458fef 1-6,9-10,16-22,24-26,28-45,47-49,51-53,59-61,64-65,68-131,134-145,178-181,183,185,191-196,198-203,205-214,217-234,241,243-244,246-263,265-283,285-296,299-303,305-320,323-364
+  s_d8da3deee92e99::t_bdb12bc27283c0 23
+  s_d8da3deee92e99::t_cdcf88eeb7e49e 297-298,304
+  s_d8da3deee92e99::t_2f3606981cd353 264
+  s_d8da3deee92e99::t_a34e68301ff3e4 284
+clean_robot_agentloop/tests/test_validation.py
+  s_d8da3deee92e99::t_ead8d90a55014d 1-117
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "0c47acd8139c4336088d688ebf17b654fdaa4b10",
+  "prompts": {},
+  "sessions": {
+    "s_d8da3deee92e99": {
+      "agent_id": {
+        "tool": "chengxiaobang",
+        "id": "s_aitmef2wkuv6",
+        "model": "DeepSeek-V4.1-Flash"
+      },
+      "human_author": "apkdio <wanqw@trip.com>"
+    }
+  }
+}
