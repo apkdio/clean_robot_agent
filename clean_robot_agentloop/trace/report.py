@@ -1,0 +1,102 @@
+"""Trace v5 文本报告，用于人工核对和调试。"""
+from __future__ import annotations
+
+import argparse
+
+from trace import read
+
+
+def render_turn(turn: dict) -> str:
+    lines = []
+    lines.append("turn %s | v%s | %s | %s" % (
+        turn.get("turn_index"), turn.get("v"), turn.get("ts"),
+        turn.get("session_id")))
+    lines.append("query: %s" % (turn.get("query") or ""))
+    if turn.get("branch"):
+        lines.append("branch: %s | tag: %s" % (turn.get("branch"), turn.get("tag")))
+    if turn.get("error"):
+        lines.append("error: %s" % turn.get("error"))
+    if turn.get("understanding"):
+        lines.append("understanding: %s" % _compact(turn["understanding"]))
+    if turn.get("context"):
+        lines.append("context: %s" % _compact(turn["context"]))
+    if turn.get("route"):
+        lines.append("route: %s" % _compact(turn["route"]))
+    calls = turn.get("llm_calls") or []
+    if calls:
+        lines.append("llm_calls: %d" % len(calls))
+        for call in calls:
+            lines.append("  #%s %s/%s %s %sms model=%s" % (
+                call.get("call"), call.get("stage"), call.get("phase"),
+                call.get("status"), call.get("ms"), call.get("model")))
+    if turn.get("agent_loop"):
+        al = turn["agent_loop"]
+        lines.append("agent_loop: steps=%s stop=%s" % (
+            al.get("steps_used"), al.get("stop_reason")))
+        for step in al.get("steps") or []:
+            lines.append("  %s %s/%s validation=%s reason=%s" % (
+                step.get("i"), step.get("action"), step.get("ops"),
+                step.get("validation"), step.get("reason")))
+    if turn.get("retrieval_loop"):
+        rl = turn["retrieval_loop"]
+        lines.append("retrieval_loop: search_turns=%s/%s stop=%s usable=%s" % (
+            rl.get("search_turns"), rl.get("max_search_turns"),
+            rl.get("stop_reason"), rl.get("usable_chunks")))
+        for step in rl.get("steps") or []:
+            lines.append("  %s %s %s reason=%s" % (
+                step.get("i"), step.get("action"), step.get("query") or "",
+                step.get("reason")))
+    if turn.get("answer"):
+        lines.append("answer: %s" % _compact(turn["answer"]))
+    path = turn.get("path") or []
+    if path:
+        lines.append("path: %d nodes" % len(path))
+        for item in path:
+            lines.append("  #%s parent=%s %s [%s/%s]" % (
+                item.get("id"), item.get("parent"), item.get("node"),
+                item.get("kind"), item.get("status")))
+    return "\n".join(lines)
+
+
+def _compact(obj) -> str:
+    if isinstance(obj, dict):
+        return " ".join("%s=%s" % (k, _compact(v)) for k, v in list(obj.items())[:8]
+                        if v not in (None, "", [], {}))
+    if isinstance(obj, (list, tuple)):
+        return "[%s]" % ", ".join(_compact(v) for v in list(obj)[:6])
+    text = str(obj)
+    return text if len(text) <= 80 else text[:80] + "…"
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="trace.report")
+    parser.add_argument("--session", required=True)
+    parser.add_argument("--date", default="")
+    parser.add_argument("--turn", type=int)
+    parser.add_argument("--chunks", action="store_true")
+    args = parser.parse_args(argv)
+    if args.chunks:
+        rows = read.read_chunks(args.session, date=args.date, turn_index=args.turn)
+        for row in rows:
+            print("step=%s query=%s n_chunks=%s" % (
+                row.get("step"), row.get("query"), row.get("n_chunks")))
+            for chunk in row.get("chunks") or []:
+                print("  %s kept=%s reason=%s score=%s" % (
+                    chunk.get("cid"), chunk.get("kept"),
+                    chunk.get("filter_reason"), chunk.get("score")))
+        return 0
+    if args.date and args.turn is not None:
+        turn = read.read_turn(args.session, args.date, args.turn)
+    else:
+        latest = read.latest_turn(args.session)
+        turn = (read.read_turn(args.session, latest["date"], latest["turn_index"])
+                if latest else {})
+    if not turn:
+        print("trace not found")
+        return 1
+    print(render_turn(turn))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

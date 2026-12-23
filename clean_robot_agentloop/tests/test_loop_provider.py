@@ -1,0 +1,232 @@
+import unittest
+
+from provider.loop_provider import LoopProvider, parse_json_object
+from provider.transport import ProviderError
+from provider.types import (
+    LLMResponse,
+    LoopContext,
+    PhaseSpec,
+    StreamChunk,
+    ToolResult,
+    ToolSpec,
+)
+
+
+class FakeTransport:
+    def __init__(self, responses=None, chunks=None, error=None):
+        self.responses = list(responses or [])
+        self.chunks = list(chunks or [])
+        self.error = error
+        self.calls = []
+        self.stream_calls = []
+
+    def complete(self, messages, **kwargs):
+        self.calls.append({"messages": [dict(m) for m in messages], **kwargs})
+        if self.error:
+            raise self.error
+        if not self.responses:
+            raise AssertionError("fake response exhausted")
+        item = self.responses.pop(0)
+        if isinstance(item, LLMResponse):
+            return item
+        return LLMResponse(text=str(item), model=kwargs.get("model", ""),
+                           usage={"prompt_tokens": 3, "completion_tokens": 5,
+                                  "total_tokens": 8})
+
+    def stream(self, messages, **kwargs):
+        self.stream_calls.append({"messages": [dict(m) for m in messages], **kwargs})
+        if self.error:
+            raise self.error
+        for text in self.chunks:
+            yield StreamChunk(text=text, usage={"completion_tokens": len(text)})
+
+
+def _provider(transport, trace_sink=None, **cfg):
+    defaults = {
+        "model": "test-model",
+        "max_turns": 1,
+        "max_search_turns": 3,
+        "max_tool_calls": 5,
+        "invalid_retries": 1,
+    }
+    defaults.update(cfg)
+    return LoopProvider(transport=transport, config=defaults,
+                        trace_sink=trace_sink)
+
+
+class LoopProviderTests(unittest.TestCase):
+    def test_parse_json_object_from_fence(self):
+        obj = parse_json_object('```json\n{"domain":"robot","ops":null}\n```')
+        self.assertEqual(obj["domain"], "robot")
+        self.assertIsNone(parse_json_object("not json"))
+
+    def test_single_turn_decision_and_schema(self):
+        transport = FakeTransport([
+            '{"domain":"robot","safety":{"level":"none","labels":[]}}'
+        ])
+        spec = PhaseSpec(
+            phase="main",
+            system="你是客服",
+            schema={
+                "type": "object",
+                "required": ["domain", "safety"],
+                "properties": {
+                    "domain": {"type": "string", "enum": ["robot", "chitchat"]},
+                    "safety": {"type": "object", "required": ["level"]},
+                },
+            },
+        )
+        outcome = _provider(transport).run(spec, [{"role": "user", "content": "你好"}])
+        self.assertTrue(outcome.ok)
+        self.assertEqual(outcome.decision["domain"], "robot")
+        self.assertEqual(outcome.stop_reason, "sufficient")
+        self.assertEqual(len(outcome.llm_calls), 1)
+        self.assertEqual(outcome.llm_calls[0]["stage"], "agent_loop")
+        self.assertEqual(transport.calls[0]["messages"][0]["role"], "system")
+        self.assertEqual(transport.calls[0]["model"], "test-model")
+        self.assertEqual(outcome.usage["prompt_tokens"], 3)
+
+    def test_invalid_json_retries_then_succeeds(self):
+        transport = FakeTransport(["oops", '{"domain":"robot"}'])
+        outcome = _provider(transport).run(PhaseSpec(phase="main"), [])
+        self.assertTrue(outcome.ok)
+        self.assertEqual(len(outcome.llm_calls), 2)
+        self.assertEqual(outcome.llm_calls[0]["status"], "invalid_json")
+        self.assertEqual(transport.calls[1]["messages"][-1]["role"], "user")
+        self.assertIn("只输出一个 JSON", transport.calls[1]["messages"][-1]["content"])
+
+    def test_invalid_json_exhausted(self):
+        transport = FakeTransport(["bad", "still bad"])
+        outcome = _provider(transport, invalid_retries=1).run(
+            PhaseSpec(phase="main"), [])
+        self.assertFalse(outcome.ok)
+        self.assertEqual(outcome.error, "invalid_json")
+        self.assertTrue(outcome.degraded)
+        self.assertEqual(outcome.validation["state"], "invalid")
+        self.assertEqual(len(outcome.llm_calls), 2)
+
+    def test_schema_invalid_retries(self):
+        transport = FakeTransport([
+            '{"domain":"other"}',
+            '{"domain":"robot"}',
+        ])
+        spec = PhaseSpec(phase="main", schema={
+            "type": "object",
+            "required": ["domain"],
+            "properties": {"domain": {"type": "string", "enum": ["robot"]}},
+        })
+        outcome = _provider(transport).run(spec, [])
+        self.assertTrue(outcome.ok)
+        self.assertEqual(outcome.llm_calls[0]["status"], "invalid_schema")
+        self.assertEqual(outcome.decision["domain"], "robot")
+
+    def test_tool_loop_executes_search_and_finish(self):
+        seen = []
+
+        def search(args):
+            seen.append(args)
+            return ToolResult("片段 s1-r1: 云顶 X2 参考价 7999 元",
+                              {"hits": 1})
+
+        transport = FakeTransport([
+            '{"action":"search","query":"云顶 X2 价格","reason":"need_evidence"}',
+            '{"action":"finish","stop_reason":"sufficient","reason":"evidence_supported"}',
+        ])
+        spec = PhaseSpec(
+            phase="retrieval",
+            tools=[ToolSpec("search", search, counts_as_search=True)],
+            max_search_turns=3,
+        )
+        ctx = LoopContext(session_id="s1", turn_index=1)
+        outcome = _provider(transport).run(spec, [], loop_context=ctx)
+        self.assertTrue(outcome.ok)
+        self.assertEqual(seen, [{"query": "云顶 X2 价格"}])
+        self.assertEqual(outcome.stop_reason, "sufficient")
+        self.assertEqual([s.action for s in outcome.steps], ["search", "finish"])
+        self.assertEqual(ctx.search_turns, 1)
+        self.assertEqual(len(outcome.llm_calls), 2)
+        self.assertEqual(outcome.llm_calls[0]["max_search_turns"], 3)
+        self.assertIn("观察结果", transport.calls[1]["messages"][-1]["content"])
+
+    def test_tool_loop_max_turns(self):
+        transport = FakeTransport([
+            '{"action":"search","query":"q"}',
+        ])
+        spec = PhaseSpec(
+            phase="retrieval",
+            tools=[ToolSpec("search", lambda args: "obs", counts_as_search=True)],
+            max_turns=1,
+        )
+        outcome = _provider(transport).run(spec, [])
+        self.assertTrue(outcome.ok)
+        self.assertEqual(outcome.stop_reason, "max_turns")
+        self.assertEqual(len(outcome.steps), 1)
+
+    def test_tool_handler_error(self):
+        transport = FakeTransport(['{"action":"search","query":"q"}'])
+
+        def fail(_args):
+            raise RuntimeError("boom")
+
+        spec = PhaseSpec(phase="retrieval", tools=[ToolSpec("search", fail)])
+        outcome = _provider(transport).run(spec, [])
+        self.assertFalse(outcome.ok)
+        self.assertEqual(outcome.error, "tool_error")
+        self.assertEqual(outcome.stop_reason, "tool_error")
+
+    def test_stream_and_abort(self):
+        transport = FakeTransport(chunks=["你", "好"])
+        spec = PhaseSpec(phase="generation", stream=True)
+        chunks = []
+        outcome = _provider(transport).run(spec, [], on_chunk=chunks.append)
+        self.assertTrue(outcome.ok)
+        self.assertEqual(outcome.text, "你好")
+        self.assertEqual(chunks, ["你", "好"])
+        self.assertTrue(outcome.llm_calls[0]["stream"])
+        self.assertEqual(outcome.llm_calls[0]["tools"], [])
+
+        transport2 = FakeTransport(chunks=["a", "b"])
+        stop = {"value": False}
+
+        def on_chunk(_text):
+            stop["value"] = True
+
+        outcome2 = _provider(transport2).run(
+            spec, [], stop_check=lambda: stop["value"], on_chunk=on_chunk)
+        self.assertFalse(outcome2.ok)
+        self.assertTrue(outcome2.aborted)
+        self.assertEqual(outcome2.stop_reason, "aborted")
+        self.assertEqual(outcome2.text, "a")
+
+    def test_timeout_and_abort_before_start(self):
+        transport = FakeTransport(error=ProviderError("provider_timeout"))
+        outcome = _provider(transport).run(PhaseSpec(phase="main"), [])
+        self.assertFalse(outcome.ok)
+        self.assertEqual(outcome.error, "provider_timeout")
+        self.assertTrue(outcome.degraded)
+
+        transport2 = FakeTransport(['{"domain":"robot"}'])
+        outcome2 = _provider(transport2).run(
+            PhaseSpec(phase="main"), [], stop_check=lambda: True)
+        self.assertFalse(outcome2.ok)
+        self.assertTrue(outcome2.aborted)
+        self.assertEqual(len(transport2.calls), 0)
+
+    def test_trace_sink_records_summary_only(self):
+        records = []
+
+        class Sink:
+            def on_llm_call(self, record):
+                records.append(record)
+
+        transport = FakeTransport(['{"domain":"robot","answer":"hi"}'])
+        outcome = _provider(transport, trace_sink=Sink()).run(
+            PhaseSpec(phase="main"), [{"role": "user", "content": "hello"}])
+        self.assertTrue(outcome.ok)
+        self.assertEqual(len(records), 1)
+        self.assertNotIn("messages", records[0])
+        self.assertEqual(records[0]["status"], "ok")
+
+
+if __name__ == "__main__":
+    unittest.main()

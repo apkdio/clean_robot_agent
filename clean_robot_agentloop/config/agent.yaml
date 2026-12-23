@@ -1,0 +1,19 @@
+project:
+  name: clean_robot_agentloop
+
+loop:
+  provider: openrouter
+  base_url: https://openrouter.ai/api/v1
+  api_key_env: robot_key
+  model: nvidia/nemotron-3.5-super-vl:free
+  temperature: 0.0
+  max_tokens: 1024
+  timeout_ms: 30000
+  max_turns: 1
+  max_search_turns: 3
+  max_tool_calls: 5
+  invalid_retries: 1
+  max_observation_chars: 4000
+
+trace:
+  dir: data/traces

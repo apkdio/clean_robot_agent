@@ -1,0 +1,8 @@
+# 独立项目的向量库配置；默认复用外层环境中的本地 Ollama/Chroma。
+persist_dir: data/vector_store
+collection_name: clean_robot_kb
+
+embedding:
+  base_url: http://localhost:11434/v1
+  api_key: ollama
+  model: bge-m3
