@@ -45,9 +45,11 @@ class WorkflowTests(unittest.TestCase):
     def test_default_stages_chain(self):
         stages = default_stages()
         self.assertEqual([s.id for s in stages],
-                         ["inject_guard", "record_user", "agent_loop"])
+                         ["inject_guard", "record_user", "agent_loop",
+                          "ops_dispatch"])
         self.assertEqual([s.node for s in stages],
-                         ["stage.inject_guard", "stage.record_user", "stage.agent_loop"])
+                         ["stage.inject_guard", "stage.record_user",
+                          "stage.agent_loop", "stage.ops_dispatch"])
 
     def test_default_turn_persists_user_and_assistant(self):
         result = run_turn("wf-roles", "云顶 X2 价格")

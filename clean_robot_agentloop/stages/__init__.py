@@ -10,6 +10,7 @@ from stages.guards import (
 )
 from stages.legacy import LegacyGateAdapter, NullLegacyGateAdapter
 from stages.mock_llm import MockLLMStage
+from stages.ops_dispatch import OpsDispatchStage
 from stages.migration import (
     LEGACY_STAGE_DECISIONS,
     MIGRATION_ACTIONS,
@@ -34,7 +35,7 @@ __all__ = [
     "MigrationDecision", "MigrationPolicy", "LEGACY_STAGE_DECISIONS",
     "MIGRATION_ACTIONS", "MIGRATION_MODES", "migration_decision",
     "LegacyGateAdapter", "NullLegacyGateAdapter", "MockLLMStage",
-    "AgentLoopStage",
+    "AgentLoopStage", "OpsDispatchStage",
     "InjectGuard", "RecordUserGuard", "PendingClarifyGuard",
     "ActiveSopGuard", "SopRetryGuard",
     "SafetyConfig", "SafetyDecision", "SafetyGuards",

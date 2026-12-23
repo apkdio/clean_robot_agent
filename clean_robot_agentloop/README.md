@@ -14,6 +14,7 @@ clean_robot_agentloop/
 ├── context/         # 上下文管理与会话落盘（context/store.py）
 ├── stages/          # AgentLoop / Retrieval / Generation Stage
 ├── validation/      # 各 Stage 注册的 op 参数校验器与 OpValidationHarness
+├── ops/             # Ops 执行器契约、注册表与业务 executor 模块
 ├── retrieval/       # 入库、search 工具、filter、hybrid retriever、rerank、search_knowledge
 ├── trace/           # Trace v5 读写、events/chunks 旁路、report
 ├── workflow.py      # 单轮 workflow 入口：trace 开闭 + StageRunner 编排
@@ -56,11 +57,12 @@ result = search_knowledge("云顶 X2 价格", domain="model")
 
 ## 运行 workflow
 
-当前 MVP 的 Stage 链：`inject_guard` → `record_user` → `agent_loop`。
+当前 MVP 的 Stage 链：`inject_guard` → `record_user` → `agent_loop` → `ops_dispatch`。
 主决策 prompt 在 `prompts/main_decision.md`，完整 MainDecision schema 由 `context/decision.py::build_main_decision_schema` 按配置生成（含 `ops` 闭集）；
 主 AgentLoop Stage 由代码完成 JSON/schema 校验、互斥状态机校验、`validation/` 提供的 op 参数校验/归一化和最多 3 次尝试（1 次正常 + 2 次修复）；校验失败时只把
 `assistant(上次原文) + user(校验反馈)` 放进 Stage 内存工作消息重试，不写入会话历史。
 各 op 校验器在 `validation/agent_loop.py` 中像 SOP 一样通过 `register(op, fn, stage=...)` 注册进统一列表；暂不需要额外校验的 op 注册 `pass_validator`（返回 `PASS`）。
+`execute_ops` 会 Handoff 给确定性的 `ops_dispatch` Stage，按 `ctx.ops.name` 从 `ops/` 注册表查 executor 执行（`OpReply` 文本/Handoff 或 `NotMine` 兜底）；`knowledge_search` 仍直接 Handoff 给 Retrieval。
 
 默认使用 mock LLM 会话；本地配置了 `robot_key` 时可用 `--provider real` 调真实模型（OpenRouter）：
 
