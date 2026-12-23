@@ -27,12 +27,8 @@ context:
 decision:
   allowed_ops:
     - knowledge_search
-    - sop
     - find_models
-    - model_detail
     - service_point
-    - followup
-    - clarify
 
 safety:
   enabled: true

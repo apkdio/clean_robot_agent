@@ -22,9 +22,10 @@ logger = get_logger("stages.ops_loop")
 
 DEFAULT_MAX_TURNS = 3
 
+# 模型直接回答时有时会省略 args（或工具调用时省略 answer）；
+# 缺失字段按 null 处理，由状态机判断 answer/args 是否互斥且至少一个有效。
 OPS_LOOP_OUTPUT_SCHEMA = {
     "type": "object",
-    "required": ["answer", "args"],
     "properties": {
         "answer": {"type": ["string", "null"]},
         "args": {"type": ["object", "null"]},
@@ -116,8 +117,6 @@ class OpsLoopStage:
         last_op_trace: dict = {}
         last_args: dict | None = None
         last_outcome = "answer"
-        last_result_text = ""
-        last_error: dict | None = None
         had_retryable_error = False
 
         for attempt in range(1, self.max_turns + 1):
@@ -203,8 +202,6 @@ class OpsLoopStage:
                             if isinstance(result.trace, dict):
                                 last_op_trace.update(result.trace)
                             last_outcome = "reply"
-                            last_result_text = result.text or ""
-                            last_error = None
                             attempt_log.append({
                                 "attempt": attempt,
                                 "status": "op_reply",
@@ -216,28 +213,21 @@ class OpsLoopStage:
                                 "[OpsLoop] op=%s attempt=%d/%d executor replied",
                                 op_name, attempt, self.max_turns)
                             if attempt >= self.max_turns:
-                                return self._accept_answer(
-                                    ctx, loop, op_name, last_result_text,
-                                    attempt_log, last_model, attempt, None,
-                                    llm_seq, last_behavior,
-                                    last_behavior_detail, last_op_trace,
-                                    last_args, last_outcome,
-                                    had_retryable_error, synthesized=True)
+                                return self._fail(
+                                    ctx, loop, op_name, last_model,
+                                    "max_attempts", "max_attempts",
+                                    ["max_attempts"], attempt_log,
+                                    llm_seq=llm_seq)
                             if raw_text:
                                 loop.messages.append(assistant_message(raw_text))
                             loop.messages.append(user_message(
                                 "工具执行结果（op=%s）：\n%s\n"
                                 "请基于以上结果输出最终 answer；"
                                 "如果还需要调用工具，继续只输出 args。"
-                                % (op_name, (result.text or "")[:3000])))
+                                % (op_name, (result.text or "")[:4000])))
                             continue
 
                         if isinstance(result, OpError):
-                            last_error = {
-                                "code": result.code,
-                                "message": str(result.message)[:200],
-                                "retryable": bool(result.retryable),
-                            }
                             last_outcome = "error"
                             attempt_log.append({
                                 "attempt": attempt,
@@ -348,16 +338,15 @@ class OpsLoopStage:
                        last_behavior: str | None,
                        last_behavior_detail: dict | None,
                        last_op_trace: dict, last_args: dict | None,
-                       last_outcome: str, had_retryable_error: bool,
-                       *, synthesized: bool = False) -> StageOutcome:
+                       last_outcome: str, had_retryable_error: bool
+                       ) -> StageOutcome:
         if outcome is not None:
             llm_seq = self._emit_llm_calls(outcome, llm_seq, "ok", [])
-        if not synthesized:
-            attempt_log.append({
-                "attempt": attempt,
-                "status": "answer",
-                "errors": [],
-            })
+        attempt_log.append({
+            "attempt": attempt,
+            "status": "answer",
+            "errors": [],
+        })
         ctx.direct_answer = {"text": answer_text or "", "citations": []}
         if last_behavior:
             trace_store.note_behavior(last_behavior, last_behavior_detail)

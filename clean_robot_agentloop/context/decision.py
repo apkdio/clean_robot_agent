@@ -18,8 +18,7 @@ DOMAINS = ("robot", "chitchat", "offtopic", "ambiguous")
 STATES = ("safety_stop", "chitchat", "refuse", "execute_ops",
           "knowledge_search", "invalid")
 DEFAULT_ALLOWED_OPS = (
-    "knowledge_search", "sop", "find_models", "model_detail",
-    "service_point", "followup", "clarify",
+    "knowledge_search", "find_models", "service_point",
 )
 DEFAULT_OP_SCHEMAS = {
     "knowledge_search": {

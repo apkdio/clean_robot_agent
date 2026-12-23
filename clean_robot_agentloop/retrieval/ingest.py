@@ -104,6 +104,9 @@ def ingest_file(file_path: str, *, collection=None, embed_client=None) -> dict:
               metadatas=[dict(c.metadata) for c in chunks])
     if old_ids:
         store.delete(ids=old_ids)
+    if collection is None:
+        from retrieval.sparse_retriever import invalidate_cache
+        invalidate_cache()
     elapsed = round(time.perf_counter() - started, 2)
     logger.info("[Ingest] %s → %d chunks (%ss)", file_name, len(chunks), elapsed)
     return {"status": "ok", "file": file_name, "chunks": len(chunks),
@@ -134,6 +137,9 @@ def reset_collection(collection=None) -> int:
     count = int(store.count())
     if count:
         store.delete(where={"file_name": {"$ne": "__never__"}})
+    if collection is None:
+        from retrieval.sparse_retriever import invalidate_cache
+        invalidate_cache()
     return count
 
 

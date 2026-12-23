@@ -233,6 +233,23 @@ class OpsLoopStageTests(unittest.TestCase):
         self.assertIn("answer_args_conflict",
                       str(row["ops_loop"]["attempt_log"]))
 
+    def test_answer_without_args_field_is_accepted(self):
+        client = MockLLMClient(responses=[
+            _json({"answer": "请告诉我您在哪个城市。"}),
+        ])
+        stage = OpsLoopStage(provider=_provider_from_client(client))
+        trace_store.begin_turn(self.sid, "有网点吗")
+        ctx = self._ctx(query="有网点吗")
+        outcome = stage(ctx)
+        trace_store.end_turn(reply="")
+
+        self.assertIsInstance(outcome, Continue)
+        self.assertEqual(ctx.direct_answer["text"], "请告诉我您在哪个城市。")
+        row = self._latest()
+        self.assertEqual(row["ops_loop"]["state"], "answer")
+        self.assertEqual([a["status"] for a in row["ops_loop"]["attempt_log"]],
+                         ["answer"])
+
     def test_missing_executor_refuses_without_llm_call(self):
         client = MockLLMClient(responses=[])
         stage = OpsLoopStage(
