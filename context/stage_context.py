@@ -1,4 +1,4 @@
-"""单次 phase / 模型调用的上下文视图；不持久化。"""
+"""单个 Stage 的模型调用上下文视图；不持久化。"""
 from __future__ import annotations
 
 import dataclasses
@@ -7,8 +7,8 @@ from typing import Any
 
 
 @dataclass
-class PhaseContext:
-    phase: str
+class StageContext:
+    stage: str
     system: str
     messages: list[dict] = field(default_factory=list)
     schema: dict | None = None
@@ -25,5 +25,5 @@ class PhaseContext:
         return out
 
     def provider_spec(self, spec: Any) -> Any:
-        """把构建好的 system 绑定回 PhaseSpec，供 LoopProvider 直接使用。"""
+        """把构建好的 system 绑定回 LoopSpec，供 LoopProvider 直接使用。"""
         return dataclasses.replace(spec, system=self.system)

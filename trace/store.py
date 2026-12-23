@@ -93,6 +93,7 @@ def begin_turn(session_id: str, query: str, retry: bool | None = None,
         "context": {},
         "llm_calls": [],
         "agent_loop": {},
+        "ops_loop": {},
         "retrieval_loop": {},
         "span_seq": 0,
         "span_stack": [],
@@ -268,6 +269,14 @@ def agent_loop(data: dict) -> None:
         return
     turn["agent_loop"] = fact_utils.trim(data or {})
     sidecar.event("agent_loop", **fact_utils.to_facts(data or {}))
+
+
+def ops_loop(data: dict) -> None:
+    turn = _require_turn()
+    if not turn:
+        return
+    turn["ops_loop"] = fact_utils.trim(data or {})
+    sidecar.event("ops_loop", **fact_utils.to_facts(data or {}))
 
 
 def retrieval_loop(data: dict) -> None:
@@ -494,6 +503,8 @@ def step(name: str, **fields) -> None:
         understanding(**fields)
     elif name == "agent_loop":
         agent_loop(fields)
+    elif name == "ops_loop":
+        ops_loop(fields)
     elif name == "retrieval_loop":
         retrieval_loop(fields)
     elif name == "answer":

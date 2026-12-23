@@ -1,0 +1,279 @@
+import json
+import os
+import tempfile
+import unittest
+
+from common.word_dict import REFUSE_REPLY
+from context.turn_context import TurnContext
+from ops import ExecutorRegistry, OpError, OpReply
+from provider.loop_provider import LoopProvider
+from provider.mock_client import MockLLMClient
+from provider.transport import ProviderError
+from stages.contracts import Continue
+from stages.ops_loop import OpsLoopStage
+from trace import read, report
+from trace import store as trace_store
+
+
+def _json(data):
+    return json.dumps(data, ensure_ascii=False)
+
+
+def _provider(responses):
+    return LoopProvider(
+        transport=MockLLMClient(responses=list(responses)),
+        config={"model": "mock-model", "max_turns": 1, "invalid_retries": 1},
+    )
+
+
+class OpsLoopStageTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self._old_trace = os.environ.get("AGENTLOOP_TRACE_DIR")
+        self._old_ctx = os.environ.get("AGENTLOOP_CONTEXT_DIR")
+        os.environ["AGENTLOOP_TRACE_DIR"] = self._tmp.name
+        os.environ["AGENTLOOP_CONTEXT_DIR"] = os.path.join(
+            self._tmp.name, "context")
+        self.sid = "ol-test"
+
+    def tearDown(self):
+        trace_store.end_turn()
+        for key, old in (("AGENTLOOP_TRACE_DIR", self._old_trace),
+                         ("AGENTLOOP_CONTEXT_DIR", self._old_ctx)):
+            if old is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old
+        self._tmp.cleanup()
+
+    def _latest(self, sid=None):
+        sid = sid or self.sid
+        latest = read.latest_turn(sid)
+        return read.read_turn(sid, latest["date"], latest["turn_index"])
+
+    def _ctx(self, op_name="service_point", query="上海有售后网点吗"):
+        ctx = TurnContext.from_query(self.sid, query)
+        ctx.ops = {"name": op_name}
+        return ctx
+
+    def test_lazy_loads_selected_service_prompt_and_schema(self):
+        client = MockLLMClient(responses=[_json({
+            "answer": "请问您想查询哪个城市的售后网点？",
+            "args": None,
+        })])
+        stage = OpsLoopStage(provider=_provider_from_client(client))
+        trace_store.begin_turn(self.sid, "有售后网点吗")
+        outcome = stage(self._ctx(query="有售后网点吗"))
+        trace_store.end_turn(reply="")
+
+        self.assertIsInstance(outcome, Continue)
+        self.assertEqual(outcome.handoff.target, "generation")
+        system = client.calls[0]["messages"][0]["content"]
+        self.assertIn("主决策已经选定了要执行的工具：service_point", system)
+        self.assertIn("service_point 服务", system)
+        self.assertIn("city", system)
+        self.assertNotIn("find_models 服务", system)
+        row = self._latest()
+        self.assertEqual(row["ops_loop"]["op"], "service_point")
+        self.assertEqual(row["ops_loop"]["attempts"], 1)
+        self.assertEqual(row["ops_loop"]["state"], "answer")
+        self.assertIn("ops_loop: op=service_point attempts=1/3 stop=sufficient",
+                      report.render_turn(row))
+
+    def test_args_forwarded_to_executor_then_answer_after_observation(self):
+        seen = []
+
+        def executor(ctx, args):
+            seen.append(dict(args))
+            return OpReply(text="网点：上海浦东张江路118号",
+                           behavior="structured_answer",
+                           trace={"city": "上海", "n_points": 1})
+
+        client = MockLLMClient(responses=[
+            _json({"answer": None, "args": {"city": "上海"}}),
+            _json({"answer": "已为您找到上海的服务网点。", "args": None}),
+        ])
+        stage = OpsLoopStage(
+            provider=_provider_from_client(client),
+            registry=ExecutorRegistry({"service_point": executor}),
+        )
+        trace_store.begin_turn(self.sid, "上海有售后网点吗")
+        ctx = self._ctx()
+        outcome = stage(ctx)
+        trace_store.end_turn(reply="")
+
+        self.assertIsInstance(outcome, Continue)
+        self.assertEqual(outcome.handoff.target, "generation")
+        self.assertEqual(seen, [{"city": "上海"}])
+        self.assertEqual(ctx.direct_answer["text"], "已为您找到上海的服务网点。")
+        observation = client.calls[1]["messages"][-1]["content"]
+        self.assertIn("工具执行结果", observation)
+        self.assertIn("上海浦东张江路118号", observation)
+        row = self._latest()
+        self.assertEqual(row["route"]["ops"]["args"], {"city": "上海"})
+        self.assertEqual(row["route"]["ops"]["outcome"], "reply")
+        self.assertEqual(row["route"]["ops"]["city"], "上海")
+        self.assertEqual(row["branch"], "structured")
+        self.assertEqual(row["ops_loop"]["attempts"], 2)
+        self.assertEqual([a["status"] for a in row["ops_loop"]["attempt_log"]],
+                         ["op_reply", "answer"])
+
+    def test_retryable_op_error_is_fed_back_to_model(self):
+        seen = []
+
+        def executor(ctx, args):
+            seen.append(dict(args))
+            if args.get("city") == "朝阳":
+                return OpError(code="city_ambiguous",
+                               message="「朝阳」可能对应多个城市（北京、长春）",
+                               retryable=True)
+            return OpReply(text="北京服务网点：朝阳区建国路 88 号",
+                           behavior="structured_answer")
+
+        client = MockLLMClient(responses=[
+            _json({"answer": None, "args": {"city": "朝阳"}}),
+            _json({"answer": None, "args": {"city": "北京"}}),
+            _json({"answer": "已为您找到北京的服务网点。", "args": None}),
+        ])
+        stage = OpsLoopStage(
+            provider=_provider_from_client(client),
+            registry=ExecutorRegistry({"service_point": executor}),
+        )
+        trace_store.begin_turn(self.sid, "朝阳有网点吗")
+        ctx = self._ctx(query="朝阳有网点吗")
+        with self.assertLogs("stages.ops_loop", level="WARNING") as logs:
+            outcome = stage(ctx)
+        trace_store.end_turn(reply="")
+
+        self.assertIsInstance(outcome, Continue)
+        self.assertEqual(outcome.handoff.target, "generation")
+        self.assertEqual(seen, [{"city": "朝阳"}, {"city": "北京"}])
+        feedback = client.calls[1]["messages"][-1]["content"]
+        self.assertIn("city_ambiguous", feedback)
+        self.assertIn("北京", feedback)
+        self.assertIn("工具校验失败", feedback)
+        row = self._latest()
+        self.assertEqual(row["ops_loop"]["attempts"], 3)
+        self.assertEqual([a["status"] for a in row["ops_loop"]["attempt_log"]],
+                         ["op_error", "op_reply", "answer"])
+        self.assertEqual(row["branch"], "structured")
+        self.assertTrue(any("executor error" in line for line in logs.output))
+
+    def test_retryable_error_exhausts_turns_then_refuses(self):
+        client = MockLLMClient(responses=[
+            _json({"answer": None, "args": {"city": "火星"}}),
+            _json({"answer": None, "args": {"city": "火星"}}),
+        ])
+        stage = OpsLoopStage(
+            provider=_provider_from_client(client), max_turns=2)
+        trace_store.begin_turn(self.sid, "火星有网点吗")
+        ctx = self._ctx(query="火星有网点吗")
+        with self.assertLogs("stages.ops_loop", level="WARNING"):
+            outcome = stage(ctx)
+        trace_store.end_turn(reply="")
+
+        self.assertIsInstance(outcome, Continue)
+        self.assertEqual(outcome.handoff.target, "generation")
+        self.assertEqual(ctx.direct_answer["text"], REFUSE_REPLY)
+        row = self._latest()
+        self.assertEqual(row["ops_loop"]["stop_reason"], "max_attempts")
+        self.assertEqual(row["ops_loop"]["refuse_reason"], "tool_error")
+        self.assertEqual(row["branch"], "refuse")
+        self.assertEqual(row["tag"], "fallback_refuse")
+        self.assertEqual(row["route"]["fallback"]["reason"], "tool_error")
+
+    def test_non_retryable_op_error_refuses_immediately(self):
+        def executor(ctx, args):
+            return OpError(code="catalog_down", message="目录不可用",
+                           retryable=False)
+
+        client = MockLLMClient(responses=[
+            _json({"answer": None, "args": {"city": "上海"}}),
+        ])
+        stage = OpsLoopStage(
+            provider=_provider_from_client(client),
+            registry=ExecutorRegistry({"service_point": executor}),
+        )
+        trace_store.begin_turn(self.sid, "上海有网点吗")
+        ctx = self._ctx()
+        with self.assertLogs("stages.ops_loop", level="WARNING"):
+            outcome = stage(ctx)
+        trace_store.end_turn(reply="")
+
+        self.assertEqual(ctx.direct_answer["text"], REFUSE_REPLY)
+        self.assertEqual(len(client.calls), 1)
+        row = self._latest()
+        self.assertEqual(row["ops_loop"]["attempts"], 1)
+        self.assertEqual(row["ops_loop"]["stop_reason"], "tool_error")
+        self.assertEqual(row["ops_loop"]["refuse_reason"], "tool_error")
+        self.assertEqual(row["route"]["fallback"]["reason"], "tool_error")
+
+    def test_invalid_output_retries_with_feedback_then_answer(self):
+        bad_both = _json({"answer": "先回答", "args": {"city": "上海"}})
+        bad_empty = _json({"answer": None, "args": None})
+        good = _json({"answer": "请告诉我城市。", "args": None})
+        client = MockLLMClient(responses=[bad_both, bad_empty, good])
+        stage = OpsLoopStage(provider=_provider_from_client(client))
+        trace_store.begin_turn(self.sid, "有网点吗")
+        ctx = self._ctx(query="有网点吗")
+        with self.assertLogs("stages.ops_loop", level="WARNING"):
+            outcome = stage(ctx)
+        trace_store.end_turn(reply="")
+
+        self.assertIsInstance(outcome, Continue)
+        self.assertEqual(ctx.direct_answer["text"], "请告诉我城市。")
+        self.assertEqual(len(client.calls), 3)
+        self.assertIn("answer_args_conflict",
+                      client.calls[1]["messages"][-1]["content"])
+        self.assertIn("missing_answer_or_args",
+                      client.calls[2]["messages"][-1]["content"])
+        row = self._latest()
+        self.assertEqual([a["status"] for a in row["ops_loop"]["attempt_log"]],
+                         ["invalid_state", "invalid_state", "answer"])
+        self.assertIn("answer_args_conflict",
+                      str(row["ops_loop"]["attempt_log"]))
+
+    def test_missing_executor_refuses_without_llm_call(self):
+        client = MockLLMClient(responses=[])
+        stage = OpsLoopStage(
+            provider=_provider_from_client(client),
+            registry=ExecutorRegistry({}),
+        )
+        trace_store.begin_turn(self.sid, "上海有网点吗")
+        ctx = self._ctx()
+        with self.assertLogs("stages.ops_loop", level="WARNING"):
+            outcome = stage(ctx)
+        trace_store.end_turn(reply="")
+
+        self.assertIsInstance(outcome, Continue)
+        self.assertEqual(ctx.direct_answer["text"], REFUSE_REPLY)
+        self.assertEqual(len(client.calls), 0)
+        row = self._latest()
+        self.assertEqual(row["ops_loop"]["refuse_reason"], "op_not_recognized")
+        self.assertEqual(row["branch"], "refuse")
+
+    def test_provider_error_refuses_with_reason(self):
+        client = MockLLMClient(responses=[ProviderError("provider_timeout")])
+        stage = OpsLoopStage(provider=_provider_from_client(client))
+        trace_store.begin_turn(self.sid, "上海有网点吗")
+        ctx = self._ctx()
+        with self.assertLogs("stages.ops_loop", level="WARNING"):
+            outcome = stage(ctx)
+        trace_store.end_turn(reply="")
+
+        self.assertEqual(ctx.direct_answer["text"], REFUSE_REPLY)
+        row = self._latest()
+        self.assertEqual(row["ops_loop"]["stop_reason"], "provider_timeout")
+        self.assertEqual(row["ops_loop"]["refuse_reason"], "provider_timeout")
+        self.assertEqual(row["route"]["fallback"]["reason"], "provider_timeout")
+
+
+def _provider_from_client(client):
+    return LoopProvider(
+        transport=client,
+        config={"model": "mock-model", "max_turns": 1, "invalid_retries": 1},
+    )
+
+
+if __name__ == "__main__":
+    unittest.main()

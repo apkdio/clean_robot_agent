@@ -37,10 +37,10 @@ class ToolSpec:
 
 
 @dataclass
-class PhaseSpec:
-    """一个 stage/phase 的模型调用契约。"""
+class LoopSpec:
+    """一个 Stage 内模型循环调用的契约。"""
 
-    phase: str
+    stage: str = ""
     system: str = ""
     schema: dict | None = None
     tools: list[ToolSpec] = field(default_factory=list)
@@ -99,7 +99,6 @@ class ProviderConfig:
 @dataclass
 class LoopStep:
     i: int
-    phase: str
     action: str
     reason: str | None = None
     payload: dict = field(default_factory=dict)
@@ -109,7 +108,6 @@ class LoopStep:
     def to_dict(self) -> dict:
         out = {
             "i": self.i,
-            "phase": self.phase,
             "action": self.action,
             "reason": self.reason,
         }
@@ -130,7 +128,6 @@ class LoopContext:
     turn_index: int | None = None
     loop_id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     stage: str = ""
-    phase: str = ""
     budgets: dict = field(default_factory=dict)
     search_turns: int = 0
     steps: list[LoopStep] = field(default_factory=list)

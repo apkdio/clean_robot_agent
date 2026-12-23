@@ -3,3 +3,5 @@ __pycache__/
 *.pyc
 data/*
 !data/knowledge/
+!data/service_point/
+!data/find_models/

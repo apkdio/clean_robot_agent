@@ -11,7 +11,7 @@ from provider.transport import ProviderError
 from provider.types import (
     LLMResponse,
     LoopContext,
-    PhaseSpec,
+    LoopSpec,
     StreamChunk,
     ToolResult,
     ToolSpec,
@@ -68,8 +68,8 @@ class LoopProviderTests(unittest.TestCase):
 
     def test_single_turn_returns_raw_text_without_validation(self):
         transport = FakeTransport(["not json at all"])
-        spec = PhaseSpec(
-            phase="main",
+        spec = LoopSpec(
+            stage="agent_loop",
             system="你是客服",
             schema={
                 "type": "object",
@@ -104,8 +104,8 @@ class LoopProviderTests(unittest.TestCase):
             '{"action":"search","query":"云顶 X2 价格","reason":"need_evidence"}',
             '{"action":"finish","stop_reason":"sufficient","reason":"evidence_supported"}',
         ])
-        spec = PhaseSpec(
-            phase="retrieval",
+        spec = LoopSpec(
+            stage="retrieval",
             tools=[ToolSpec("search", search, counts_as_search=True)],
             max_search_turns=3,
         )
@@ -136,8 +136,8 @@ class LoopProviderTests(unittest.TestCase):
             }]),
             '{"action":"finish","stop_reason":"sufficient"}',
         ])
-        spec = PhaseSpec(
-            phase="retrieval",
+        spec = LoopSpec(
+            stage="retrieval",
             system="sys",
             tools=[ToolSpec("search", search, counts_as_search=True,
                             parameters={"type": "object",
@@ -183,8 +183,8 @@ class LoopProviderTests(unittest.TestCase):
         transport = FakeTransport([
             '{"action":"search","query":"q"}',
         ])
-        spec = PhaseSpec(
-            phase="retrieval",
+        spec = LoopSpec(
+            stage="retrieval",
             tools=[ToolSpec("search", lambda args: "obs", counts_as_search=True)],
             max_turns=1,
         )
@@ -199,7 +199,7 @@ class LoopProviderTests(unittest.TestCase):
         def fail(_args):
             raise RuntimeError("boom")
 
-        spec = PhaseSpec(phase="retrieval", tools=[ToolSpec("search", fail)])
+        spec = LoopSpec(stage="retrieval", tools=[ToolSpec("search", fail)])
         outcome = _provider(transport).run(spec, [])
         self.assertFalse(outcome.ok)
         self.assertEqual(outcome.error, "tool_error")
@@ -207,7 +207,7 @@ class LoopProviderTests(unittest.TestCase):
 
     def test_stream_and_abort(self):
         transport = FakeTransport(chunks=["你", "好"])
-        spec = PhaseSpec(phase="generation", stream=True)
+        spec = LoopSpec(stage="generation", stream=True)
         chunks = []
         outcome = _provider(transport).run(spec, [], on_chunk=chunks.append)
         self.assertTrue(outcome.ok)
@@ -231,14 +231,14 @@ class LoopProviderTests(unittest.TestCase):
 
     def test_timeout_and_abort_before_start(self):
         transport = FakeTransport(error=ProviderError("provider_timeout"))
-        outcome = _provider(transport).run(PhaseSpec(phase="main"), [])
+        outcome = _provider(transport).run(LoopSpec(stage="agent_loop"), [])
         self.assertFalse(outcome.ok)
         self.assertEqual(outcome.error, "provider_timeout")
         self.assertTrue(outcome.degraded)
 
         transport2 = FakeTransport(['{"domain":"robot"}'])
         outcome2 = _provider(transport2).run(
-            PhaseSpec(phase="main"), [], stop_check=lambda: True)
+            LoopSpec(stage="agent_loop"), [], stop_check=lambda: True)
         self.assertFalse(outcome2.ok)
         self.assertTrue(outcome2.aborted)
         self.assertEqual(len(transport2.calls), 0)
@@ -252,7 +252,7 @@ class LoopProviderTests(unittest.TestCase):
 
         transport = FakeTransport(['{"domain":"robot","answer":"hi"}'])
         outcome = _provider(transport, trace_sink=Sink()).run(
-            PhaseSpec(phase="main"), [{"role": "user", "content": "hello"}])
+            LoopSpec(stage="agent_loop"), [{"role": "user", "content": "hello"}])
         self.assertTrue(outcome.ok)
         self.assertEqual(outcome.text, '{"domain":"robot","answer":"hi"}')
         self.assertEqual(len(records), 1)
@@ -262,3 +262,4 @@ class LoopProviderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

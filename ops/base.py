@@ -38,7 +38,17 @@ class NotMine:
     reason: str = ""
 
 
-OpExecResult = OpReply | NotMine
+@dataclass(frozen=True)
+class OpError:
+    """执行器校验/业务失败：可重试错误应由 ops loop 作为 observation 回填给模型。"""
+
+    code: str
+    message: str
+    retryable: bool = True
+    details: dict | None = None
+
+
+OpExecResult = OpReply | NotMine | OpError
 
 EXECUTORS: list[dict] = []
 _BY_OP: dict[str, Callable] = {}

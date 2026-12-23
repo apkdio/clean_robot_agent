@@ -19,6 +19,7 @@ from trace.store import (
     node,
     note_behavior,
     note_error,
+    ops_loop,
     record_chunks,
     retrieval_loop,
     route,
@@ -38,7 +39,7 @@ __all__ = [
     "context", "current_turn", "end_span", "end_turn", "events_of",
     "find_turn", "find_turn_by_index", "latest_turn", "llm_call", "model_price",
     "node", "note_behavior", "note_error", "read_chunks", "read_turn",
-    "read_turns", "record_chunks", "retrieval_loop", "route", "route_ops",
+    "ops_loop", "read_turns", "record_chunks", "retrieval_loop", "route", "route_ops",
     "set_answer", "set_context", "set_understanding", "step", "turn_anchor",
     "understanding", "verify",
 ]

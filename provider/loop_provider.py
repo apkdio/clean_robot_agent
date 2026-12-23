@@ -21,7 +21,7 @@ from provider.types import (
     LoopOutcome,
     LoopStep,
     LLMResponse,
-    PhaseSpec,
+    LoopSpec,
     ProviderConfig,
     ToolResult,
     now_ms,
@@ -29,13 +29,6 @@ from provider.types import (
 from provider.validation import validate_schema
 
 logger = get_logger("provider.loop")
-
-_STAGE_BY_PHASE = {
-    "main": "agent_loop",
-    "retrieval": "retrieval",
-    "generation": "generate",
-}
-
 
 def parse_json_object(text: str) -> dict | None:
     """从模型输出中取第一个 JSON 对象；解析失败返回 None。"""
@@ -51,11 +44,7 @@ def parse_json_object(text: str) -> dict | None:
     return obj if isinstance(obj, dict) else None
 
 
-def _stage_for(phase: str) -> str:
-    return _STAGE_BY_PHASE.get(phase, phase or "unknown")
-
-
-def _prepare_messages(spec: PhaseSpec, messages: list[dict] | None) -> list[dict]:
+def _prepare_messages(spec: LoopSpec, messages: list[dict] | None) -> list[dict]:
     out = normalize_messages(messages)
     if spec.system and not any(m.get("role") == "system" for m in out):
         out.insert(0, system_message(spec.system))
@@ -86,7 +75,7 @@ class LoopProvider:
 
     # ---- public ----
 
-    def run(self, spec: PhaseSpec, messages: list[dict] | None = None, *,
+    def run(self, spec: LoopSpec, messages: list[dict] | None = None, *,
             loop_context: LoopContext | None = None,
             stop_check: Callable[[], bool] | None = None,
             on_chunk: Callable[[str], None] | None = None) -> LoopOutcome:
@@ -110,7 +99,7 @@ class LoopProvider:
 
     # ---- single turn ----
 
-    def _run_single(self, started: float, spec: PhaseSpec, model: str,
+    def _run_single(self, started: float, spec: LoopSpec, model: str,
                     messages: list[dict], loop_context: LoopContext | None,
                     *, stop_check: Callable[[], bool] | None) -> LoopOutcome:
         """单轮纯客户端调用：不解析、不校验、不重试，校验由 Stage 负责。"""
@@ -143,7 +132,7 @@ class LoopProvider:
 
     # ---- tool loop ----
 
-    def _run_tools(self, started: float, spec: PhaseSpec, model: str,
+    def _run_tools(self, started: float, spec: LoopSpec, model: str,
                    messages: list[dict], loop_context: LoopContext | None,
                    *, stop_check: Callable[[], bool] | None) -> LoopOutcome:
         calls: list[dict] = []
@@ -401,7 +390,7 @@ class LoopProvider:
 
     # ---- stream ----
 
-    def _run_stream(self, started: float, spec: PhaseSpec, model: str,
+    def _run_stream(self, started: float, spec: LoopSpec, model: str,
                     messages: list[dict], loop_context: LoopContext | None,
                     *, stop_check: Callable[[], bool] | None,
                     on_chunk: Callable[[str], None] | None) -> LoopOutcome:
@@ -482,12 +471,12 @@ class LoopProvider:
 
     # ---- helpers ----
 
-    def _add_step(self, steps: list[LoopStep], spec: PhaseSpec, **kwargs) -> None:
-        step = LoopStep(i=len(steps) + 1, phase=spec.phase, **kwargs)
+    def _add_step(self, steps: list[LoopStep], spec: LoopSpec, **kwargs) -> None:
+        step = LoopStep(i=len(steps) + 1, **kwargs)
         steps.append(step)
         self._emit("step", step)
 
-    def _complete(self, spec: PhaseSpec, model: str, messages: list[dict]) -> LLMResponse:
+    def _complete(self, spec: LoopSpec, model: str, messages: list[dict]) -> LLMResponse:
         return self.transport.complete(
             messages, model=model,
             temperature=(spec.temperature if spec.temperature is not None
@@ -500,14 +489,13 @@ class LoopProvider:
             tools=([t.openai_schema() for t in spec.tools] if spec.tools else None),
         )
 
-    def _call_record(self, calls: list[dict], spec: PhaseSpec, model: str, *,
+    def _call_record(self, calls: list[dict], spec: LoopSpec, model: str, *,
                      status: str, ms: int, usage: dict | None = None,
                      loop_context: LoopContext | None = None,
                      error: str | None = None) -> None:
         record = {
             "call": len(calls) + 1,
-            "stage": _stage_for(spec.phase),
-            "phase": spec.phase,
+            "stage": spec.stage or "unknown",
             "provider": self.provider_name,
             "model": model,
             "status": status,
@@ -536,7 +524,7 @@ class LoopProvider:
         calls.append(record)
         self._emit("llm_call", record)
 
-    def _finish(self, started: float, spec: PhaseSpec, model: str,
+    def _finish(self, started: float, spec: LoopSpec, model: str,
                 loop_context: LoopContext | None, *, calls: list[dict] | None = None,
                 steps: list[LoopStep] | None = None, usage: dict | None = None,
                 ok: bool = True, decision: dict | None = None,
@@ -554,8 +542,7 @@ class LoopProvider:
             llm_calls=calls, aborted=aborted,
         )
         if loop_context is not None:
-            loop_context.phase = spec.phase
-            loop_context.stage = _stage_for(spec.phase)
+            loop_context.stage = spec.stage or "unknown"
             loop_context.steps.extend(s for s in steps if s not in loop_context.steps)
             loop_context.decision = decision
             loop_context.stop_reason = stop_reason
@@ -563,12 +550,11 @@ class LoopProvider:
             loop_context.error = error
         return outcome
 
-    def _sync_context(self, loop_context: LoopContext | None, spec: PhaseSpec,
+    def _sync_context(self, loop_context: LoopContext | None, spec: LoopSpec,
                       model: str) -> None:
         if loop_context is None:
             return
-        loop_context.phase = spec.phase
-        loop_context.stage = _stage_for(spec.phase)
+        loop_context.stage = spec.stage or "unknown"
         loop_context.budgets.update({
             "max_turns": spec.max_turns if spec.max_turns is not None else self.config.max_turns,
             "max_search_turns": (spec.max_search_turns if spec.max_search_turns is not None

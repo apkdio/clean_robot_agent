@@ -46,10 +46,10 @@ class WorkflowTests(unittest.TestCase):
         stages = default_stages()
         self.assertEqual([s.id for s in stages],
                          ["inject_guard", "record_user", "agent_loop",
-                          "ops_dispatch", "generation"])
+                          "ops_loop", "generation"])
         self.assertEqual([s.node for s in stages],
                          ["stage.inject_guard", "stage.record_user",
-                          "stage.agent_loop", "stage.ops_dispatch",
+                          "stage.agent_loop", "stage.ops_loop",
                           "stage.generate"])
 
     def test_default_turn_persists_user_and_assistant(self):
@@ -65,7 +65,9 @@ class WorkflowTests(unittest.TestCase):
         nodes = {n["node"]: n["status"] for n in row["path"]}
         self.assertEqual(nodes["stage.inject_guard"], "skipped")
         self.assertEqual(nodes["stage.record_user"], "ok")
-        self.assertEqual(nodes["stage.agent_loop"], "hit")
+        self.assertEqual(nodes["stage.agent_loop"], "ok")
+        self.assertEqual(nodes["stage.ops_loop"], "skipped")
+        self.assertEqual(nodes["stage.generate"], "hit")
         self.assertEqual(row["branch"], "chitchat")
         self.assertEqual(row["agent_loop"]["attempts"], 1)
         self.assertEqual(trace_store.events_of("wf-roles"), [])

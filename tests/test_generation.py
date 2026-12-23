@@ -78,10 +78,16 @@ class GenerationStageTests(unittest.TestCase):
         self.assertEqual(node["status"], "ok")
         self.assertEqual(node["out"]["chunks"], 5)
 
-    def test_workflow_streams_executor_text_through_generation(self):
-        client = MockLLMClient(responses=[
+    def _ops_loop_responses(self, args, answer):
+        return [
             json.dumps(_decision(), ensure_ascii=False),
-        ])
+            json.dumps({"answer": None, "args": args}, ensure_ascii=False),
+            json.dumps({"answer": answer, "args": None}, ensure_ascii=False),
+        ]
+
+    def test_workflow_streams_executor_text_through_generation(self):
+        client = MockLLMClient(responses=self._ops_loop_responses(
+            {"budget_max": 3000}, "找到 2 款型号。"))
         provider = LoopProvider(
             transport=client,
             config={"model": "mock-model", "max_turns": 1, "invalid_retries": 1},
@@ -104,10 +110,12 @@ class GenerationStageTests(unittest.TestCase):
         row = read.read_turn(sid, latest["date"], latest["turn_index"])
         nodes = {n["node"]: n for n in row["path"]}
         self.assertEqual(nodes["stage.agent_loop"]["status"], "ok")
-        self.assertEqual(nodes["stage.ops_dispatch"]["status"], "ok")
+        self.assertEqual(nodes["stage.ops_loop"]["status"], "ok")
         self.assertEqual(nodes["stage.generate"]["status"], "hit")
         self.assertTrue(nodes["stage.generate"]["out"]["stream_completed"])
+        self.assertEqual(row["route"]["ops"]["outcome"], "reply")
         self.assertEqual(row["route"]["ops"]["next"], "generation")
+        self.assertEqual(row["ops_loop"]["attempts"], 2)
         self.assertEqual(row["route"]["generation"]["chars"], 9)
         self.assertEqual(row["route"]["generation"]["chunks"], 3)
         self.assertEqual(row["branch"], "structured")
@@ -115,9 +123,8 @@ class GenerationStageTests(unittest.TestCase):
         self.assertEqual(trace_store.events_of(sid), [])
 
     def test_stream_abort_from_generation_rolls_back_session(self):
-        client = MockLLMClient(responses=[
-            json.dumps(_decision(), ensure_ascii=False),
-        ])
+        client = MockLLMClient(responses=self._ops_loop_responses(
+            {"budget_max": 3000}, "找到 2 款型号。"))
         provider = LoopProvider(
             transport=client,
             config={"model": "mock-model", "max_turns": 1, "invalid_retries": 1},

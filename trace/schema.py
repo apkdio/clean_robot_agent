@@ -17,6 +17,8 @@ TRACE_NODE_LABELS = {
     "stage.agent_loop": "阶段：AgentLoop",
     "stage.mock_llm": "阶段：Mock LLM 对话",
     "agent_loop.decision": "主决策",
+    "stage.ops_loop": "阶段：OpsLoop",
+    "ops_loop.decision": "Ops 决策",
     "stage.retrieval": "阶段：检索",
     "retrieval.search": "检索",
     "retrieval.filter": "相关性过滤",
@@ -70,7 +72,6 @@ BEHAVIOR_BY_TAG = {
     "fallback_refuse": "refuse",
 }
 
-PHASES = ("main", "retrieval", "generation")
 ACTIONS = ("decision", "search", "filter", "assess", "finish", "answer")
 EVIDENCE_STATUSES = ("supported", "partial", "insufficient", "contradictory")
 STOP_REASONS = ("sufficient", "no_evidence", "no_new_evidence",
@@ -131,7 +132,7 @@ REASON_SETS = {
 
 # 主 trace 中允许出现的顶层事实块。
 FACT_BLOCKS = ("understanding", "context", "llm_calls", "agent_loop",
-               "retrieval_loop", "route", "answer")
+               "ops_loop", "retrieval_loop", "route", "answer")
 
 
 def is_valid_reason(group: str, value: str | None) -> bool:

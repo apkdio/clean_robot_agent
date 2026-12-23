@@ -26,8 +26,11 @@ def render_turn(turn: dict) -> str:
     if calls:
         lines.append("llm_calls: %d" % len(calls))
         for call in calls:
-            lines.append("  #%s %s/%s %s %sms model=%s" % (
-                call.get("call"), call.get("stage"), call.get("phase"),
+            stage = call.get("stage")
+            phase = call.get("phase")
+            label = "%s/%s" % (stage, phase) if phase else str(stage)
+            lines.append("  #%s %s %s %sms model=%s" % (
+                call.get("call"), label,
                 call.get("status"), call.get("ms"), call.get("model")))
     if turn.get("agent_loop"):
         al = turn["agent_loop"]
@@ -50,6 +53,18 @@ def render_turn(turn: dict) -> str:
                 lines.append("  %s %s/%s validation=%s reason=%s" % (
                     step.get("i"), step.get("action"), step.get("ops"),
                     step.get("validation"), step.get("reason")))
+    if turn.get("ops_loop"):
+        ol = turn["ops_loop"]
+        lines.append("ops_loop: op=%s attempts=%s/%s stop=%s state=%s" % (
+            ol.get("op"), ol.get("attempts"), ol.get("max_turns"),
+            ol.get("stop_reason"), ol.get("state")))
+        if ol.get("refuse_reason"):
+            lines.append("ops_refuse: reason=%s fallback=%s" % (
+                ol.get("refuse_reason"), ol.get("fallback")))
+        for item in ol.get("attempt_log") or []:
+            lines.append("  #%s %s errors=%s" % (
+                item.get("attempt"), item.get("status"),
+                ",".join(str(e) for e in (item.get("errors") or []))))
     if turn.get("retrieval_loop"):
         rl = turn["retrieval_loop"]
         lines.append("retrieval_loop: search_turns=%s/%s stop=%s usable=%s" % (
