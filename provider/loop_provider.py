@@ -1,0 +1,519 @@
+"""唯一模型会话 Provider：单轮决策、工具循环和流式生成。"""
+from __future__ import annotations
+
+import json
+import time
+from typing import Any, Callable
+
+from common.config import get_loop_config
+from common.logging import get_logger
+from provider.transport import OpenRouterTransport, ProviderError
+from provider.types import (
+    LoopContext,
+    LoopOutcome,
+    LoopStep,
+    LLMResponse,
+    PhaseSpec,
+    ProviderConfig,
+    ToolResult,
+    now_ms,
+)
+from provider.validation import validate_schema
+
+logger = get_logger("provider.loop")
+
+_STAGE_BY_PHASE = {
+    "main": "agent_loop",
+    "retrieval": "retrieval",
+    "generation": "generate",
+}
+
+
+def parse_json_object(text: str) -> dict | None:
+    """从模型输出中取第一个 JSON 对象；解析失败返回 None。"""
+    if not isinstance(text, str):
+        return None
+    start = text.find("{")
+    if start < 0:
+        return None
+    try:
+        obj, _ = json.JSONDecoder().raw_decode(text[start:])
+    except (ValueError, TypeError):
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def _stage_for(phase: str) -> str:
+    return _STAGE_BY_PHASE.get(phase, phase or "unknown")
+
+
+def _prepare_messages(spec: PhaseSpec, messages: list[dict] | None) -> list[dict]:
+    out = [dict(m) for m in (messages or [])]
+    if spec.system and not any(m.get("role") == "system" for m in out):
+        out.insert(0, {"role": "system", "content": spec.system})
+    return out
+
+
+def _sum_usage(total: dict, item: dict) -> None:
+    for key in ("prompt_tokens", "completion_tokens", "total_tokens", "reasoning_tokens"):
+        val = (item or {}).get(key)
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            total[key] = int(total.get(key, 0)) + int(val)
+
+
+class LoopProvider:
+    """无跨轮状态的 Loop 编排器；模型传输由 transport 注入。"""
+
+    provider_name = "loop"
+
+    def __init__(self, *, transport: Any = None, config: dict | None = None,
+                 trace_sink: Any = None):
+        self.config = ProviderConfig.from_dict(config if config is not None else get_loop_config())
+        self.transport = transport or OpenRouterTransport(
+            api_key_env=self.config.api_key_env,
+            base_url=self.config.base_url,
+            model=self.config.model,
+        )
+        self.trace_sink = trace_sink
+
+    # ---- public ----
+
+    def run(self, spec: PhaseSpec, messages: list[dict] | None = None, *,
+            loop_context: LoopContext | None = None,
+            stop_check: Callable[[], bool] | None = None,
+            on_chunk: Callable[[str], None] | None = None) -> LoopOutcome:
+        started = time.perf_counter()
+        model = spec.model or self.config.model
+        prepared = _prepare_messages(spec, messages)
+        self._sync_context(loop_context, spec, model)
+        if stop_check is not None and stop_check():
+            return self._finish(
+                started, spec, model, loop_context,
+                ok=False, aborted=True, stop_reason="aborted",
+            )
+        if spec.stream:
+            return self._run_stream(started, spec, model, prepared, loop_context,
+                                    stop_check=stop_check, on_chunk=on_chunk)
+        if spec.tools:
+            return self._run_tools(started, spec, model, prepared, loop_context,
+                                   stop_check=stop_check)
+        return self._run_single(started, spec, model, prepared, loop_context,
+                                stop_check=stop_check)
+
+    # ---- single turn ----
+
+    def _run_single(self, started: float, spec: PhaseSpec, model: str,
+                    messages: list[dict], loop_context: LoopContext | None,
+                    *, stop_check: Callable[[], bool] | None) -> LoopOutcome:
+        calls: list[dict] = []
+        steps: list[LoopStep] = []
+        usage: dict = {}
+        retries = spec.invalid_retries if spec.invalid_retries is not None else self.config.invalid_retries
+        attempts = 0
+        while True:
+            if stop_check is not None and stop_check():
+                return self._finish(started, spec, model, loop_context,
+                                    calls=calls, steps=steps, usage=usage,
+                                    ok=False, aborted=True, stop_reason="aborted")
+            call_started = time.perf_counter()
+            try:
+                resp = self._complete(spec, model, messages)
+            except Exception as exc:  # noqa: BLE001
+                code = getattr(exc, "code", "provider_error")
+                self._call_record(calls, spec, model, status="error",
+                                  ms=now_ms(call_started), error=code,
+                                  loop_context=loop_context)
+                return self._finish(started, spec, model, loop_context,
+                                    calls=calls, steps=steps, usage=usage,
+                                    ok=False, error=code, degraded=True)
+            _sum_usage(usage, resp.usage)
+            obj = parse_json_object(resp.text)
+            errors = self._validate_decision(obj, spec)
+            if errors or obj is None:
+                status = "invalid_json" if obj is None else "invalid_schema"
+                self._call_record(calls, spec, model, status=status,
+                                  ms=now_ms(call_started), usage=resp.usage,
+                                  loop_context=loop_context)
+                if attempts < retries:
+                    attempts += 1
+                    messages.append({"role": "assistant", "content": resp.text})
+                    messages.append({"role": "user", "content":
+                                     "格式不对。只输出一个 JSON 对象，不要解释或代码块。"})
+                    continue
+                error = "invalid_json" if obj is None else "invalid_schema"
+                return self._finish(started, spec, model, loop_context,
+                                    calls=calls, steps=steps, usage=usage,
+                                    ok=False, error=error, degraded=True,
+                                    validation={"ok": False, "state": "invalid",
+                                                "errors": errors or ["invalid_json"]})
+            self._call_record(calls, spec, model, status="ok",
+                              ms=now_ms(call_started), usage=resp.usage,
+                              loop_context=loop_context)
+            return self._finish(started, spec, model, loop_context,
+                                calls=calls, steps=steps, usage=usage,
+                                ok=True, decision=obj, stop_reason="sufficient",
+                                validation={"ok": True, "state": None, "errors": []})
+
+    def _validate_decision(self, obj: dict | None, spec: PhaseSpec) -> list[str]:
+        if not isinstance(obj, dict):
+            return ["invalid_json"]
+        if spec.schema:
+            return validate_schema(obj, spec.schema)
+        return []
+
+    # ---- tool loop ----
+
+    def _run_tools(self, started: float, spec: PhaseSpec, model: str,
+                   messages: list[dict], loop_context: LoopContext | None,
+                   *, stop_check: Callable[[], bool] | None) -> LoopOutcome:
+        calls: list[dict] = []
+        steps: list[LoopStep] = []
+        usage: dict = {}
+        tools = {t.name: t for t in spec.tools}
+        max_turns = spec.max_turns if spec.max_turns is not None else (
+            spec.max_search_turns if spec.max_search_turns is not None
+            else self.config.max_search_turns)
+        max_tool_calls = (spec.max_tool_calls if spec.max_tool_calls is not None
+                          else self.config.max_tool_calls)
+        retries = spec.invalid_retries if spec.invalid_retries is not None else self.config.invalid_retries
+        max_obs = (spec.max_observation_chars if spec.max_observation_chars is not None
+                   else self.config.max_observation_chars)
+        tool_calls = 0
+        invalid_left = retries
+        last_obj: dict | None = None
+        turn = 1
+        while turn <= max_turns:
+            if stop_check is not None and stop_check():
+                return self._finish(started, spec, model, loop_context,
+                                    calls=calls, steps=steps, usage=usage,
+                                    ok=False, aborted=True, stop_reason="aborted")
+            call_started = time.perf_counter()
+            try:
+                resp = self._complete(spec, model, messages)
+            except Exception as exc:  # noqa: BLE001
+                code = getattr(exc, "code", "provider_error")
+                self._call_record(calls, spec, model, status="error",
+                                  ms=now_ms(call_started), error=code,
+                                  loop_context=loop_context)
+                return self._finish(started, spec, model, loop_context,
+                                    calls=calls, steps=steps, usage=usage,
+                                    ok=False, error=code, degraded=True,
+                                    stop_reason="tool_error")
+            _sum_usage(usage, resp.usage)
+            obj = parse_json_object(resp.text)
+            if not isinstance(obj, dict):
+                self._call_record(calls, spec, model, status="invalid_json",
+                                  ms=now_ms(call_started), usage=resp.usage,
+                                  loop_context=loop_context)
+                if invalid_left > 0:
+                    invalid_left -= 1
+                    messages.append({"role": "assistant", "content": resp.text})
+                    messages.append({"role": "user", "content":
+                                     "只输出一个 JSON 对象，包含 action 和必要参数。"})
+                    continue
+                return self._finish(started, spec, model, loop_context,
+                                    calls=calls, steps=steps, usage=usage,
+                                    ok=False, error="invalid_json", degraded=True,
+                                    stop_reason="tool_error",
+                                    validation={"ok": False, "state": "invalid",
+                                                "errors": ["invalid_json"]})
+            last_obj = obj
+            action = str(obj.get("action") or "").strip()
+            if action in spec.finish_actions:
+                self._add_step(steps, spec, action="finish",
+                               reason=obj.get("reason"),
+                               payload={k: v for k, v in obj.items()
+                                        if k not in ("action", "reason")})
+                self._call_record(calls, spec, model, status="ok",
+                                  ms=now_ms(call_started), usage=resp.usage,
+                                  loop_context=loop_context)
+                return self._finish(started, spec, model, loop_context,
+                                    calls=calls, steps=steps, usage=usage,
+                                    ok=True, decision=obj,
+                                    stop_reason=str(obj.get("stop_reason") or "sufficient"))
+            if action in tools:
+                tool = tools[action]
+                args = self._tool_args(obj)
+                arg_errors = validate_schema(args, tool.parameters) if tool.parameters else []
+                if arg_errors:
+                    if invalid_left > 0:
+                        invalid_left -= 1
+                        messages.append({"role": "assistant", "content": resp.text})
+                        messages.append({"role": "user", "content":
+                                         "工具参数不合法：%s" % ", ".join(arg_errors)})
+                        continue
+                    self._call_record(calls, spec, model, status="invalid_schema",
+                                      ms=now_ms(call_started), usage=resp.usage,
+                                      loop_context=loop_context)
+                    return self._finish(started, spec, model, loop_context,
+                                        calls=calls, steps=steps, usage=usage,
+                                        ok=False, error="invalid_schema", degraded=True,
+                                        stop_reason="tool_error",
+                                        validation={"ok": False, "state": "invalid",
+                                                    "errors": arg_errors})
+                t0 = time.perf_counter()
+                try:
+                    result = tool.handler(args)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("[Provider] tool %s failed: %s", action, type(exc).__name__)
+                    self._call_record(calls, spec, model, status="ok",
+                                      ms=now_ms(call_started), usage=resp.usage,
+                                      loop_context=loop_context)
+                    self._add_step(steps, spec, action=action,
+                                   reason="tool_error", payload=args,
+                                   ms=now_ms(t0))
+                    return self._finish(started, spec, model, loop_context,
+                                        calls=calls, steps=steps, usage=usage,
+                                        ok=False, error="tool_error", degraded=True,
+                                        stop_reason="tool_error")
+                if isinstance(result, ToolResult):
+                    observation = result.text or ""
+                elif isinstance(result, str):
+                    observation = result
+                else:
+                    observation = json.dumps(result, ensure_ascii=False, default=str)
+                observation = observation[:max(0, max_obs)]
+                self._add_step(steps, spec, action=action,
+                               reason=obj.get("reason") or "tool_call", payload=args,
+                               observation=observation, ms=now_ms(t0))
+                self._call_record(calls, spec, model, status="ok",
+                                  ms=now_ms(call_started), usage=resp.usage,
+                                  loop_context=loop_context)
+                tool_calls += 1
+                if tool.counts_as_search and loop_context is not None:
+                    loop_context.search_turns += 1
+                messages.append({"role": "assistant", "content": resp.text})
+                messages.append({"role": "user", "content": "观察结果：\n%s" % observation})
+                invalid_left = retries
+                turn += 1
+                if max_tool_calls and tool_calls >= max_tool_calls:
+                    return self._finish(started, spec, model, loop_context,
+                                        calls=calls, steps=steps, usage=usage,
+                                        ok=True, decision=last_obj,
+                                        stop_reason="max_turns")
+                continue
+            # 没有 action 的 JSON 视为最终决策；未知 action 才视为非法输出。
+            if not action:
+                self._call_record(calls, spec, model, status="ok",
+                                  ms=now_ms(call_started), usage=resp.usage,
+                                  loop_context=loop_context)
+                return self._finish(started, spec, model, loop_context,
+                                    calls=calls, steps=steps, usage=usage,
+                                    ok=True, decision=obj,
+                                    stop_reason=str(obj.get("stop_reason") or "sufficient"))
+            if invalid_left > 0:
+                invalid_left -= 1
+                messages.append({"role": "assistant", "content": resp.text})
+                messages.append({"role": "user", "content":
+                                 "未知 action：%s。只能使用可用工具或 finish。" % action})
+                continue
+            self._call_record(calls, spec, model, status="invalid_action",
+                              ms=now_ms(call_started), usage=resp.usage,
+                              loop_context=loop_context)
+            return self._finish(started, spec, model, loop_context,
+                                calls=calls, steps=steps, usage=usage,
+                                ok=False, error="unknown_action", degraded=True,
+                                stop_reason="tool_error",
+                                validation={"ok": False, "state": "invalid",
+                                            "errors": ["unknown_action"]})
+        return self._finish(started, spec, model, loop_context,
+                            calls=calls, steps=steps, usage=usage,
+                            ok=True, decision=last_obj, stop_reason="max_turns")
+
+    @staticmethod
+    def _tool_args(obj: dict) -> dict:
+        args = obj.get("args")
+        if args is None:
+            return {k: v for k, v in obj.items() if k not in ("action", "reason")}
+        return args if isinstance(args, dict) else {}
+
+    # ---- stream ----
+
+    def _run_stream(self, started: float, spec: PhaseSpec, model: str,
+                    messages: list[dict], loop_context: LoopContext | None,
+                    *, stop_check: Callable[[], bool] | None,
+                    on_chunk: Callable[[str], None] | None) -> LoopOutcome:
+        calls: list[dict] = []
+        if spec.tools:
+            self._call_record(calls, spec, model, status="error", ms=0,
+                              loop_context=loop_context, error="stream_tools_unsupported")  # noqa: E501
+            return self._finish(started, spec, model, loop_context, calls=calls,
+                                ok=False, error="stream_tools_unsupported",
+                                degraded=True, stop_reason="tool_error")
+        usage: dict = {}
+        pieces: list[str] = []
+        stream_fn = getattr(self.transport, "stream", None) if self.transport else None
+        if stream_fn is None:
+            call_started = time.perf_counter()
+            try:
+                resp = self._complete(spec, model, messages)
+            except Exception as exc:  # noqa: BLE001
+                code = getattr(exc, "code", "provider_error")
+                self._call_record(calls, spec, model, status="error",
+                                  ms=now_ms(call_started),
+                                  loop_context=loop_context, error=code)
+                return self._finish(started, spec, model, loop_context, calls=calls,
+                                    ok=False, error=code, degraded=True)
+            pieces.append(resp.text or "")
+            _sum_usage(usage, resp.usage)
+            if on_chunk:
+                on_chunk(resp.text or "")
+            self._call_record(calls, spec, model, status="ok",
+                              ms=now_ms(call_started), usage=resp.usage,
+                              loop_context=loop_context)
+            return self._finish(started, spec, model, loop_context, calls=calls,
+                                ok=True, text=resp.text or "", stop_reason="sufficient",
+                                usage=usage)
+        stream_started = time.perf_counter()
+        try:
+            for chunk in stream_fn(
+                messages, model=model,
+                temperature=(spec.temperature if spec.temperature is not None
+                             else self.config.temperature),
+                max_tokens=(spec.max_tokens if spec.max_tokens is not None
+                            else self.config.max_tokens),
+                timeout_ms=(spec.timeout_ms if spec.timeout_ms is not None
+                            else self.config.timeout_ms),
+                response_format=spec.response_format,
+            ):
+                if stop_check is not None and stop_check():
+                    self._call_record(calls, spec, model, status="aborted",
+                                      ms=now_ms(stream_started), usage=usage,
+                                      loop_context=loop_context)
+                    return self._finish(started, spec, model, loop_context, calls=calls,
+                                        ok=False, aborted=True, stop_reason="aborted",
+                                        text="".join(pieces), usage=usage)
+                text = getattr(chunk, "text", "") or ""
+                if text:
+                    pieces.append(text)
+                    if on_chunk:
+                        on_chunk(text)
+                _sum_usage(usage, getattr(chunk, "usage", None) or {})
+        except Exception as exc:  # noqa: BLE001
+            code = getattr(exc, "code", "provider_error")
+            self._call_record(calls, spec, model, status="error",
+                              ms=now_ms(stream_started), usage=usage,
+                              loop_context=loop_context, error=code)
+            return self._finish(started, spec, model, loop_context, calls=calls,
+                                ok=False, error=code, degraded=True,
+                                text="".join(pieces), usage=usage)
+        text = "".join(pieces)
+        self._call_record(calls, spec, model, status="ok",
+                          ms=now_ms(stream_started), usage=usage,
+                          loop_context=loop_context)
+        if not text:
+            return self._finish(started, spec, model, loop_context, calls=calls,
+                                ok=False, error="empty_response", degraded=True,
+                                usage=usage)
+        return self._finish(started, spec, model, loop_context, calls=calls,
+                            ok=True, text=text, stop_reason="sufficient", usage=usage)
+
+    # ---- helpers ----
+
+    def _add_step(self, steps: list[LoopStep], spec: PhaseSpec, **kwargs) -> None:
+        step = LoopStep(i=len(steps) + 1, phase=spec.phase, **kwargs)
+        steps.append(step)
+        self._emit("step", step)
+
+    def _complete(self, spec: PhaseSpec, model: str, messages: list[dict]) -> LLMResponse:
+        return self.transport.complete(
+            messages, model=model,
+            temperature=(spec.temperature if spec.temperature is not None
+                         else self.config.temperature),
+            max_tokens=(spec.max_tokens if spec.max_tokens is not None
+                        else self.config.max_tokens),
+            timeout_ms=(spec.timeout_ms if spec.timeout_ms is not None
+                        else self.config.timeout_ms),
+            response_format=spec.response_format,
+        )
+
+    def _call_record(self, calls: list[dict], spec: PhaseSpec, model: str, *,
+                     status: str, ms: int, usage: dict | None = None,
+                     loop_context: LoopContext | None = None,
+                     error: str | None = None) -> None:
+        record = {
+            "call": len(calls) + 1,
+            "stage": _stage_for(spec.phase),
+            "phase": spec.phase,
+            "provider": self.provider_name,
+            "model": model,
+            "status": status,
+            "ms": int(ms),
+            "degraded": status in ("error", "invalid_json", "invalid_schema",
+                                   "invalid_action", "aborted"),
+        }
+        tools = [t.name for t in spec.tools]
+        if spec.stream:
+            record["stream"] = True
+            record["max_turns"] = spec.max_turns if spec.max_turns is not None else self.config.max_turns
+            record["tools"] = []
+        elif tools:
+            record["max_search_turns"] = (spec.max_search_turns if spec.max_search_turns is not None
+                                          else self.config.max_search_turns)
+            record["search_turns"] = getattr(loop_context, "search_turns", 0) if loop_context else 0
+            record["tools"] = tools
+        else:
+            record["max_turns"] = spec.max_turns if spec.max_turns is not None else self.config.max_turns
+            record["tools"] = []
+        if usage:
+            record["usage"] = {k: int(v) for k, v in usage.items()
+                               if isinstance(v, (int, float)) and not isinstance(v, bool)}
+        if error:
+            record["error"] = error
+        calls.append(record)
+        self._emit("llm_call", record)
+
+    def _finish(self, started: float, spec: PhaseSpec, model: str,
+                loop_context: LoopContext | None, *, calls: list[dict] | None = None,
+                steps: list[LoopStep] | None = None, usage: dict | None = None,
+                ok: bool = True, decision: dict | None = None,
+                validation: dict | None = None, text: str = "",
+                stop_reason: str | None = None, degraded: bool = False,
+                error: str | None = None, aborted: bool = False) -> LoopOutcome:
+        steps = steps or []
+        calls = calls or []
+        outcome = LoopOutcome(
+            ok=ok, decision=decision,
+            validation=validation or {"ok": ok, "state": None, "errors": []},
+            text=text, stop_reason=stop_reason, steps=steps,
+            model=model, provider=self.provider_name, ms=now_ms(started),
+            degraded=degraded, error=error, usage=usage or {},
+            llm_calls=calls, aborted=aborted,
+        )
+        if loop_context is not None:
+            loop_context.phase = spec.phase
+            loop_context.stage = _stage_for(spec.phase)
+            loop_context.steps.extend(s for s in steps if s not in loop_context.steps)
+            loop_context.decision = decision
+            loop_context.stop_reason = stop_reason
+            loop_context.aborted = aborted
+            loop_context.error = error
+        return outcome
+
+    def _sync_context(self, loop_context: LoopContext | None, spec: PhaseSpec,
+                      model: str) -> None:
+        if loop_context is None:
+            return
+        loop_context.phase = spec.phase
+        loop_context.stage = _stage_for(spec.phase)
+        loop_context.budgets.update({
+            "max_turns": spec.max_turns if spec.max_turns is not None else self.config.max_turns,
+            "max_search_turns": (spec.max_search_turns if spec.max_search_turns is not None
+                                 else self.config.max_search_turns),
+            "max_tool_calls": (spec.max_tool_calls if spec.max_tool_calls is not None
+                               else self.config.max_tool_calls),
+            "model": model,
+        })
+
+    def _emit(self, event: str, payload: Any) -> None:
+        sink = self.trace_sink
+        if sink is None:
+            return
+        for name in ("on_" + event, "record_" + event):
+            fn = getattr(sink, name, None)
+            if callable(fn):
+                try:
+                    fn(payload)
+                except Exception:  # noqa: BLE001
+                    pass
+                return

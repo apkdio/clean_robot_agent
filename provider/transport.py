@@ -1,0 +1,151 @@
+"""OpenAI 兼容模型传输层；只负责发请求和取文本，不理解 loop 或业务。"""
+from __future__ import annotations
+
+import os
+import time
+from typing import Any, Callable, Iterator
+
+from common.logging import get_logger
+from provider.types import LLMResponse, StreamChunk
+
+logger = get_logger("provider.transport")
+
+
+class ProviderError(RuntimeError):
+    """模型传输层可归类的错误。"""
+
+    def __init__(self, code: str, message: str = ""):
+        super().__init__(message or code)
+        self.code = code
+
+
+class ProviderConfigError(ProviderError):
+    """缺少 key 或 endpoint 配置错误。"""
+
+
+def _usage_of(obj: Any) -> dict:
+    if obj is None:
+        return {}
+    data = obj.model_dump() if hasattr(obj, "model_dump") else {}
+    out = {}
+    for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        val = data.get(key)
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            out[key] = int(val)
+    details = data.get("completion_tokens_details")
+    if isinstance(details, dict) and isinstance(details.get("reasoning_tokens"), (int, float)):
+        out["reasoning_tokens"] = int(details["reasoning_tokens"])
+    return out
+
+
+def _normalize_base_url(base_url: str) -> str:
+    url = (base_url or "").strip().rstrip("/")
+    if url.endswith("/chat/completions"):
+        url = url[: -len("/chat/completions")]
+    return url
+
+
+class OpenRouterTransport:
+    """OpenRouter / OpenAI 兼容接口的薄传输实现。"""
+
+    def __init__(self, *, api_key: str | None = None, base_url: str = "",
+                 api_key_env: str = "robot_key", model: str = "",
+                 client_factory: Callable | None = None):
+        self.api_key = api_key or os.environ.get(api_key_env)
+        self.base_url = _normalize_base_url(base_url or "https://openrouter.ai/api/v1")
+        self.api_key_env = api_key_env
+        self.model = model
+        self._client_factory = client_factory
+
+    def _client(self, timeout_ms: int = 30000):
+        if not self.api_key:
+            raise ProviderConfigError("missing_api_key")
+        timeout_s = max(0.001, timeout_ms / 1000.0)
+        if self._client_factory is not None:
+            return self._client_factory(self.api_key, self.base_url, timeout_s)
+        from openai import OpenAI
+
+        return OpenAI(api_key=self.api_key, base_url=self.base_url, timeout=timeout_s)
+
+    def complete(self, messages: list[dict], *, model: str = "",
+                 temperature: float = 0.0, max_tokens: int = 1024,
+                 timeout_ms: int = 30000,
+                 response_format: dict | None = None) -> LLMResponse:
+        model_name = model or self.model
+        if not model_name:
+            raise ProviderConfigError("missing_model")
+        client = self._client(timeout_ms)
+        kwargs = {
+            "model": model_name,
+            "messages": messages,
+            "temperature": float(temperature),
+            "max_tokens": int(max_tokens),
+            "timeout": max(0.001, timeout_ms / 1000.0),
+        }
+        if response_format:
+            kwargs["response_format"] = response_format
+        started = time.perf_counter()
+        try:
+            resp = client.chat.completions.create(**kwargs)
+        except Exception as exc:
+            code = _classify_error(exc)
+            logger.warning("[Provider] complete failed: %s", code)
+            raise ProviderError(code) from exc
+        choice = (getattr(resp, "choices", None) or [None])[0]
+        message = getattr(choice, "message", None)
+        text = getattr(message, "content", None) or ""
+        finish_reason = getattr(choice, "finish_reason", None)
+        usage = _usage_of(getattr(resp, "usage", None))
+        logger.info("[Provider] complete model=%s ms=%d chars=%d",
+                    model_name, int((time.perf_counter() - started) * 1000), len(text))
+        return LLMResponse(text=text, finish_reason=finish_reason, usage=usage,
+                           model=model_name)
+
+    def stream(self, messages: list[dict], *, model: str = "",
+               temperature: float = 0.0, max_tokens: int = 1024,
+               timeout_ms: int = 30000,
+               response_format: dict | None = None) -> Iterator[StreamChunk]:
+        model_name = model or self.model
+        if not model_name:
+            raise ProviderConfigError("missing_model")
+        client = self._client(timeout_ms)
+        kwargs = {
+            "model": model_name,
+            "messages": messages,
+            "temperature": float(temperature),
+            "max_tokens": int(max_tokens),
+            "timeout": max(0.001, timeout_ms / 1000.0),
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        }
+        if response_format:
+            kwargs["response_format"] = response_format
+        try:
+            stream = client.chat.completions.create(**kwargs)
+            for chunk in stream:
+                choice = (getattr(chunk, "choices", None) or [None])[0]
+                delta = getattr(choice, "delta", None) if choice else None
+                text = getattr(delta, "content", None) or "" if delta else ""
+                finish = getattr(choice, "finish_reason", None) if choice else None
+                usage = _usage_of(getattr(chunk, "usage", None))
+                if text or finish or usage:
+                    yield StreamChunk(text=text, finish_reason=finish,
+                                      usage=usage, model=model_name)
+        except Exception as exc:
+            code = _classify_error(exc)
+            logger.warning("[Provider] stream failed: %s", code)
+            raise ProviderError(code) from exc
+
+
+def _classify_error(exc: BaseException) -> str:
+    name = type(exc).__name__.lower()
+    text = str(exc).lower()
+    if isinstance(exc, ProviderError):
+        return exc.code
+    if isinstance(exc, TimeoutError) or "timeout" in name or "timeout" in text:
+        return "provider_timeout"
+    if "auth" in name or "401" in text or "403" in text:
+        return "provider_auth"
+    if "connection" in name or "network" in name:
+        return "provider_network"
+    return "provider_error"
