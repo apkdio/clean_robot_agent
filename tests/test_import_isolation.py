@@ -31,7 +31,7 @@ class ImportIsolationTests(unittest.TestCase):
     def test_local_modules_resolve_inside_project(self):
         names = ("common.config", "common.embedding", "provider", "provider.types",
                  "trace", "retrieval", "retrieval.hybrid_retriever",
-                 "context", "stages")
+                 "context", "stages", "validation")
         for name in names:
             module = importlib.import_module(name)
             file_path = Path(getattr(module, "__file__", "")).resolve()

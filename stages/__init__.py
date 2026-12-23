@@ -1,4 +1,5 @@
 """Stage 契约、执行器、迁移开关与确定性守卫。"""
+from stages.agent_loop import AgentLoopStage
 from stages.contracts import Continue, Finish, Handoff, StageOutcome
 from stages.guards import (
     ActiveSopGuard,
@@ -33,6 +34,7 @@ __all__ = [
     "MigrationDecision", "MigrationPolicy", "LEGACY_STAGE_DECISIONS",
     "MIGRATION_ACTIONS", "MIGRATION_MODES", "migration_decision",
     "LegacyGateAdapter", "NullLegacyGateAdapter", "MockLLMStage",
+    "AgentLoopStage",
     "InjectGuard", "RecordUserGuard", "PendingClarifyGuard",
     "ActiveSopGuard", "SopRetryGuard",
     "SafetyConfig", "SafetyDecision", "SafetyGuards",

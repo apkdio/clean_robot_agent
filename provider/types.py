@@ -136,6 +136,8 @@ class LoopContext:
     steps: list[LoopStep] = field(default_factory=list)
     evidence: list = field(default_factory=list)
     citations: list = field(default_factory=list)
+    messages: list = field(default_factory=list)
+    attempts: list = field(default_factory=list)
     decision: dict | None = None
     stop_reason: str | None = None
     aborted: bool = False
@@ -149,6 +151,8 @@ class LoopContext:
         self.steps.clear()
         self.evidence.clear()
         self.citations.clear()
+        self.messages.clear()
+        self.attempts.clear()
         self.decision = None
         self.stop_reason = None
         self.aborted = False
