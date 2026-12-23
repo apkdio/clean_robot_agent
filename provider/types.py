@@ -132,6 +132,18 @@ class LoopContext:
     error: str | None = None
     trace_anchor: dict = field(default_factory=dict)
 
+    def clear(self) -> None:
+        """Stage 退出时清空运行态；身份/锚点保留给 finally 之后的日志定位。"""
+        self.budgets.clear()
+        self.search_turns = 0
+        self.steps.clear()
+        self.evidence.clear()
+        self.citations.clear()
+        self.decision = None
+        self.stop_reason = None
+        self.aborted = False
+        self.error = None
+
 
 @dataclass
 class LLMResponse:

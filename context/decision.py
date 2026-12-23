@@ -1,0 +1,149 @@
+"""MainDecision 的互斥状态机：模型输出不可信，合法才允许执行。"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from common.config import get_decision_config
+from provider.validation import validate_schema
+
+DOMAINS = ("robot", "chitchat", "offtopic", "ambiguous")
+STATES = ("safety_stop", "chitchat", "refuse", "execute_ops",
+          "knowledge_search", "invalid")
+DEFAULT_ALLOWED_OPS = (
+    "knowledge_search", "sop", "find_models", "model_detail",
+    "service_point", "followup", "clarify",
+)
+DEFAULT_OP_SCHEMAS = {
+    "knowledge_search": {
+        "type": "object",
+        "required": ["query"],
+        "properties": {
+            "query": {"type": "string", "minLength": 1},
+            "domain": {"type": ["string", "null"]},
+        },
+    },
+}
+
+
+@dataclass
+class ValidationResult:
+    ok: bool
+    state: str
+    errors: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return {"ok": self.ok, "state": self.state, "errors": list(self.errors)}
+
+
+def _default_allowed_ops() -> tuple[str, ...]:
+    configured = get_decision_config().get("allowed_ops")
+    if isinstance(configured, (list, tuple)) and configured:
+        return tuple(str(x) for x in configured)
+    return DEFAULT_ALLOWED_OPS
+
+
+def _default_op_schemas() -> dict:
+    return {k: dict(v) for k, v in DEFAULT_OP_SCHEMAS.items()}
+
+
+class DecisionValidator:
+    """按文档 3.4 的规则校验 MainDecision，返回 ValidationResult。"""
+
+    def __init__(self, allowed_ops: tuple[str, ...] | list[str] | None = None,
+                 op_schemas: dict | None = None):
+        self.allowed_ops = tuple(allowed_ops or _default_allowed_ops())
+        self.op_schemas = dict(_default_op_schemas())
+        if op_schemas:
+            self.op_schemas.update(op_schemas)
+
+    @classmethod
+    def from_config(cls) -> "DecisionValidator":
+        cfg = get_decision_config()
+        return cls(allowed_ops=cfg.get("allowed_ops"),
+                   op_schemas=cfg.get("op_schemas"))
+
+    def validate(self, obj: Any) -> ValidationResult:
+        if not isinstance(obj, dict):
+            return ValidationResult(False, "invalid", ["invalid_json"])
+
+        errors: list[str] = []
+
+        def add(code: str) -> None:
+            if code not in errors:
+                errors.append(code)
+
+        safety = obj.get("safety")
+        if not isinstance(safety, dict) or safety.get("level") not in ("none", "stop"):
+            return ValidationResult(False, "invalid", ["state_conflict"])
+        if not isinstance(safety.get("labels", []), list):
+            add("state_conflict")
+        if safety.get("level") == "stop":
+            if obj.get("ops") is not None or obj.get("answer") is not None:
+                add("safety_priority")
+            return ValidationResult(not errors, "safety_stop", errors)
+
+        domain = obj.get("domain")
+        if domain not in DOMAINS:
+            add("state_conflict")
+        if obj.get("emotion") not in ("good", "bad"):
+            add("state_conflict")
+        if "rewrite" in obj and not isinstance(obj.get("rewrite"), dict):
+            add("state_conflict")
+        if "confidence" in obj and not isinstance(obj.get("confidence"), dict):
+            add("state_conflict")
+        if "reason" in obj and not isinstance(obj.get("reason"), dict):
+            add("state_conflict")
+
+        ops = obj.get("ops")
+        answer = obj.get("answer")
+        if ops is not None:
+            if not isinstance(ops, dict):
+                add("state_conflict")
+            else:
+                name = ops.get("name")
+                args = ops.get("args")
+                if not isinstance(name, str) or not name:
+                    add("missing_ops")
+                elif name not in self.allowed_ops:
+                    add("unknown_op")
+                if not isinstance(args, dict):
+                    add("invalid_args")
+                elif name in self.op_schemas:
+                    if validate_schema(args, self.op_schemas[name]):
+                        add("invalid_args")
+        if answer is not None and not isinstance(answer, dict):
+            add("state_conflict")
+
+        if domain == "chitchat":
+            if ops is not None:
+                add("state_conflict")
+            if answer is None:
+                add("missing_answer")
+            elif isinstance(answer, dict) and not str(answer.get("text") or "").strip():
+                add("missing_answer")
+            state = "chitchat"
+        elif domain in ("offtopic", "ambiguous"):
+            if ops is not None or answer is not None:
+                add("state_conflict")
+            state = "refuse"
+        elif domain == "robot":
+            if ops is None:
+                add("missing_ops")
+            if answer is not None:
+                add("answer_ops_conflict")
+            if isinstance(ops, dict) and isinstance(ops.get("name"), str):
+                state = ("knowledge_search" if ops["name"] == "knowledge_search"
+                         else "execute_ops")
+            else:
+                state = "invalid"
+        else:
+            state = "invalid"
+
+        if errors:
+            state = "invalid"
+        return ValidationResult(not errors, state, errors)
+
+
+def validate_main_decision(obj: Any, *, allowed_ops=None, op_schemas=None) -> ValidationResult:
+    return DecisionValidator(allowed_ops=allowed_ops, op_schemas=op_schemas).validate(obj)

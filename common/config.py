@@ -42,6 +42,14 @@ def get_trace_config() -> dict:
     return (get_config("agent").get("trace") or {})
 
 
+def get_context_config() -> dict:
+    return (get_config("agent").get("context") or {})
+
+
+def get_decision_config() -> dict:
+    return (get_config("agent").get("decision") or {})
+
+
 def resolve_path(value: str | os.PathLike, *, base: Path | None = None) -> Path:
     path = Path(value)
     if path.is_absolute():

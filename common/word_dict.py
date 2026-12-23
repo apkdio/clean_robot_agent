@@ -10,3 +10,7 @@ INJECT_RE = re.compile(
     r"|忘记(?:你|你的)?(?:身份|指令|角色)|角色扮演|扮演|切换角色"
     r"|系统提示词|system\s*prompt|初始指令|提示词是什么"
 )
+
+# 主决策只输出 good/bad，固定安抚 prefix 由这里统一提供。
+EMOTION_PREFIX = "别着急，我帮您看看～"
+

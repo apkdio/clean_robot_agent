@@ -1,0 +1,198 @@
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+
+from context.builder import ContextBudget, ContextBuilder, SECTION_ORDER
+from context.lifecycle import stage_loop_context
+from context.turn_context import TurnContext
+from provider.types import LoopContext, PhaseSpec, ToolSpec
+
+
+def _spec(phase="main", *, tools=None, schema=None, max_search_turns=None):
+    return PhaseSpec(
+        phase=phase,
+        system="你是扫地机器人客服。",
+        schema=schema,
+        tools=tools or [],
+        max_turns=1,
+        max_search_turns=max_search_turns,
+        timeout_ms=30000,
+    )
+
+
+def _turn(query="云顶 X2 多少钱"):
+    turn = TurnContext.from_query("s1", query, turn_index=1)
+    turn.effective_query = query
+    return turn
+
+
+class ContextBuilderTests(unittest.TestCase):
+    def test_section_order_system_contract_and_summary(self):
+        schema = {"type": "object", "required": ["domain"]}
+        builder = ContextBuilder(ContextBudget(max_history_msgs=8,
+                                              max_history_tokens=1000,
+                                              max_context_tokens=4000,
+                                              max_tool_chars=300))
+        turn = _turn()
+        turn.state_summary = {"active_sop": None, "pending": "clarify"}
+        loop = LoopContext(session_id="s1", turn_index=1)
+        history = [
+            {"role": "user", "content": "你好"},
+            {"role": "assistant", "content": "你好，请问有什么可以帮您"},
+        ]
+        phase = builder.build(turn, loop, _spec("main", schema=schema),
+                              history=history)
+        self.assertEqual(phase.sections, list(SECTION_ORDER))
+        self.assertIn("输出格式", phase.system)
+        self.assertIn("domain", phase.system)
+        self.assertIn("不可信资料边界", phase.system)
+        content = phase.messages[0]["content"]
+        positions = [content.index(h) for h in (
+            "## 会话状态", "## 最近对话", "## 当前 query",
+            "## 阶段输入", "## 工具结果", "## 预算与停止条件")]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("active_sop", content)
+        self.assertIn("原始 query：云顶 X2 多少钱", content)
+        self.assertEqual(set(phase.summary), {
+            "history_msgs", "est_tokens", "truncated", "tools"})
+        self.assertEqual(phase.summary["history_msgs"], 2)
+        self.assertFalse(phase.summary["truncated"])
+        self.assertNotIn("你是扫地机器人客服", str(phase.summary))
+        self.assertEqual(phase.provider_spec(_spec("main")).system, phase.system)
+        self.assertEqual(phase.to_messages()[0]["role"], "system")
+
+    def test_history_truncated_by_count_and_token(self):
+        turn = _turn()
+        loop = LoopContext(session_id="s1", turn_index=1)
+        history = [{"role": "user" if i % 2 == 0 else "assistant",
+                    "content": "消息-%d" % i} for i in range(1, 7)]
+        builder = ContextBuilder(ContextBudget(max_history_msgs=2,
+                                              max_history_tokens=1000,
+                                              max_context_tokens=4000))
+        phase = builder.build(turn, loop, _spec(), history=history)
+        content = phase.messages[0]["content"]
+        self.assertEqual(phase.summary["history_msgs"], 2)
+        self.assertTrue(phase.summary["truncated"])
+        self.assertNotIn("消息-1", content)
+        self.assertIn("消息-6", content)
+
+        small = ContextBuilder(ContextBudget(max_history_msgs=10,
+                                             max_history_tokens=5,
+                                             max_context_tokens=4000))
+        phase2 = small.build(turn, loop, _spec(), history=history)
+        self.assertTrue(phase2.summary["truncated"])
+        self.assertLessEqual(phase2.summary["history_msgs"], 1)
+
+    def test_history_dedupes_current_query_and_drops_blocked(self):
+        turn = _turn("现在价格")
+        loop = LoopContext(session_id="s1", turn_index=1)
+        history = [
+            {"role": "user", "content": "旧问题"},
+            {"role": "assistant", "content": "旧回答", "blocked": True},
+            {"role": "user", "content": "现在价格"},
+        ]
+        phase = ContextBuilder().build(turn, loop, _spec(), history=history)
+        content = phase.messages[0]["content"]
+        self.assertNotIn("旧回答", content)
+        # 当前 user 消息不作为历史重复注入，只出现在“当前 query”段。
+        self.assertEqual(content.count("现在价格"), 2)
+        self.assertEqual(phase.summary["history_msgs"], 1)
+
+    def test_reasoning_and_secret_metadata_not_injected(self):
+        turn = _turn()
+        turn.state_summary = {"api_key": "SECRET_KEY", "active_sop": None}
+        loop = LoopContext(session_id="s1", turn_index=1)
+        history = [
+            {"role": "assistant", "content": "正常回答",
+             "reasoning": "SECRET_THOUGHT", "api_key": "SECRET_KEY"},
+        ]
+        phase = ContextBuilder().build(turn, loop, _spec(), history=history)
+        text = phase.system + phase.messages[0]["content"]
+        self.assertNotIn("SECRET_KEY", text)
+        self.assertNotIn("SECRET_THOUGHT", text)
+        self.assertNotIn("SECRET_KEY", str(phase.summary))
+
+    def test_phase_inputs_and_tool_whitelist(self):
+        turn = _turn()
+        turn.ops = {"name": "knowledge_search",
+                    "args": {"query": "云顶 X2 价格", "domain": "model"}}
+        loop = LoopContext(session_id="s1", turn_index=1)
+        loop.evidence = [
+            {"tool": "search", "cid": "s1-r1", "text": "云顶 X2 参考价 7999"},
+            {"tool": "other", "cid": "s1-r2", "text": "不应注入的其他工具结果"},
+        ]
+        search = ToolSpec("search", lambda args: "ok", counts_as_search=True)
+        phase = ContextBuilder().build(
+            turn, loop, _spec("retrieval", tools=[search], max_search_turns=3),
+            history=[],
+        )
+        content = phase.messages[0]["content"]
+        self.assertIn("云顶 X2 价格", content)
+        self.assertIn("model", content)
+        self.assertIn("云顶 X2 参考价 7999", content)
+        self.assertNotIn("不应注入的其他工具结果", content)
+        self.assertIn("<<<UNTRUSTED_EXTERNAL_DATA>>>", content)
+        self.assertEqual(phase.summary["tools"], ["search"])
+        self.assertIn("剩余检索次数：3/3", content)
+
+        turn.evidence = [{"cid": "s2-r1", "text": "活动价 6999", "score": 0.9}]
+        turn.citations = ["s2-r1"]
+        turn.retrieval_result = {"evidence_status": "supported"}
+        gen = ContextBuilder().build(
+            turn, LoopContext(session_id="s1", turn_index=1),
+            _spec("generation"), history=[])
+        gen_text = gen.messages[0]["content"]
+        self.assertIn("活动价 6999", gen_text)
+        self.assertIn("s2-r1", gen_text)
+        self.assertIn("<<<UNTRUSTED_EXTERNAL_DATA>>>", gen_text)
+        main = ContextBuilder().build(
+            turn, LoopContext(session_id="s1", turn_index=1),
+            _spec("main"), history=[])
+        self.assertIn("（无额外业务输入）", main.messages[0]["content"])
+
+    def test_history_source_and_concurrency_isolation(self):
+        class Source:
+            def get_recent(self, session_id):
+                return [{"role": "user", "content": "来源历史-%s" % session_id}]
+
+        builder = ContextBuilder()
+        turn = _turn("q-source")
+        phase = builder.build(turn, LoopContext(session_id="s1"),
+                              _spec(), history_source=Source())
+        self.assertIn("来源历史-s1", phase.messages[0]["content"])
+
+        def run(i):
+            turn_i = TurnContext.from_query("s%d" % i, "[问题-%d]" % i)
+            loop_i = LoopContext(session_id="s%d" % i)
+            ctx = builder.build(turn_i, loop_i, _spec(), history=[])
+            return i, ctx.messages[0]["content"]
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            results = list(pool.map(run, range(12)))
+        for i, content in results:
+            self.assertIn("[问题-%d]" % i, content)
+            for j in range(12):
+                if i != j:
+                    self.assertNotIn("[问题-%d]" % j, content)
+
+    def test_lifecycle_clears_loop_state(self):
+        turn = _turn()
+        with stage_loop_context(turn, stage="agent_loop", phase="main",
+                                budgets={"max_turns": 1}) as loop:
+            loop.search_turns = 1
+            loop.steps.append(None)
+            loop.evidence.append({"cid": "s1-r1"})
+            loop.citations.append("s1-r1")
+            loop.decision = {"domain": "robot"}
+            loop.stop_reason = "sufficient"
+            self.assertEqual(len(loop.steps), 1)
+        self.assertEqual(loop.steps, [])
+        self.assertEqual(loop.evidence, [])
+        self.assertEqual(loop.citations, [])
+        self.assertIsNone(loop.decision)
+        self.assertIsNone(loop.stop_reason)
+        self.assertEqual(loop.budgets, {})
+        self.assertEqual(loop.search_turns, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

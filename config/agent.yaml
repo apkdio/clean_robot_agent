@@ -17,3 +17,19 @@ loop:
 
 trace:
   dir: data/traces
+
+context:
+  max_history_msgs: 8
+  max_history_tokens: 2000
+  max_context_tokens: 4000
+  max_tool_chars: 1200
+
+decision:
+  allowed_ops:
+    - knowledge_search
+    - sop
+    - find_models
+    - model_detail
+    - service_point
+    - followup
+    - clarify
