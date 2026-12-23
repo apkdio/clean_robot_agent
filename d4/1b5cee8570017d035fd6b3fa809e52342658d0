@@ -1,0 +1,84 @@
+clean_robot_agentloop/tests/test_loop_provider.py
+  s_d8da3deee92e99::t_d1b20e9d9c9f8c 14
+  s_d8da3deee92e99::t_9160f410f5bf0d 71-72,107-108,139-140,186-187,202,210,234,241,255,265
+clean_robot_agentloop/context/stage_context.py
+  s_d8da3deee92e99::t_fcf5e881b22733 1,10-11,28
+clean_robot_agentloop/context/__init__.py
+  s_d8da3deee92e99::t_033c7f8dd2bd49 1
+  s_d8da3deee92e99::t_d50278b9cccc22 15
+clean_robot_agentloop/tests/test_context.py
+  s_d8da3deee92e99::t_48785e7f16bb29 140
+  s_d8da3deee92e99::t_7f643288ef7d1e 175
+  s_d8da3deee92e99::t_f53ec694ead3cc 64
+  s_d8da3deee92e99::t_0dc3179e545308 7,10-12
+  s_d8da3deee92e99::t_7f1c65c1501f7b 205
+  s_d8da3deee92e99::t_47ec6bafb7fef0 42
+clean_robot_agentloop/tests/test_agent_loop.py
+  s_d8da3deee92e99::t_32b32011af34c7 184,186-188
+  s_d8da3deee92e99::t_5da47dccede580 19
+  s_d8da3deee92e99::t_3b1a46ee48eeec 132,134-135,137-139
+  s_d8da3deee92e99::t_3e2b2101644a88 382-383
+  s_d8da3deee92e99::t_0f14316c88b936 240,242,247,251,253,260-265
+  s_d8da3deee92e99::t_b4753c595f4dc1 219,221-223
+  s_d8da3deee92e99::t_37eb78817c10be 334,336-338
+  s_d8da3deee92e99::t_dc655b6ffe58e8 94,96-99
+  s_d8da3deee92e99::t_566cd4df8c76e9 162-164,166-168
+  s_d8da3deee92e99::t_ff797c435ff8fb 365
+clean_robot_agentloop/provider/types.py
+  s_d8da3deee92e99::t_5679ca4b230e6b 40-41,43
+clean_robot_agentloop/provider/__init__.py
+  s_d8da3deee92e99::t_6d15523965b15d 8
+  s_d8da3deee92e99::t_52b9bf971b2186 22
+clean_robot_agentloop/provider/loop_provider.py
+  s_d8da3deee92e99::t_eb1438c1ffbac7 553,557
+  s_d8da3deee92e99::t_4c3a039dec849a 545
+  s_d8da3deee92e99::t_d174e4e7b252b3 527
+  s_d8da3deee92e99::t_02ba7e41008f3c 479
+  s_d8da3deee92e99::t_8bf9c5f0922e0e 102,135,393,474-475
+  s_d8da3deee92e99::t_7913b13390e427 498
+  s_d8da3deee92e99::t_e7b3a7994c1a15 492
+clean_robot_agentloop/context/lifecycle.py
+  s_d8da3deee92e99::t_a671525615dce4 13
+clean_robot_agentloop/README.md
+  s_d8da3deee92e99::t_7dc122b742868e 13
+clean_robot_agentloop/tests/test_workflow.py
+  s_d8da3deee92e99::t_f5677b25c4cbe8 68-70
+clean_robot_agentloop/trace/report.py
+  s_d8da3deee92e99::t_d8f54bd5586a43 29-33
+clean_robot_agentloop/context/builder.py
+  s_d8da3deee92e99::t_6477eeeb4b44a8 263
+  s_d8da3deee92e99::t_b832dbc7417b19 24
+  s_d8da3deee92e99::t_2a85e48d53a98c 245
+  s_d8da3deee92e99::t_9c1070ce174e3d 277-278,280
+  s_d8da3deee92e99::t_f220239b3911f6 189,192
+  s_d8da3deee92e99::t_1494bdeab52381 301
+  s_d8da3deee92e99::t_e882821687f41f 290
+  s_d8da3deee92e99::t_cb1d65868ddcf4 10,12
+  s_d8da3deee92e99::t_4682a4b489ad85 211
+  s_d8da3deee92e99::t_d8b0571a2c6cc9 230-231
+  s_d8da3deee92e99::t_d21cb003f58b79 320
+clean_robot_agentloop/stages/agent_loop.py
+  s_d8da3deee92e99::t_b92eab1f7ef185 238-240
+  s_d8da3deee92e99::t_fc552e0a7af7e8 303
+  s_d8da3deee92e99::t_098c5086a7e756 356-365,370-371,376-378,382
+  s_d8da3deee92e99::t_198327cb9c4dca 340
+  s_d8da3deee92e99::t_1f251b142e978f 71-72
+  s_d8da3deee92e99::t_75990d4cd1efea 20
+  s_d8da3deee92e99::t_ee49c1b8272aa3 94,96-98
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "d41b5cee8570017d035fd6b3fa809e52342658d0",
+  "prompts": {},
+  "sessions": {
+    "s_d8da3deee92e99": {
+      "agent_id": {
+        "tool": "chengxiaobang",
+        "id": "s_aitmef2wkuv6",
+        "model": "DeepSeek-V4.1-Flash"
+      },
+      "human_author": "apkdio <wanqw@trip.com>"
+    }
+  }
+}
