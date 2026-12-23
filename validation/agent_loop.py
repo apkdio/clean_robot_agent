@@ -46,8 +46,4 @@ def pass_validator(args: dict, ctx: Any = None):
 
 
 register("knowledge_search", validate_knowledge_search, stage="agent_loop")
-register("sop", pass_validator, stage="agent_loop")
-register("model_detail", pass_validator, stage="agent_loop")
 register("service_point", pass_validator, stage="agent_loop")
-register("followup", pass_validator, stage="agent_loop")
-register("clarify", pass_validator, stage="agent_loop")

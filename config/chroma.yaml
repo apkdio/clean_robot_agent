@@ -1,4 +1,5 @@
-# 独立项目的向量库配置；默认复用外层环境中的本地 Ollama/Chroma。
+# 独立项目的向量库配置；持久化目录固定在当前项目 data/vector_store，
+# embedding 走本地 OpenAI 兼容服务（默认 Ollama bge-m3），不复用外层项目的索引目录。
 persist_dir: data/vector_store
 collection_name: clean_robot_kb
 

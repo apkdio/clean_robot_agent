@@ -1,10 +1,11 @@
 """业务服务目录：每个服务维护自己的 schema、prompt（以及后续校验/执行逻辑）。"""
 from __future__ import annotations
 
-from . import find_models, service_point
+from . import find_models, knowledge_search, service_point
 
 SERVICE_MODULES = {
     "find_models": find_models,
+    "knowledge_search": knowledge_search,
     "service_point": service_point,
 }
 

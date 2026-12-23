@@ -91,6 +91,8 @@ def all_documents() -> list[Document]:
 
 
 def build_hybrid_index(sparse_retriever) -> int:
+    if hasattr(sparse_retriever, "load_or_build"):
+        return sparse_retriever.load_or_build()
     docs = all_documents()
     sparse_retriever.index_documents(docs)
     return len(docs)

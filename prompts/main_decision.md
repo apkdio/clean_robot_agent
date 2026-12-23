@@ -34,16 +34,12 @@
 - 其余情况输出 good。只允许 good 或 bad。
 
 ### 5. ops（操作）
-domain=robot 且 safety.level=none 时，ops 必须且只能选择一个操作，answer 必须为 null。只输出选中的工具名 `ops.name`，不要输出 `args`；参数由后续 Ops Loop 加载对应工具规范后提取并校验。可用的 ops.name：
+domain=robot 且 safety.level=none 时，ops 必须且只能选择一个操作，answer 必须为 null。只输出选中的工具名 `ops.name`，不要输出 `args`；参数由后续 Ops Loop 加载对应工具规范后提取并校验。可用的 ops.name 只有三个：
 - knowledge_search：常规产品/选购/型号参数/价格/使用/维护/故障/售后知识问答。优先使用这个操作。
-- find_models：用户要求按预算、户型、养宠、需求筛选或推荐具体型号时。
-- model_detail：用户已明确某个型号，需要查询型号详情、参数或价格等结构化型号信息时。
+- find_models：用户要求按预算、户型、养宠、需求筛选或推荐具体型号，或承接上一轮推荐继续追问更便宜/更新等条件时。
 - service_point：用户询问售后网点、维修网点、地址、到店/上门服务地点等信息时。
-- followup：用户承接上一轮推荐或筛选结果继续追问型号、对比或条件时。
-- sop：用户希望进入一个明确的流程引导（如选购流程、故障排查流程等）时。
-- clarify：缺少关键信息导致无法决定下一步操作、需要先向用户问清一个关键条件时。
 
-不要输出列表之外的操作名。
+澄清与追问不单独选择操作：Ops Loop 在参数不足或需要确认条件时，会直接输出 answer 向用户追问；SOP 已并入 knowledge_search / find_models / service_point 的工具执行循环。不要输出列表之外的操作名。
 
 ### 6. answer（直接回复）
 - 只有 domain=chitchat 时 answer 非 null，格式为 {"text": "友好简短的中文回复", "citations": []}。
