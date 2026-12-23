@@ -55,7 +55,7 @@ class RecordUserGuard:
     def __call__(self, ctx: TurnContext) -> StageOutcome:
         _append_message(self.message_sink, ctx.session_id, "user", ctx.raw_query,
                         trace=trace_store.turn_anchor())
-        return Continue()
+        return Continue(acted=self.message_sink is not None)
 
 
 class PendingClarifyGuard:

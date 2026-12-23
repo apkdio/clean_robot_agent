@@ -1,0 +1,123 @@
+"""单轮 workflow 入口：起 trace、建 TurnContext、按 stage 序列执行并收尾。"""
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+from typing import Iterator
+
+from context import store as session_store
+from context.turn_context import TurnContext
+from stages.guards import InjectGuard, RecordUserGuard, _append_message
+from stages.mock_llm import MockLLMStage
+from stages.runner import StageRunner, StageSpec
+from trace import store as trace_store
+
+
+@dataclass(frozen=True)
+class WorkflowResult:
+    session_id: str
+    turn_index: int | None
+    text: str
+
+
+def default_stages(*, message_sink=None) -> tuple[StageSpec, ...]:
+    """当前 MVP 链：注入守卫 → 记录用户消息 → Mock LLM 对话 Stage。"""
+    sink = message_sink if message_sink is not None else session_store
+    return (
+        StageSpec("inject_guard", "stage.inject_guard", InjectGuard(sink)),
+        StageSpec("record_user", "stage.record_user", RecordUserGuard(sink)),
+        StageSpec("mock_llm", "stage.mock_llm", MockLLMStage(sink)),
+    )
+
+
+class Workflow:
+    """固定 stage 序列的单轮执行器；负责 trace 开闭、会话落盘与中断回滚。"""
+
+    def __init__(self, stages: tuple[StageSpec, ...] | list[StageSpec] | None = None,
+                 *, message_sink=None):
+        self.message_sink = message_sink if message_sink is not None else session_store
+        self.stages = (tuple(stages) if stages is not None
+                       else default_stages(message_sink=self.message_sink))
+
+    def _cleanup(self, session_id: str) -> None:
+        cleanup = getattr(self.message_sink, "cleanup_interrupted_turn", None)
+        if callable(cleanup):
+            cleanup(session_id)
+
+    def _append_assistant(self, session_id: str, text: str) -> None:
+        if text:
+            _append_message(self.message_sink, session_id, "assistant", text)
+
+    def run(self, session_id: str, query: str, *, turn_index: int | None = None
+            ) -> WorkflowResult:
+        self._cleanup(session_id)
+        trace_store.begin_turn(session_id, query, turn_index=turn_index)
+        anchor = trace_store.current_turn()
+        ctx = TurnContext.from_query(session_id, query,
+                                     turn_index=anchor.get("turn_index"))
+        pieces: list[str] = []
+        aborted = True
+        try:
+            for piece in StageRunner(self.stages).iter_run(ctx):
+                if piece:
+                    pieces.append(piece)
+            text = "".join(pieces)
+            self._append_assistant(session_id, text)
+            aborted = False
+            return WorkflowResult(session_id=session_id,
+                                  turn_index=ctx.turn_index,
+                                  text=text)
+        finally:
+            self._cleanup(session_id)
+            trace_store.end_turn(aborted=aborted, reply="".join(pieces))
+
+    def iter_run(self, session_id: str, query: str, *, turn_index: int | None = None
+                 ) -> Iterator[str]:
+        self._cleanup(session_id)
+        trace_store.begin_turn(session_id, query, turn_index=turn_index)
+        anchor = trace_store.current_turn()
+        ctx = TurnContext.from_query(session_id, query,
+                                     turn_index=anchor.get("turn_index"))
+        pieces: list[str] = []
+        aborted = True
+        try:
+            for piece in StageRunner(self.stages).iter_run(ctx):
+                if piece:
+                    pieces.append(piece)
+                    yield piece
+            self._append_assistant(session_id, "".join(pieces))
+            aborted = False
+        finally:
+            self._cleanup(session_id)
+            trace_store.end_turn(aborted=aborted, reply="".join(pieces))
+
+
+def build_workflow(*, message_sink=None) -> Workflow:
+    return Workflow(default_stages(message_sink=message_sink), message_sink=message_sink)
+
+
+def run_turn(session_id: str, query: str, *, message_sink=None,
+             turn_index: int | None = None) -> WorkflowResult:
+    return build_workflow(message_sink=message_sink).run(
+        session_id, query, turn_index=turn_index)
+
+
+def iter_run_turn(session_id: str, query: str, *, message_sink=None,
+                  turn_index: int | None = None) -> Iterator[str]:
+    return build_workflow(message_sink=message_sink).iter_run(
+        session_id, query, turn_index=turn_index)
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="workflow")
+    parser.add_argument("--session", default="cli")
+    parser.add_argument("--query", required=True)
+    args = parser.parse_args(argv)
+    result = run_turn(args.session, args.query)
+    print("turn=%s text=%s" % (
+        result.turn_index, result.text if result.text else "(no stage reply)"))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
