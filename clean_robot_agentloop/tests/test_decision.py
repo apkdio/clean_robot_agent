@@ -88,10 +88,11 @@ class DecisionValidatorTests(unittest.TestCase):
         self.assertEqual(unknown.state, "invalid")
         self.assertIn("unknown_op", unknown.errors)
 
-        bad_args = validate_main_decision(_decision(
+        # args 交给 OpsLoop/executor 校验；主决策只校验工具枚举与互斥状态。
+        ignored_args = validate_main_decision(_decision(
             ops={"name": "knowledge_search", "args": {}}))
-        self.assertEqual(bad_args.state, "invalid")
-        self.assertIn("invalid_args", bad_args.errors)
+        self.assertTrue(ignored_args.ok)
+        self.assertEqual(ignored_args.state, "knowledge_search")
 
         conflict = validate_main_decision(_decision(
             answer={"text": "x", "citations": []}))
@@ -124,7 +125,7 @@ class TurnContextTests(unittest.TestCase):
         self.assertTrue(result.ok)
         self.assertEqual(ctx.validation["state"], "knowledge_search")
         self.assertEqual(ctx.effective_query, "云顶 X2 当前价格")
-        self.assertEqual(ctx.ops["name"], "knowledge_search")
+        self.assertEqual(ctx.ops, {"name": "knowledge_search"})
         self.assertEqual(ctx.reply_policy.prefix_kind, "emotion")
         self.assertIn("别着急", ctx.reply_policy.prefix_text)
         self.assertIn("别着急", ctx.apply_prefix("好的"))

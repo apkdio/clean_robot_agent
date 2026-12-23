@@ -6,7 +6,7 @@ from typing import Any
 from common.logging import get_logger
 from common.word_dict import REFUSE_REPLY
 from context.turn_context import TurnContext
-from ops import ExecutorRegistry, NotMine, OpReply
+from ops import ExecutorRegistry, NotMine, OpError, OpReply
 from stages.contracts import Continue, Finish, Handoff, StageOutcome
 from trace import store as trace_store
 
@@ -54,6 +54,21 @@ class OpsDispatchStage:
             if self.fallback_target:
                 return Continue(handoff=Handoff(
                     target=self.fallback_target, query=ctx.query_text))
+            return Finish(text=REFUSE_REPLY)
+
+        if isinstance(result, OpError):
+            trace_store.route("ops", dispatch=name, outcome="error",
+                              code=result.code,
+                              retryable=bool(result.retryable),
+                              message=str(result.message)[:160])
+            logger.warning("[OpsDispatch] op=%s error code=%s retryable=%s",
+                           name, result.code, result.retryable)
+            if result.retryable:
+                ctx.direct_answer = {"text": result.message, "citations": []}
+                trace_store.note_behavior(
+                    "ask_clarify", {"ops": name, "code": result.code})
+                return Continue(handoff=Handoff(target="generation",
+                                                query=ctx.query_text))
             return Finish(text=REFUSE_REPLY)
 
         if not isinstance(result, OpReply):

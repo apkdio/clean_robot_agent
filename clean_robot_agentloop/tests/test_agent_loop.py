@@ -16,11 +16,11 @@ from provider.mock_client import MockLLMClient
 from provider.transport import ProviderError
 from stages.agent_loop import AgentLoopStage
 from stages.contracts import Continue, Finish
+from stages.generation import GenerationStage
 from stages.guards import InjectGuard, RecordUserGuard
 from stages.runner import StageSpec
 from trace import read, report
 from trace import store as trace_store
-from validation import OpValidationHarness
 from workflow import Workflow
 
 
@@ -90,10 +90,12 @@ class AgentLoopStageTests(unittest.TestCase):
         trace_store.begin_turn(self.sid, "云顶 X2 多少钱")
         ctx = TurnContext.from_query(self.sid, "云顶 X2 多少钱")
         outcome = stage(ctx)
-        trace_store.end_turn(reply=outcome.text if isinstance(outcome, Finish) else "")
+        trace_store.end_turn(reply="")
 
-        self.assertIsInstance(outcome, Finish)
-        self.assertEqual(outcome.text, EMOTION_PREFIX + "\n\n" + "你好，我是客服")
+        self.assertIsInstance(outcome, Continue)
+        self.assertEqual(outcome.handoff.target, "generation")
+        self.assertEqual(ctx.direct_answer["text"], "你好，我是客服")
+        self.assertEqual(ctx.reply_policy.prefix_text, EMOTION_PREFIX)
         self.assertEqual(ctx.effective_query, "云顶 X2 价格")
         self.assertEqual(ctx.validation["state"], "chitchat")
         self.assertEqual(len(client.calls), 1)
@@ -102,9 +104,9 @@ class AgentLoopStageTests(unittest.TestCase):
         self.assertIn("主决策模块", system_content)
         self.assertIn("MainDecision", system_content)
         self.assertIn("schema_version", system_content)
-        self.assertIn("find_models 服务", system_content)
-        self.assertIn("服务参数规范", system_content)
-        self.assertIn("budget_max", system_content)
+        self.assertIn("ops.name", system_content)
+        self.assertNotIn("服务参数规范", system_content)
+        self.assertNotIn("budget_max", system_content)
         row = self._latest()
         self.assertEqual(row["branch"], "chitchat")
         self.assertEqual(row["agent_loop"]["attempts"], 1)
@@ -126,12 +128,14 @@ class AgentLoopStageTests(unittest.TestCase):
         client = MockLLMClient(responses=[bad, good])
         stage = AgentLoopStage(provider=_provider_from_client(client))
         trace_store.begin_turn(self.sid, "你好")
+        ctx = TurnContext.from_query(self.sid, "你好")
         with self.assertLogs("stages.agent_loop", level="WARNING") as logs:
-            outcome = stage(TurnContext.from_query(self.sid, "你好"))
-        trace_store.end_turn(reply=outcome.text if isinstance(outcome, Finish) else "")
+            outcome = stage(ctx)
+        trace_store.end_turn(reply="")
 
-        self.assertIsInstance(outcome, Finish)
-        self.assertEqual(outcome.text, "你好，我是客服")
+        self.assertIsInstance(outcome, Continue)
+        self.assertEqual(outcome.handoff.target, "generation")
+        self.assertEqual(ctx.direct_answer["text"], "你好，我是客服")
         self.assertEqual(len(client.calls), 2)
         self.assertEqual([m["role"] for m in client.calls[1]["messages"][-2:]],
                          ["assistant", "user"])
@@ -154,11 +158,13 @@ class AgentLoopStageTests(unittest.TestCase):
         ])
         stage = AgentLoopStage(provider=_provider_from_client(client))
         trace_store.begin_turn(self.sid, "你好")
-        outcome = stage(TurnContext.from_query(self.sid, "你好"))
-        trace_store.end_turn(reply=outcome.text if isinstance(outcome, Finish) else "")
+        ctx = TurnContext.from_query(self.sid, "你好")
+        outcome = stage(ctx)
+        trace_store.end_turn(reply="")
 
-        self.assertIsInstance(outcome, Finish)
-        self.assertEqual(outcome.text, "你好，我是客服")
+        self.assertIsInstance(outcome, Continue)
+        self.assertEqual(outcome.handoff.target, "generation")
+        self.assertEqual(ctx.direct_answer["text"], "你好，我是客服")
         self.assertEqual(len(client.calls), 3)
         self.assertIn("invalid_json", client.calls[1]["messages"][-1]["content"])
         self.assertIn("invalid_schema", client.calls[2]["messages"][-1]["content"])
@@ -174,10 +180,11 @@ class AgentLoopStageTests(unittest.TestCase):
         ctx = TurnContext.from_query(self.sid, "你好")
         with self.assertLogs("stages.agent_loop", level="WARNING") as logs:
             outcome = stage(ctx)
-        trace_store.end_turn(reply=outcome.text if isinstance(outcome, Finish) else "")
+        trace_store.end_turn(reply="")
 
-        self.assertIsInstance(outcome, Finish)
-        self.assertEqual(outcome.text, REFUSE_REPLY)
+        self.assertIsInstance(outcome, Continue)
+        self.assertEqual(outcome.handoff.target, "generation")
+        self.assertEqual(ctx.direct_answer["text"], REFUSE_REPLY)
         self.assertEqual(ctx.validation["state"], "invalid")
         self.assertEqual(len(client.calls), 3)
         self.assertEqual(len(client.calls[2]["messages"][-2:]),
@@ -208,10 +215,11 @@ class AgentLoopStageTests(unittest.TestCase):
         ctx = TurnContext.from_query(self.sid, "你好")
         with self.assertLogs("stages.agent_loop", level="WARNING"):
             outcome = stage(ctx)
-        trace_store.end_turn(reply=outcome.text if isinstance(outcome, Finish) else "")
+        trace_store.end_turn(reply="")
 
-        self.assertIsInstance(outcome, Finish)
-        self.assertEqual(outcome.text, REFUSE_REPLY)
+        self.assertIsInstance(outcome, Continue)
+        self.assertEqual(outcome.handoff.target, "generation")
+        self.assertEqual(ctx.direct_answer["text"], REFUSE_REPLY)
         self.assertEqual(len(client.calls), 1)
         row = self._latest()
         self.assertEqual(row["agent_loop"]["stop_reason"], "provider_timeout")
@@ -225,41 +233,42 @@ class AgentLoopStageTests(unittest.TestCase):
             (_decision(
                 domain="robot",
                 safety={"level": "stop", "labels": ["battery"]},
-                ops={"name": "knowledge_search", "args": {"query": "鼓包"}},
+                ops={"name": "knowledge_search"},
                 answer=None,
                 emotion="bad",
-            ), Finish, SAFETY_STOP_REPLY.format(hotline=AFTERSALES_HOTLINE)),
+            ), "generation", SAFETY_STOP_REPLY.format(hotline=AFTERSALES_HOTLINE)),
             (_decision(domain="offtopic", ops=None, answer=None, emotion="good"),
-             Finish, REFUSE_REPLY),
+             "generation", REFUSE_REPLY),
             (_decision(
                 domain="robot", answer=None, emotion="good",
-                ops={"name": "knowledge_search",
-                     "args": {"query": "云顶 X2 价格", "domain": "model"}},
-            ), Continue, "retrieval"),
+                ops={"name": "knowledge_search"},
+            ), "ops_loop", None),
             (_decision(
                 domain="robot", answer=None, emotion="good",
-                ops={"name": "find_models", "args": {"budget_max": 3000}},
-            ), Continue, "ops_dispatch"),
+                ops={"name": "find_models"},
+            ), "ops_loop", None),
         ]
-        for index, (decision, expected_cls, expected) in enumerate(cases):
+        for index, (decision, expected_target, expected_text) in enumerate(cases):
             sid = "al-branch-%d" % index
             client = MockLLMClient(responses=[_json(decision)])
             stage = AgentLoopStage(provider=_provider_from_client(client))
             trace_store.begin_turn(sid, "q")
             ctx = TurnContext.from_query(sid, "q")
             outcome = stage(ctx)
-            trace_store.end_turn(reply=outcome.text if isinstance(outcome, Finish) else "")
-            self.assertIsInstance(outcome, expected_cls)
-            if isinstance(outcome, Finish):
-                self.assertEqual(outcome.text, expected)
-            else:
-                self.assertEqual(outcome.handoff.target, expected)
-            if (isinstance(outcome, Continue)
-                    and decision["ops"]["name"] == "knowledge_search"):
-                self.assertEqual(outcome.handoff.query, "云顶 X2 价格")
-                self.assertEqual(outcome.handoff.domain, "model")
+            trace_store.end_turn(reply="")
+            self.assertIsInstance(outcome, Continue)
+            self.assertEqual(outcome.handoff.target, expected_target)
+            if expected_text is not None:
+                self.assertEqual(ctx.direct_answer["text"], expected_text)
+            if expected_target == "ops_loop":
+                self.assertEqual(ctx.ops, {"name": decision["ops"]["name"]})
+                latest = read.latest_turn(sid)
+                row = read.read_turn(sid, latest["date"], latest["turn_index"])
+                self.assertEqual(row["route"]["ops"]["op"],
+                                 decision["ops"]["name"])
+                self.assertNotIn("args", row["route"]["ops"])
 
-    def test_find_models_args_normalized_before_handoff(self):
+    def test_main_loop_selects_tool_only_and_ignores_args(self):
         decision = _decision(
             domain="robot", answer=None, emotion="good",
             ops={"name": "find_models", "args": {"budget": "3000元以内"}},
@@ -272,76 +281,12 @@ class AgentLoopStageTests(unittest.TestCase):
         trace_store.end_turn(reply="")
 
         self.assertIsInstance(outcome, Continue)
-        self.assertEqual(outcome.handoff.target, "ops_dispatch")
-        self.assertEqual(ctx.ops["args"], {"budget_max": 3000})
+        self.assertEqual(outcome.handoff.target, "ops_loop")
+        self.assertEqual(ctx.ops, {"name": "find_models"})
         row = self._latest()
-        self.assertEqual(row["route"]["ops"]["args"], {"budget_max": 3000})
+        self.assertEqual(row["route"]["ops"]["op"], "find_models")
+        self.assertNotIn("args", row["route"]["ops"])
         self.assertEqual(row["agent_loop"]["attempts"], 1)
-
-    def test_op_validation_error_retries_then_succeeds(self):
-        bad = _decision(
-            domain="robot", answer=None, emotion="good",
-            ops={"name": "find_models", "args": {"budget": "很多钱"}},
-        )
-        good = _decision(
-            domain="robot", answer=None, emotion="good",
-            ops={"name": "find_models", "args": {"budget": "3000元以内"}},
-        )
-        client = MockLLMClient(responses=[_json(bad), _json(good)])
-        stage = AgentLoopStage(provider=_provider_from_client(client))
-        trace_store.begin_turn(self.sid, "预算推荐")
-        with self.assertLogs("stages.agent_loop", level="WARNING") as logs:
-            outcome = stage(TurnContext.from_query(self.sid, "预算推荐"))
-        trace_store.end_turn(reply="")
-
-        self.assertIsInstance(outcome, Continue)
-        feedback = client.calls[1]["messages"][-1]["content"]
-        self.assertIn("invalid_args", feedback)
-        self.assertIn("无法解析预算", feedback)
-        row = self._latest()
-        self.assertEqual([c["status"] for c in row["llm_calls"]],
-                         ["invalid_args", "ok"])
-        self.assertEqual(row["agent_loop"]["attempts"], 2)
-        self.assertIn("invalid_args", logs.output[0])
-
-    def test_non_retryable_validator_error_stops_without_retry(self):
-        decision = _decision(
-            domain="robot", answer=None, emotion="good",
-            ops={"name": "find_models", "args": {"budget_max": 3000}},
-        )
-        client = MockLLMClient(responses=[_json(decision), _json(decision)])
-        default_validators = OpValidationHarness().validators
-
-        def broken(_args, _ctx=None):
-            raise RuntimeError("catalog down")
-
-        default_validators["find_models"] = broken
-        stage = AgentLoopStage(
-            provider=_provider_from_client(client),
-            harness=OpValidationHarness(default_validators),
-        )
-        trace_store.begin_turn(self.sid, "预算推荐")
-        ctx = TurnContext.from_query(self.sid, "预算推荐")
-        with self.assertLogs("stages.agent_loop", level="WARNING"):
-            outcome = stage(ctx)
-        trace_store.end_turn(reply=outcome.text if isinstance(outcome, Finish) else "")
-
-        self.assertIsInstance(outcome, Finish)
-        self.assertEqual(outcome.text, REFUSE_REPLY)
-        self.assertEqual(len(client.calls), 1)
-        self.assertEqual(ctx.validation["state"], "invalid")
-        self.assertIn("op_validator_error", ctx.validation["errors"])
-        row = self._latest()
-        self.assertEqual(row["agent_loop"]["attempts"], 1)
-        self.assertEqual(row["agent_loop"]["stop_reason"], "validation_error")
-        self.assertEqual(row["agent_loop"]["refuse_reason"], "validation_error")
-        self.assertEqual(row["branch"], "refuse")
-        self.assertEqual(row["tag"], "fallback_refuse")
-
-    def test_missing_op_validator_rejected_at_init(self):
-        with self.assertRaises(ValueError):
-            AgentLoopStage(provider=_provider([]),
-                           harness=OpValidationHarness({}))
 
     def test_workflow_session_only_keeps_real_messages_on_retry(self):
         bad = _json(_decision(
@@ -354,6 +299,7 @@ class AgentLoopStageTests(unittest.TestCase):
                       RecordUserGuard(session_store)),
             StageSpec("agent_loop", "stage.agent_loop",
                       AgentLoopStage(provider=provider, history_source=session_store)),
+            StageSpec("generation", "stage.generate", GenerationStage()),
         ]
         result = Workflow(stages).run(self.sid, "云顶 X2 价格")
         rows = session_store.get_recent(self.sid)
@@ -370,7 +316,8 @@ class AgentLoopStageTests(unittest.TestCase):
         self.assertEqual(row["agent_loop"]["attempts"], 2)
         self.assertEqual(len(row["llm_calls"]), 2)
         nodes = {n["node"]: n["status"] for n in row["path"]}
-        self.assertEqual(nodes["stage.agent_loop"], "hit")
+        self.assertEqual(nodes["stage.agent_loop"], "ok")
+        self.assertEqual(nodes["stage.generate"], "hit")
         self.assertEqual(trace_store.events_of(self.sid), [])
 
 

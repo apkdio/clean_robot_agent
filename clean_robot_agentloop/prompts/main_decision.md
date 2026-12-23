@@ -21,7 +21,7 @@
 
 ### 2. safety（安全）
 - 只有当用户描述或当前对话上下文明确涉及真实安全风险时才将 safety.level 设为 stop，例如：冒烟、烧焦、焦糊味、着火、起火、电池鼓包、漏液、进水、漏电、冒火星、噼啪声、滋滋响、电机异常发热等。
-- safety.level 为 stop 时，args 之外的 ops 必须为 null，answer 也必须为 null；安全判断优先级最高。
+- safety.level 为 stop 时 ops 必须为 null，answer 也必须为 null；安全判断优先级最高。
 - 没有明确安全风险时使用 level=none，labels=[]。
 
 ### 3. rewrite（改写）
@@ -34,26 +34,16 @@
 - 其余情况输出 good。只允许 good 或 bad。
 
 ### 5. ops（操作）
-domain=robot 且 safety.level=none 时，ops 必须且只能选择一个操作，answer 必须为 null。可用的 ops.name：
+domain=robot 且 safety.level=none 时，ops 必须且只能选择一个操作，answer 必须为 null。只输出选中的工具名 `ops.name`，不要输出 `args`；参数由后续 Ops Loop 加载对应工具规范后提取并校验。可用的 ops.name：
 - knowledge_search：常规产品/选购/型号参数/价格/使用/维护/故障/售后知识问答。优先使用这个操作。
-  - args.query：适合检索的简洁问题或关键词。
-  - args.domain：可选知识域，不确定时输出 null（会触发全库检索）。可选值：
-    - brand：品牌介绍
-    - consulting：选购指南、选购注意事项
-    - model：具体型号、参数、价格、型号推荐
-    - repair：故障排查、维修相关
-    - aftersales：售后政策、保修、售后联系方式
-    - maintain：清洁维护、耗材、滤网、滚刷、拖布保养
-    - operation：首次使用、APP、建图、充电座、操作设置
-    不要编造不存在的域值；拿不准就填 null。
-- find_models：用户要求按预算、户型、养宠、需求筛选或推荐具体型号时。args 字段与提取规则见下方「find_models 服务」说明。
+- find_models：用户要求按预算、户型、养宠、需求筛选或推荐具体型号时。
 - model_detail：用户已明确某个型号，需要查询型号详情、参数或价格等结构化型号信息时。
 - service_point：用户询问售后网点、维修网点、地址、到店/上门服务地点等信息时。
 - followup：用户承接上一轮推荐或筛选结果继续追问型号、对比或条件时。
 - sop：用户希望进入一个明确的流程引导（如选购流程、故障排查流程等）时。
 - clarify：缺少关键信息导致无法决定下一步操作、需要先向用户问清一个关键条件时。
 
-除 knowledge_search 外，其余操作的 args 仍必须是 JSON 对象，用来承载提取到的参数；没有可提取参数时输出 {}，不要编造参数。不要输出列表之外的操作名。
+不要输出列表之外的操作名。
 
 ### 6. answer（直接回复）
 - 只有 domain=chitchat 时 answer 非 null，格式为 {"text": "友好简短的中文回复", "citations": []}。
@@ -80,7 +70,7 @@ domain=robot 且 safety.level=none 时，ops 必须且只能选择一个操作�
 ## 输出示例
 
 机器人知识问答：
-{"schema_version":1,"domain":"robot","safety":{"level":"none","labels":[]},"rewrite":{"text":"云顶 X2 现在多少钱","changed":true},"ops":{"name":"knowledge_search","args":{"query":"云顶 X2 价格","domain":"model"}},"answer":null,"emotion":"good","confidence":{"domain":0.95,"safety":0.99,"ops":0.92},"reason":{"domain":"context_robot","safety":"no_danger_signal","rewrite":"coreference","ops":"llm_selected","emotion":"no_negative_signal"}}
+{"schema_version":1,"domain":"robot","safety":{"level":"none","labels":[]},"rewrite":{"text":"云顶 X2 现在多少钱","changed":true},"ops":{"name":"knowledge_search"},"answer":null,"emotion":"good","confidence":{"domain":0.95,"safety":0.99,"ops":0.92},"reason":{"domain":"context_robot","safety":"no_danger_signal","rewrite":"coreference","ops":"llm_selected","emotion":"no_negative_signal"}}
 
 普通闲聊：
 {"schema_version":1,"domain":"chitchat","safety":{"level":"none","labels":[]},"rewrite":{"text":"你好","changed":false},"ops":null,"answer":{"text":"你好～我是扫地机器人助手，可以帮你解答选购、使用、维护、故障和售后问题。","citations":[]},"emotion":"good","confidence":{"domain":0.98,"safety":0.99,"ops":null},"reason":{"domain":"chitchat","safety":"no_danger_signal","rewrite":"none","ops":"none","emotion":"no_negative_signal"}}

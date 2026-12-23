@@ -6,7 +6,6 @@ from typing import Any
 
 from common.config import get_decision_config
 from common.word_dict import DOMAIN_FILES
-from provider.validation import validate_schema
 from trace.schema import (
     EMOTION_REASONS,
     MAIN_DOMAIN_REASONS,
@@ -88,10 +87,9 @@ def build_main_decision_schema(allowed_ops=None) -> dict:
             },
             "ops": {
                 "type": ["object", "null"],
-                "required": ["name", "args"],
+                "required": ["name"],
                 "properties": {
                     "name": {"type": "string", "enum": ops},
-                    "args": {"type": "object"},
                 },
             },
             "answer": {
@@ -187,16 +185,11 @@ class DecisionValidator:
                 add("state_conflict")
             else:
                 name = ops.get("name")
-                args = ops.get("args")
                 if not isinstance(name, str) or not name:
                     add("missing_ops")
                 elif name not in self.allowed_ops:
                     add("unknown_op")
-                if not isinstance(args, dict):
-                    add("invalid_args")
-                elif name in self.op_schemas:
-                    if validate_schema(args, self.op_schemas[name]):
-                        add("invalid_args")
+                # args 由 OpsLoop 加载工具 schema 后提取，executor 自行校验。这里只校验工具枚举。
         if answer is not None and not isinstance(answer, dict):
             add("state_conflict")
 

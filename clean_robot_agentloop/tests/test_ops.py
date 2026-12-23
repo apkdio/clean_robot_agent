@@ -198,9 +198,13 @@ class OpsDispatchStageTests(unittest.TestCase):
         self.assertEqual(self._latest(sid4)["route"]["ops"]["outcome"],
                          "invalid_result")
 
-    def test_workflow_runs_ops_dispatch_after_agent_loop(self):
+    def test_workflow_runs_ops_loop_after_agent_loop(self):
         client = MockLLMClient(responses=[
             json.dumps(_decision(), ensure_ascii=False),
+            json.dumps({"answer": None, "args": {"budget_max": 3000}},
+                       ensure_ascii=False),
+            json.dumps({"answer": "找到 2 款型号。", "args": None},
+                       ensure_ascii=False),
         ])
         provider = LoopProvider(
             transport=client,
@@ -222,11 +226,13 @@ class OpsDispatchStageTests(unittest.TestCase):
         row = self._latest("ops-wf")
         nodes = {n["node"]: n["status"] for n in row["path"]}
         self.assertEqual(nodes["stage.agent_loop"], "ok")
-        self.assertEqual(nodes["stage.ops_dispatch"], "ok")
+        self.assertEqual(nodes["stage.ops_loop"], "ok")
         self.assertEqual(nodes["stage.generate"], "hit")
         self.assertEqual(row["route"]["ops"]["op"], "find_models")
-        self.assertEqual(row["route"]["ops"]["dispatch"], "find_models")
+        self.assertEqual(row["route"]["ops"]["outcome"], "reply")
         self.assertEqual(row["route"]["ops"]["next"], "generation")
+        self.assertEqual(row["route"]["ops"]["args"], {"budget_max": 3000})
+        self.assertEqual(row["ops_loop"]["attempts"], 2)
         self.assertEqual(row["route"]["generation"]["source"], "prepared_text")
         self.assertEqual(row["branch"], "structured")
 

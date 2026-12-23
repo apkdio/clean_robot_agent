@@ -4,12 +4,12 @@ from concurrent.futures import ThreadPoolExecutor
 from context.builder import ContextBudget, ContextBuilder, SECTION_ORDER
 from context.lifecycle import stage_loop_context
 from context.turn_context import TurnContext
-from provider.types import LoopContext, PhaseSpec, ToolSpec
+from provider.types import LoopContext, LoopSpec, ToolSpec
 
 
-def _spec(phase="main", *, tools=None, schema=None, max_search_turns=None):
-    return PhaseSpec(
-        phase=phase,
+def _spec(stage="agent_loop", *, tools=None, schema=None, max_search_turns=None):
+    return LoopSpec(
+        stage=stage,
         system="你是扫地机器人客服。",
         schema=schema,
         tools=tools or [],
@@ -39,7 +39,7 @@ class ContextBuilderTests(unittest.TestCase):
             {"role": "user", "content": "你好"},
             {"role": "assistant", "content": "你好，请问有什么可以帮您"},
         ]
-        phase = builder.build(turn, loop, _spec("main", schema=schema),
+        phase = builder.build(turn, loop, _spec("agent_loop", schema=schema),
                               history=history)
         self.assertEqual(phase.sections, list(SECTION_ORDER))
         self.assertIn("输出格式", phase.system)
@@ -61,7 +61,7 @@ class ContextBuilderTests(unittest.TestCase):
         self.assertEqual(phase.summary["history_msgs"], 2)
         self.assertFalse(phase.summary["truncated"])
         self.assertNotIn("你是扫地机器人客服", str(phase.summary))
-        self.assertEqual(phase.provider_spec(_spec("main")).system, phase.system)
+        self.assertEqual(phase.provider_spec(_spec("agent_loop")).system, phase.system)
         self.assertEqual(phase.to_messages()[0]["role"], "system")
 
     def test_history_preserves_tool_role_messages(self):
@@ -137,7 +137,7 @@ class ContextBuilderTests(unittest.TestCase):
         self.assertNotIn("SECRET_THOUGHT", text)
         self.assertNotIn("SECRET_KEY", str(phase.summary))
 
-    def test_phase_inputs_and_tool_whitelist(self):
+    def test_stage_inputs_and_tool_whitelist(self):
         turn = _turn()
         turn.ops = {"name": "knowledge_search",
                     "args": {"query": "云顶 X2 价格", "domain": "model"}}
@@ -172,7 +172,7 @@ class ContextBuilderTests(unittest.TestCase):
         self.assertIn("<<<UNTRUSTED_EXTERNAL_DATA>>>", gen_text)
         main = ContextBuilder().build(
             turn, LoopContext(session_id="s1", turn_index=1),
-            _spec("main"), history=[])
+            _spec("agent_loop"), history=[])
         self.assertIn("（无额外业务输入）", main.messages[0]["content"])
 
     def test_history_source_and_concurrency_isolation(self):
@@ -202,7 +202,7 @@ class ContextBuilderTests(unittest.TestCase):
 
     def test_lifecycle_clears_loop_state(self):
         turn = _turn()
-        with stage_loop_context(turn, stage="agent_loop", phase="main",
+        with stage_loop_context(turn, stage="agent_loop",
                                 budgets={"max_turns": 1}) as loop:
             loop.search_turns = 1
             loop.steps.append(None)

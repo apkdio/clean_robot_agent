@@ -10,13 +10,12 @@ from trace import store as trace_store
 
 
 @contextmanager
-def stage_loop_context(turn: TurnContext, *, stage: str, phase: str,
+def stage_loop_context(turn: TurnContext, *, stage: str,
                        budgets: dict | None = None) -> Iterator[LoopContext]:
     loop = LoopContext(
         session_id=turn.session_id,
         turn_index=turn.turn_index,
         stage=stage,
-        phase=phase,
         budgets=dict(budgets or {}),
         trace_anchor=trace_store.turn_anchor(),
     )

@@ -1,0 +1,313 @@
+import json
+import os
+import tempfile
+import unittest
+
+from context import store as session_store
+from context.turn_context import TurnContext
+from ops import OpError, OpReply, get_executor
+from provider.loop_provider import LoopProvider
+from provider.mock_client import MockLLMClient
+from service.find_models import execute_find_models
+from trace import read
+from trace import store as trace_store
+from workflow import run_turn
+
+
+def _decision():
+    return {
+        "schema_version": 1,
+        "domain": "robot",
+        "safety": {"level": "none", "labels": []},
+        "rewrite": {"text": "云顶 X 系列有哪些型号", "changed": False},
+        "ops": {"name": "find_models"},
+        "answer": None,
+        "emotion": "good",
+        "confidence": {"domain": 0.95, "safety": 0.99, "ops": 0.92},
+        "reason": {
+            "domain": "explicit_robot",
+            "safety": "no_danger_signal",
+            "rewrite": "none",
+            "ops": "llm_selected",
+            "emotion": "no_negative_signal",
+        },
+    }
+
+
+def _json(data):
+    return json.dumps(data, ensure_ascii=False)
+
+
+class FindModelsExecutorTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self._old_trace = os.environ.get("AGENTLOOP_TRACE_DIR")
+        self._old_ctx = os.environ.get("AGENTLOOP_CONTEXT_DIR")
+        os.environ["AGENTLOOP_TRACE_DIR"] = os.path.join(self._tmp.name, "traces")
+        os.environ["AGENTLOOP_CONTEXT_DIR"] = os.path.join(self._tmp.name, "context")
+        self.ctx = TurnContext.from_query("fm-test", "推荐型号")
+
+    def tearDown(self):
+        trace_store.end_turn()
+        for key, old in (("AGENTLOOP_TRACE_DIR", self._old_trace),
+                         ("AGENTLOOP_CONTEXT_DIR", self._old_ctx)):
+            if old is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old
+        self._tmp.cleanup()
+
+    def test_executor_registered(self):
+        self.assertIsNotNone(get_executor("find_models"))
+
+    def test_budget_sort_limit_and_format(self):
+        result = execute_find_models(self.ctx, {
+            "budget_max": 3000, "sort_by": "price", "order": "asc",
+            "limit": 10,
+        })
+        self.assertIsInstance(result, OpReply)
+        self.assertEqual(result.behavior, "structured_answer")
+        self.assertEqual(result.trace["n_models"], 8)
+        self.assertEqual(result.trace["total_matched"], 8)
+        self.assertIn("预算3000元以内", result.text)
+        self.assertIn("不染一尘净白 S1", result.text)
+        self.assertIn("899元", result.text)
+        self.assertNotIn("不染一尘云顶 X2", result.text)
+
+    def test_budget_only_uses_default_limit_five(self):
+        result = execute_find_models(self.ctx, {"budget_max": 3000})
+        self.assertIsInstance(result, OpReply)
+        self.assertEqual(result.trace["n_models"], 5)
+        self.assertEqual(result.trace["total_matched"], 8)
+        self.assertIn("当前展示前 5 款", result.text)
+
+    def test_tags_filter(self):
+        result = execute_find_models(self.ctx, {
+            "budget_max": 4000, "tags": ["pet_friendly"],
+            "sort_by": "price", "order": "asc", "limit": 10,
+        })
+        self.assertIsInstance(result, OpReply)
+        self.assertEqual(result.trace["n_models"], 1)
+        self.assertIn("不染一尘天工 T1 Pro", result.text)
+        self.assertIn("标签：养宠友好", result.text)
+        self.assertNotIn("不染一尘云顶 X2", result.text)
+
+    def test_model_exact_match_and_not_found(self):
+        exact = execute_find_models(self.ctx, {"model": "净界 P2"})
+        self.assertIsInstance(exact, OpReply)
+        self.assertEqual(exact.trace["n_models"], 1)
+        self.assertIn("不染一尘净界 P2（", exact.text)
+        self.assertNotIn("P2 Lite", exact.text)
+        self.assertNotIn("P2 Pro", exact.text)
+
+        x2 = execute_find_models(self.ctx, {"model": "云顶 X2"})
+        self.assertIsInstance(x2, OpReply)
+        self.assertEqual(x2.trace["n_models"], 1)
+        self.assertIn("不染一尘云顶 X2", x2.text)
+
+        missing = execute_find_models(self.ctx, {"model": "火星 X9"})
+        self.assertIsInstance(missing, OpError)
+        self.assertEqual(missing.code, "model_not_found")
+        self.assertTrue(missing.retryable)
+
+    def test_series_and_publish_range(self):
+        series = execute_find_models(self.ctx, {
+            "series": "云顶 X系列", "sort_by": "price", "order": "desc",
+            "limit": 10,
+        })
+        self.assertIsInstance(series, OpReply)
+        self.assertEqual(series.trace["n_models"], 3)
+        self.assertIn("云顶 X2", series.text)
+        self.assertIn("云顶 X1 Pro Max", series.text)
+        self.assertIn("云顶 X1 Pro", series.text)
+
+        published = execute_find_models(self.ctx, {
+            "publish_range": "2025年", "sort_by": "publish_date",
+            "order": "asc", "limit": 10,
+        })
+        self.assertIsInstance(published, OpReply)
+        self.assertEqual(published.trace["n_models"], 4)
+        self.assertIn("不染一尘净白 S1", published.text)
+        self.assertIn("不染一尘天工 T1", published.text)
+        self.assertNotIn("不染一尘云顶 X2", published.text)
+
+    def test_publish_start_end_bounds(self):
+        result = execute_find_models(self.ctx, {
+            "publish_start": 20260101, "publish_end": 20260630,
+            "sort_by": "publish_date", "order": "asc", "limit": 10,
+        })
+        self.assertIsInstance(result, OpReply)
+        self.assertEqual(result.trace["n_models"], 8)
+        self.assertIn("不染一尘净白 S3", result.text)
+        self.assertNotIn("不染一尘云顶 X2", result.text)
+
+    def test_params_numeric_and_contains(self):
+        strong = execute_find_models(self.ctx, {
+            "params": [{"key": "吸力", "op": ">=", "value": "10000"}],
+            "sort_by": "price", "order": "asc", "limit": 10,
+        })
+        self.assertIsInstance(strong, OpReply)
+        self.assertEqual(strong.trace["n_models"], 4)
+        self.assertIn("不染一尘天工 T2 Ultra", strong.text)
+        self.assertIn("不染一尘云顶 X2", strong.text)
+        self.assertNotIn("不染一尘净白 S1", strong.text)
+
+        visual = execute_find_models(self.ctx, {
+            "params": [{"key": "导航", "op": "含", "value": "视觉"}],
+            "sort_by": "price", "order": "asc", "limit": 10,
+        })
+        self.assertIsInstance(visual, OpReply)
+        self.assertEqual(visual.trace["n_models"], 2)
+        self.assertIn("不染一尘净白 S1", visual.text)
+        self.assertIn("不染一尘净白 S2", visual.text)
+
+        bad_key = execute_find_models(self.ctx, {
+            "params": [{"key": "飞行模式", "op": "=", "value": "有"}],
+        })
+        self.assertIsInstance(bad_key, OpError)
+        self.assertEqual(bad_key.code, "invalid_args")
+        self.assertTrue(bad_key.retryable)
+
+        bad_num = execute_find_models(self.ctx, {
+            "params": [{"key": "吸力", "op": ">=", "value": "很强"}],
+        })
+        self.assertIsInstance(bad_num, OpError)
+        self.assertEqual(bad_num.code, "invalid_args")
+
+    def test_invalid_args_and_empty_filters(self):
+        empty = execute_find_models(self.ctx, {})
+        self.assertIsInstance(empty, OpError)
+        self.assertEqual(empty.code, "invalid_args")
+        self.assertTrue(empty.retryable)
+
+        no_limit = execute_find_models(self.ctx, {"order": "desc"})
+        self.assertIsInstance(no_limit, OpError)
+        self.assertEqual(no_limit.code, "invalid_args")
+        self.assertIn("order 和 limit", no_limit.message)
+
+        bad_range = execute_find_models(self.ctx, {"publish_range": "很久以前"})
+        self.assertIsInstance(bad_range, OpError)
+        self.assertEqual(bad_range.code, "invalid_args")
+
+    def test_scope_relative_to_previous_assistant_message(self):
+        session_store.append_message(
+            "fm-scope", "assistant",
+            "为您推荐：不染一尘净界 P2（2299元）、不染一尘净界 P2 Pro（2599元）")
+        ctx = TurnContext.from_query("fm-scope", "有更便宜的吗")
+
+        cheaper = execute_find_models(ctx, {
+            "scope": ["cheaper"], "sort_by": "price", "order": "asc",
+            "limit": 3,
+        })
+        self.assertIsInstance(cheaper, OpReply)
+        self.assertEqual(cheaper.trace["n_models"], 3)
+        self.assertEqual(cheaper.trace["total_matched"], 5)
+        self.assertEqual(cheaper.trace["prev_n"], 2)
+        self.assertIn("不染一尘净白 S1", cheaper.text)
+        self.assertNotIn("不染一尘净界 P2 Pro", cheaper.text)
+
+        newer = execute_find_models(ctx, {
+            "scope": ["newer"], "sort_by": "publish_date",
+            "order": "asc", "limit": 10,
+        })
+        self.assertIsInstance(newer, OpReply)
+        self.assertEqual(newer.trace["n_models"], 4)
+        self.assertIn("不染一尘云顶 X2", newer.text)
+        self.assertNotIn("不染一尘净界 P2 Pro", newer.text)
+
+        no_prev = execute_find_models(
+            TurnContext.from_query("fm-empty", "更便宜的呢"),
+            {"scope": ["cheaper"]})
+        self.assertIsInstance(no_prev, OpError)
+        self.assertEqual(no_prev.code, "scope_no_previous")
+        self.assertTrue(no_prev.retryable)
+
+
+class FindModelsOpsLoopTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self._old_trace = os.environ.get("AGENTLOOP_TRACE_DIR")
+        self._old_ctx = os.environ.get("AGENTLOOP_CONTEXT_DIR")
+        os.environ["AGENTLOOP_TRACE_DIR"] = os.path.join(self._tmp.name, "traces")
+        os.environ["AGENTLOOP_CONTEXT_DIR"] = os.path.join(self._tmp.name, "context")
+
+    def tearDown(self):
+        trace_store.end_turn()
+        for key, old in (("AGENTLOOP_TRACE_DIR", self._old_trace),
+                         ("AGENTLOOP_CONTEXT_DIR", self._old_ctx)):
+            if old is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old
+        self._tmp.cleanup()
+
+    def _latest(self, sid):
+        latest = read.latest_turn(sid)
+        return read.read_turn(sid, latest["date"], latest["turn_index"])
+
+    def test_workflow_uses_real_find_models_executor(self):
+        client = MockLLMClient(responses=[
+            _json(_decision()),
+            _json({"answer": None, "args": {
+                "series": "云顶 X", "sort_by": "price", "order": "desc",
+                "limit": 3,
+            }}),
+            _json({"answer": "云顶 X 系列有 3 款型号，最贵的是云顶 X2，参考价 7999 元。",
+                   "args": None}),
+        ])
+        provider = LoopProvider(
+            transport=client,
+            config={"model": "mock-model", "max_turns": 1, "invalid_retries": 1},
+        )
+        result = run_turn("fm-wf", "云顶 X 系列有哪些型号", provider=provider)
+        self.assertIn("云顶 X2", result.text)
+        rows = session_store.get_recent("fm-wf")
+        self.assertEqual([r["role"] for r in rows], ["user", "assistant"])
+        self.assertEqual(rows[1]["content"], result.text)
+
+        row = self._latest("fm-wf")
+        nodes = {n["node"]: n["status"] for n in row["path"]}
+        self.assertEqual(nodes["stage.agent_loop"], "ok")
+        self.assertEqual(nodes["stage.ops_loop"], "ok")
+        self.assertEqual(nodes["stage.generate"], "hit")
+        self.assertEqual(row["route"]["ops"]["op"], "find_models")
+        self.assertEqual(row["route"]["ops"]["outcome"], "reply")
+        self.assertEqual(row["route"]["ops"]["n_models"], 3)
+        self.assertEqual(row["route"]["ops"]["args"]["series"], "云顶 X")
+        self.assertEqual(row["ops_loop"]["attempts"], 2)
+        self.assertEqual([a["status"] for a in row["ops_loop"]["attempt_log"]],
+                         ["op_reply", "answer"])
+        self.assertEqual(row["branch"], "structured")
+
+    def test_validation_error_fed_back_then_retry_succeeds(self):
+        client = MockLLMClient(responses=[
+            _json(_decision()),
+            _json({"answer": None, "args": {"order": "desc"}}),
+            _json({"answer": None, "args": {
+                "budget_max": 3000, "sort_by": "price", "order": "desc",
+                "limit": 3,
+            }}),
+            _json({"answer": "预算 3000 元以内推荐净界 P3、净界 P2 Pro 等型号。",
+                   "args": None}),
+        ])
+        provider = LoopProvider(
+            transport=client,
+            config={"model": "mock-model", "max_turns": 1, "invalid_retries": 1},
+        )
+        result = run_turn("fm-retry", "预算3000推荐几款", provider=provider)
+        self.assertIn("净界 P3", result.text)
+        feedback = client.calls[2]["messages"][-1]["content"]
+        self.assertIn("order 和 limit 必须同时出现", feedback)
+        self.assertIn("工具校验失败", feedback)
+
+        row = self._latest("fm-retry")
+        self.assertEqual([a["status"] for a in row["ops_loop"]["attempt_log"]],
+                         ["op_error", "op_reply", "answer"])
+        self.assertIn("invalid_args", str(row["ops_loop"]["attempt_log"]))
+        self.assertEqual(row["route"]["ops"]["n_models"], 3)
+        self.assertEqual(row["route"]["ops"]["total_matched"], 8)
+        self.assertEqual(row["branch"], "structured")
+
+
+if __name__ == "__main__":
+    unittest.main()

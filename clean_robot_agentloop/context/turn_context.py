@@ -110,7 +110,9 @@ class TurnContext:
             return result
 
         if result.state in ("execute_ops", "knowledge_search"):
-            self.ops = data.get("ops") if isinstance(data.get("ops"), dict) else None
+            ops = data.get("ops") if isinstance(data.get("ops"), dict) else {}
+            name = str(ops.get("name") or "").strip()
+            self.ops = {"name": name} if name else None
             self.direct_answer = None
         elif result.state == "chitchat":
             self.ops = None

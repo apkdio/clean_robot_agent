@@ -7,9 +7,9 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from common.config import get_context_config
-from context.phase import PhaseContext
+from context.stage_context import StageContext
 from context.turn_context import TurnContext
-from provider.types import LoopContext, PhaseSpec
+from provider.types import LoopContext, LoopSpec
 
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 _SENSITIVE_KEY_RE = re.compile(
@@ -21,7 +21,7 @@ _UNTRUSTED_END = "<<<END_UNTRUSTED_EXTERNAL_DATA>>>"
 
 SECTION_ORDER = (
     "system", "state", "history", "query",
-    "phase_input", "tool_results", "budget",
+    "stage_input", "tool_results", "budget",
 )
 
 
@@ -186,10 +186,10 @@ class ContextBuilder:
     def __init__(self, budget: ContextBudget | None = None):
         self.budget = budget or ContextBudget.from_config()
 
-    def build(self, turn: TurnContext, loop: LoopContext, spec: PhaseSpec, *,
+    def build(self, turn: TurnContext, loop: LoopContext, spec: LoopSpec, *,
               history: list[dict] | None = None,
               history_source: Any = None,
-              state_summary: dict | None = None) -> PhaseContext:
+              state_summary: dict | None = None) -> StageContext:
         if history is None and history_source is not None:
             history = self._load_history(history_source, turn, spec)
         entries = _sanitize_history(history or [], turn.raw_query)
@@ -208,7 +208,7 @@ class ContextBuilder:
                     "原始 query：%s\neffective_query：%s" % (
                         turn_ctx.raw_query, turn_ctx.effective_query or turn_ctx.raw_query)
                 ),
-                "## 阶段输入\n" + self._phase_input(turn_ctx, spec),
+                "## 阶段输入\n" + self._stage_input(turn_ctx, spec),
                 "## 工具结果\n" + self._tool_results(loop_ctx, spec, tool_names),
                 "## 预算与停止条件\n" + self._budget_text(loop_ctx, spec, tool_names),
             ])
@@ -227,8 +227,8 @@ class ContextBuilder:
             ]
             summary = self._summary(system, messages, selected, truncated, tool_names)
 
-        return PhaseContext(
-            phase=spec.phase,
+        return StageContext(
+            stage=spec.stage,
             system=system,
             messages=messages,
             schema=spec.schema,
@@ -242,7 +242,7 @@ class ContextBuilder:
             sections=list(SECTION_ORDER),
         )
 
-    def _load_history(self, source: Any, turn: TurnContext, spec: PhaseSpec) -> list[dict]:
+    def _load_history(self, source: Any, turn: TurnContext, spec: LoopSpec) -> list[dict]:
         try:
             n = self.budget.max_history_msgs
             if hasattr(source, "get_recent"):
@@ -260,7 +260,7 @@ class ContextBuilder:
         return []
 
     @staticmethod
-    def _system_contract(spec: PhaseSpec, state: dict | None = None) -> str:
+    def _system_contract(spec: LoopSpec, state: dict | None = None) -> str:
         base = (spec.system or "").strip() or "你是扫地机器人客服助手。"
         schema_text = (_safe_json(spec.schema) if spec.schema
                        else "（无固定 schema）")
@@ -274,10 +274,16 @@ class ContextBuilder:
         ]
         return "\n\n".join(parts)
 
-    def _phase_input(self, turn: TurnContext, spec: PhaseSpec) -> str:
-        if spec.phase == "main":
+    def _stage_input(self, turn: TurnContext, spec: LoopSpec) -> str:
+        if spec.stage in ("", "agent_loop"):
             return "（无额外业务输入）"
-        if spec.phase == "retrieval":
+        if spec.stage == "ops_loop":
+            ops = turn.ops if isinstance(turn.ops, dict) else {}
+            return _safe_json({
+                "ops_name": ops.get("name"),
+                "effective_query": turn.effective_query or turn.raw_query,
+            })
+        if spec.stage == "retrieval":
             ops = turn.ops if isinstance(turn.ops, dict) else {}
             args = ops.get("args") if isinstance(ops.get("args"), dict) else {}
             data = {
@@ -287,7 +293,7 @@ class ContextBuilder:
                 "query_hint": turn.effective_query or turn.raw_query,
             }
             return _safe_json(data)
-        if spec.phase == "generation":
+        if spec.stage == "generation":
             evidence = [_evidence_brief(item, self.budget.max_tool_chars)
                         for item in (turn.evidence or [])[:8]]
             data = {
@@ -298,7 +304,7 @@ class ContextBuilder:
             return (_UNTRUSTED_BEGIN + "\n" + _safe_json(data) + "\n" + _UNTRUSTED_END)
         return _safe_json(turn.stage_facts)
 
-    def _tool_results(self, loop: LoopContext, spec: PhaseSpec,
+    def _tool_results(self, loop: LoopContext, spec: LoopSpec,
                       tool_names: list[str]) -> str:
         if not tool_names or not loop.evidence:
             return "（无）"
@@ -317,7 +323,7 @@ class ContextBuilder:
             return "（无）"
         return (_UNTRUSTED_BEGIN + "\n" + _safe_json(rows) + "\n" + _UNTRUSTED_END)
 
-    def _budget_text(self, loop: LoopContext, spec: PhaseSpec,
+    def _budget_text(self, loop: LoopContext, spec: LoopSpec,
                      tool_names: list[str]) -> str:
         max_turns = spec.max_turns if spec.max_turns is not None else 1
         max_search = (spec.max_search_turns if spec.max_search_turns is not None

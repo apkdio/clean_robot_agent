@@ -1,0 +1,487 @@
+"""Ops Loop Stage：懒加载选中工具，模型在 {answer, args} 之间循环直到产出答案。"""
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from common.logging import get_logger
+from common.word_dict import REFUSE_REPLY
+from context import store as session_store
+from context.builder import ContextBuilder
+from context.turn_context import TurnContext
+from ops import ExecutorRegistry, NotMine, OpError, OpReply
+from provider.loop_provider import LoopProvider, parse_json_object
+from provider.messages import assistant_message, user_message
+from provider.types import LoopContext, LoopOutcome, LoopSpec
+from provider.validation import validate_schema
+from service import get_service_spec
+from stages.contracts import Continue, Handoff, StageOutcome
+from trace import store as trace_store
+
+logger = get_logger("stages.ops_loop")
+
+DEFAULT_MAX_TURNS = 3
+
+OPS_LOOP_OUTPUT_SCHEMA = {
+    "type": "object",
+    "required": ["answer", "args"],
+    "properties": {
+        "answer": {"type": ["string", "null"]},
+        "args": {"type": ["object", "null"]},
+    },
+}
+
+_BASE_PROMPT = """你是扫地机器人客服的 Ops Loop，主决策已经选定了要执行的工具：{op_name}。
+请根据用户问题、对话历史和工具 observation 决定下一步，只输出一个 JSON 对象：
+- 调用工具：{{"answer": null, "args": {{...}}}}。只需要按工具参数规范填写 args，不要同时生成 answer。
+- 完成或需要追问用户：{{"answer": "给用户的最终回复或追问", "args": null}}。
+执行器会自己校验 args；如果校验失败，会返回错误 observation，请据此修正后重试或直接回答用户。
+不要输出工具名（工具已选定），不要输出代码块、解释或思考过程。"""
+
+
+def build_ops_loop_system_prompt(op_name: str, service_prompt: str = "",
+                                 args_schema: dict | None = None) -> str:
+    parts = [_BASE_PROMPT.format(op_name=op_name)]
+    if service_prompt:
+        parts.append("## 工具参数规范\n" + service_prompt.strip())
+    if args_schema:
+        parts.append("## 工具参数 schema\n" + json.dumps(
+            args_schema, ensure_ascii=False, indent=2))
+    return "\n\n".join(parts)
+
+
+class OpsLoopStage:
+    """按 ctx.ops.name 懒加载服务提示词/schema，模型返回 {answer, args} 循环执行。"""
+
+    def __init__(self, *, provider: Any = None,
+                 builder: ContextBuilder | None = None,
+                 registry: ExecutorRegistry | None = None,
+                 history_source: Any = None,
+                 max_turns: int = DEFAULT_MAX_TURNS,
+                 schema: dict | None = None):
+        self.provider = provider if provider is not None else LoopProvider()
+        self.builder = builder or ContextBuilder()
+        self.registry = (registry if registry is not None
+                         else ExecutorRegistry())
+        self.history_source = (history_source if history_source is not None
+                               else session_store)
+        self.max_turns = max(1, int(max_turns))
+        self.schema = schema if schema is not None else OPS_LOOP_OUTPUT_SCHEMA
+
+    def __call__(self, ctx: TurnContext) -> StageOutcome:
+        ops = ctx.ops if isinstance(ctx.ops, dict) else {}
+        op_name = str(ops.get("name") or "").strip()
+        loop = LoopContext(
+            session_id=ctx.session_id,
+            turn_index=ctx.turn_index,
+            budgets={"max_turns": self.max_turns},
+            trace_anchor=trace_store.turn_anchor(),
+        )
+        try:
+            if not op_name:
+                return self._fail(ctx, loop, op_name, "", "invalid_state",
+                                  "validation_error", ["missing_ops"], None)
+            executor = self.registry.get(op_name)
+            if executor is None:
+                return self._fail(ctx, loop, op_name, "", "invalid_state",
+                                  "op_not_recognized", ["op_not_recognized"],
+                                  None)
+            return self._run(ctx, loop, op_name, executor)
+        finally:
+            loop.clear()
+
+    def _run(self, ctx: TurnContext, loop: LoopContext, op_name: str,
+             executor) -> StageOutcome:
+        service = get_service_spec(op_name) or {}
+        system_prompt = build_ops_loop_system_prompt(
+            op_name, service.get("prompt") or "", service.get("args_schema"))
+        spec = LoopSpec(
+            stage="ops_loop",
+            system=system_prompt,
+            schema=self.schema,
+            max_turns=self.max_turns,
+            tools=[],
+            invalid_retries=0,
+        )
+        stage_ctx = self.builder.build(
+            ctx, loop, spec, history_source=self.history_source)
+        loop.messages = list(stage_ctx.messages)
+        trace_store.set_context(stage_ctx.summary)
+
+        attempt_log: list[dict] = []
+        last_model = ""
+        llm_seq = 0
+        last_behavior: str | None = None
+        last_behavior_detail: dict | None = None
+        last_op_trace: dict = {}
+        last_args: dict | None = None
+        last_outcome = "answer"
+        last_result_text = ""
+        last_error: dict | None = None
+        had_retryable_error = False
+
+        for attempt in range(1, self.max_turns + 1):
+            outcome = self.provider.run(
+                spec, loop.messages, loop_context=loop)
+            raw_text = outcome.text or ""
+            if outcome.model:
+                last_model = outcome.model
+
+            if outcome.aborted:
+                return self._fail(
+                    ctx, loop, op_name, last_model, "aborted", "aborted",
+                    ["aborted"], attempt_log, llm_seq=llm_seq,
+                    outcome=outcome)
+            if not outcome.ok:
+                code = outcome.error or "provider_error"
+                return self._fail(
+                    ctx, loop, op_name, last_model, code, code,
+                    [code], attempt_log, llm_seq=llm_seq, outcome=outcome)
+
+            parsed = parse_json_object(raw_text)
+            status = None
+            errors: list[str] = []
+            if not isinstance(parsed, dict):
+                status = "invalid_json"
+                errors = ["invalid_json"]
+            else:
+                schema_errors = validate_schema(parsed, self.schema)
+                if schema_errors:
+                    status = "invalid_schema"
+                    errors = list(schema_errors)
+                else:
+                    answer = parsed.get("answer")
+                    args = parsed.get("args")
+                    answer_text = (answer.strip()
+                                   if isinstance(answer, str) else "")
+                    has_answer = bool(answer_text)
+                    has_args = isinstance(args, dict)
+                    if has_answer and has_args:
+                        status = "invalid_state"
+                        errors = ["answer_args_conflict"]
+                    elif not has_answer and not has_args:
+                        status = "invalid_state"
+                        errors = ["missing_answer_or_args"]
+                    elif has_answer:
+                        return self._accept_answer(
+                            ctx, loop, op_name, answer_text, attempt_log,
+                            last_model, attempt, outcome, llm_seq,
+                            last_behavior, last_behavior_detail,
+                            last_op_trace, last_args, last_outcome,
+                            had_retryable_error)
+                    else:
+                        last_args = args
+                        result = self._call_executor(executor, ctx, args)
+                        if isinstance(result, OpReply):
+                            if result.handoff is not None:
+                                ctx.direct_answer = {
+                                    "text": result.text or "",
+                                    "citations": [],
+                                }
+                                attempt_log.append({
+                                    "attempt": attempt,
+                                    "status": "handoff",
+                                    "errors": [],
+                                })
+                                trace_store.ops_loop({
+                                    "op": op_name,
+                                    "model": last_model,
+                                    "max_turns": self.max_turns,
+                                    "attempts": len(attempt_log),
+                                    "attempt_log": attempt_log,
+                                    "stop_reason": "handoff",
+                                    "state": "handoff",
+                                })
+                                llm_seq = self._emit_llm_calls(
+                                    outcome, llm_seq, "ok", [])
+                                return Continue(
+                                    prefix=result.text,
+                                    handoff=result.handoff)
+                            last_behavior = (result.behavior or last_behavior)
+                            last_behavior_detail = (result.behavior_detail
+                                                    or last_behavior_detail)
+                            if isinstance(result.trace, dict):
+                                last_op_trace.update(result.trace)
+                            last_outcome = "reply"
+                            last_result_text = result.text or ""
+                            last_error = None
+                            attempt_log.append({
+                                "attempt": attempt,
+                                "status": "op_reply",
+                                "errors": [],
+                            })
+                            llm_seq = self._emit_llm_calls(
+                                outcome, llm_seq, "ok", [])
+                            logger.info(
+                                "[OpsLoop] op=%s attempt=%d/%d executor replied",
+                                op_name, attempt, self.max_turns)
+                            if attempt >= self.max_turns:
+                                return self._accept_answer(
+                                    ctx, loop, op_name, last_result_text,
+                                    attempt_log, last_model, attempt, None,
+                                    llm_seq, last_behavior,
+                                    last_behavior_detail, last_op_trace,
+                                    last_args, last_outcome,
+                                    had_retryable_error, synthesized=True)
+                            if raw_text:
+                                loop.messages.append(assistant_message(raw_text))
+                            loop.messages.append(user_message(
+                                "工具执行结果（op=%s）：\n%s\n"
+                                "请基于以上结果输出最终 answer；"
+                                "如果还需要调用工具，继续只输出 args。"
+                                % (op_name, (result.text or "")[:3000])))
+                            continue
+
+                        if isinstance(result, OpError):
+                            last_error = {
+                                "code": result.code,
+                                "message": str(result.message)[:200],
+                                "retryable": bool(result.retryable),
+                            }
+                            last_outcome = "error"
+                            attempt_log.append({
+                                "attempt": attempt,
+                                "status": "op_error",
+                                "errors": [result.code],
+                            })
+                            trace_store.route("ops", dispatch=op_name,
+                                              outcome="error",
+                                              code=result.code,
+                                              retryable=bool(result.retryable))
+                            llm_seq = self._emit_llm_calls(
+                                outcome, llm_seq, "degraded", [result.code])
+                            logger.warning(
+                                "[OpsLoop] op=%s attempt=%d/%d executor error "
+                                "code=%s retryable=%s",
+                                op_name, attempt, self.max_turns,
+                                result.code, result.retryable)
+                            if not result.retryable:
+                                return self._fail(
+                                    ctx, loop, op_name, last_model,
+                                    "tool_error", "tool_error",
+                                    [result.code], attempt_log, llm_seq=llm_seq)
+                            had_retryable_error = True
+                            if attempt >= self.max_turns:
+                                return self._fail(
+                                    ctx, loop, op_name, last_model,
+                                    "max_attempts", "tool_error",
+                                    [result.code], attempt_log, llm_seq=llm_seq)
+                            if raw_text:
+                                loop.messages.append(assistant_message(raw_text))
+                            loop.messages.append(user_message(
+                                "工具校验失败（op=%s, code=%s）：%s\n"
+                                "请根据错误修正 args 后重新调用工具，"
+                                "或直接输出 answer 向用户追问/说明。"
+                                % (op_name, result.code,
+                                   str(result.message)[:600])))
+                            continue
+
+                        if isinstance(result, NotMine):
+                            attempt_log.append({
+                                "attempt": attempt,
+                                "status": "not_mine",
+                                "errors": [result.reason or "not_mine"],
+                            })
+                            llm_seq = self._emit_llm_calls(
+                                outcome, llm_seq, "degraded",
+                                [result.reason or "not_mine"])
+                            return self._fail(
+                                ctx, loop, op_name, last_model,
+                                "tool_error", "tool_error",
+                                [result.reason or "not_mine"], attempt_log,
+                                llm_seq=llm_seq)
+                        attempt_log.append({
+                            "attempt": attempt,
+                            "status": "invalid_result",
+                            "errors": [type(result).__name__],
+                        })
+                        llm_seq = self._emit_llm_calls(
+                            outcome, llm_seq, "degraded",
+                            [type(result).__name__])
+                        return self._fail(
+                            ctx, loop, op_name, last_model,
+                            "tool_error", "tool_error",
+                            [type(result).__name__], attempt_log,
+                            llm_seq=llm_seq)
+
+            attempt_log.append({
+                "attempt": attempt,
+                "status": status or "invalid_state",
+                "errors": list(errors),
+            })
+            llm_seq = self._emit_llm_calls(outcome, llm_seq, status or "invalid_state",
+                                           errors)
+            logger.warning(
+                "[OpsLoop] op=%s attempt=%d/%d validation failed: %s (%s)",
+                op_name, attempt, self.max_turns, status,
+                ", ".join(errors)[:200])
+            if attempt >= self.max_turns:
+                refuse_reason = self._refuse_reason(status or "invalid_state")
+                return self._fail(
+                    ctx, loop, op_name, last_model, "max_attempts",
+                    refuse_reason, errors, attempt_log, llm_seq=llm_seq)
+            if raw_text:
+                loop.messages.append(assistant_message(raw_text))
+            loop.messages.append(user_message(
+                "[格式反馈] 上一次输出未通过 Ops Loop 校验（%s）：%s。"
+                "请只输出一个满足 {{answer, args}} schema 的 JSON 对象；"
+                "调用工具时 answer 为 null，生成最终回答或追问时 args 为 null。"
+                % (status, ", ".join(errors)[:300])))
+
+        return self._fail(
+            ctx, loop, op_name, last_model, "max_attempts", "max_attempts",
+            ["max_attempts"], attempt_log, llm_seq=llm_seq)
+
+    @staticmethod
+    def _call_executor(executor, ctx: TurnContext, args: dict):
+        try:
+            return executor(ctx, args)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[OpsLoop] executor raised: %s", type(exc).__name__)
+            return OpError(code="executor_error", message="工具执行异常",
+                           retryable=False)
+
+    def _accept_answer(self, ctx: TurnContext, loop: LoopContext,
+                       op_name: str, answer_text: str,
+                       attempt_log: list[dict], model: str, attempt: int,
+                       outcome: LoopOutcome | None, llm_seq: int,
+                       last_behavior: str | None,
+                       last_behavior_detail: dict | None,
+                       last_op_trace: dict, last_args: dict | None,
+                       last_outcome: str, had_retryable_error: bool,
+                       *, synthesized: bool = False) -> StageOutcome:
+        if outcome is not None:
+            llm_seq = self._emit_llm_calls(outcome, llm_seq, "ok", [])
+        if not synthesized:
+            attempt_log.append({
+                "attempt": attempt,
+                "status": "answer",
+                "errors": [],
+            })
+        ctx.direct_answer = {"text": answer_text or "", "citations": []}
+        if last_behavior:
+            trace_store.note_behavior(last_behavior, last_behavior_detail)
+        elif had_retryable_error:
+            trace_store.note_behavior("ask_clarify", {
+                "ops": op_name,
+                "code": (last_error_code(attempt_log) or ""),
+            })
+        route = {
+            "source": "llm",
+            "op": op_name,
+            "args": last_args if isinstance(last_args, dict) else {},
+            "outcome": "reply" if last_outcome == "reply" else "answer",
+            "next": "generation",
+            "validation": {"ok": True, "state": "ops_loop", "errors": []},
+            "reason": {"selection": "llm_selected"},
+        }
+        if last_op_trace:
+            route.update(last_op_trace)
+        if last_outcome == "error" and attempt_log:
+            route["last_error"] = attempt_log[-2] if len(attempt_log) > 1 else {}
+        trace_store.route_ops(route)
+        trace_store.route("ops", dispatch=op_name, outcome=route["outcome"],
+                          next="generation")
+        trace_store.ops_loop({
+            "op": op_name,
+            "model": model,
+            "max_turns": self.max_turns,
+            "attempts": len(attempt_log),
+            "attempt_log": attempt_log,
+            "stop_reason": "sufficient",
+            "state": "answer",
+            "errors": [],
+        })
+        trace_store.node(
+            "ops_loop.decision", kind="decision", status="ok",
+            out={"op": op_name, "state": "answer",
+                 "attempts": len(attempt_log)})
+        logger.info("[OpsLoop] op=%s accepted answer attempts=%d",
+                    op_name, len(attempt_log))
+        loop.decision = None
+        loop.stop_reason = "sufficient"
+        return Continue(handoff=Handoff(target="generation",
+                                        query=ctx.query_text))
+
+    def _fail(self, ctx: TurnContext, loop: LoopContext, op_name: str,
+              model: str, stop_reason: str, refuse_reason: str,
+              errors: list[str], attempt_log: list[dict] | None,
+              *, llm_seq: int = 0,
+              outcome: LoopOutcome | None = None) -> StageOutcome:
+        log = list(attempt_log or [])
+        if outcome is not None:
+            llm_seq = self._emit_llm_calls(
+                outcome, llm_seq, "error" if not outcome.ok else "ok",
+                errors)
+        clean_errors = [str(e)[:200] for e in errors[:8]]
+        ctx.direct_answer = {"text": REFUSE_REPLY, "citations": []}
+        loop.stop_reason = stop_reason
+        loop.error = clean_errors[0] if clean_errors else None
+        trace_store.route_ops({
+            "source": "llm",
+            "op": op_name,
+            "outcome": "refuse",
+            "validation": {"ok": False, "state": "ops_loop",
+                           "errors": clean_errors},
+            "refuse_reason": refuse_reason,
+        })
+        trace_store.route("fallback", kind="refuse", reason=refuse_reason,
+                          stop_reason=stop_reason,
+                          attempts=len(log) or 1)
+        trace_store.note_behavior("fallback_refuse", {
+            "reason": refuse_reason,
+            "stop_reason": stop_reason,
+        })
+        trace_store.ops_loop({
+            "op": op_name,
+            "model": model,
+            "max_turns": self.max_turns,
+            "attempts": len(log),
+            "attempt_log": log,
+            "stop_reason": stop_reason,
+            "state": "invalid",
+            "errors": clean_errors,
+            "fallback": "refuse",
+            "refuse_reason": refuse_reason,
+        })
+        trace_store.node(
+            "ops_loop.decision", kind="decision", status="degraded",
+            out={"op": op_name, "state": "invalid",
+                 "attempts": len(log),
+                 "refuse_reason": refuse_reason,
+                 "errors": clean_errors[:3]})
+        logger.warning(
+            "[OpsLoop] refused: op=%s reason=%s stop=%s errors=%s",
+            op_name, refuse_reason, stop_reason, ", ".join(clean_errors)[:200])
+        return Continue(handoff=Handoff(target="generation",
+                                        query=ctx.query_text))
+
+    @staticmethod
+    def _refuse_reason(status: str) -> str:
+        if status in ("invalid_json", "invalid_schema", "invalid_state"):
+            return status
+        return "validation_error"
+
+    @staticmethod
+    def _emit_llm_calls(outcome: LoopOutcome, seq: int, trace_status: str,
+                        errors: list[str]) -> int:
+        for record in outcome.llm_calls or []:
+            row = dict(record)
+            seq += 1
+            row["call"] = seq
+            row["status"] = trace_status
+            if trace_status != "ok":
+                row["degraded"] = True
+                if errors:
+                    row["error"] = str(errors[0])[:120]
+            trace_store.llm_call(row)
+        return seq
+
+
+def last_error_code(attempt_log: list[dict]) -> str | None:
+    for item in reversed(attempt_log):
+        if item.get("status") == "op_error":
+            errs = item.get("errors") or []
+            if errs:
+                return str(errs[0])
+    return None
