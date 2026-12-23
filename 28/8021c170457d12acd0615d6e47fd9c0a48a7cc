@@ -1,0 +1,94 @@
+clean_robot_agentloop/retrieval/types.py
+  s_40681318f5a20b::t_bee9920fcbcda1 8-14
+clean_robot_agentloop/trace/schema.py
+  s_40681318f5a20b::t_f6017e1d80361c 32
+clean_robot_agentloop/stages/guards.py
+  s_40681318f5a20b::t_c9beacf9b30b8a 1-91
+clean_robot_agentloop/provider/transport.py
+  s_40681318f5a20b::t_a646d7872f556c 49-70
+  s_40681318f5a20b::t_c1acafb5e7aa2a 4
+  s_40681318f5a20b::t_c5b9e34629c915 126-129,131
+  s_40681318f5a20b::t_262cf474aceaa1 96-97,111-113
+clean_robot_agentloop/stages/legacy.py
+  s_40681318f5a20b::t_4b2dfa51da85db 1-33
+clean_robot_agentloop/retrieval/dense_retriever.py
+  s_40681318f5a20b::t_ea5381e9dd5d6f 1,7,31-32,34-37,47-71,73-78,80,84-86,88
+clean_robot_agentloop/config/agent_template.yaml
+  s_40681318f5a20b::t_7801d56d534ba5 36-44
+clean_robot_agentloop/requirements.txt
+  s_40681318f5a20b::t_7c265c143e0989 3
+clean_robot_agentloop/stages/safety.py
+  s_40681318f5a20b::t_4e991000fd3d23 158
+  s_40681318f5a20b::t_edc349b65de5cc 1-157,159-178,180-197
+  s_40681318f5a20b::t_2f8fc595d6d250 179
+clean_robot_agentloop/retrieval/__init__.py
+  s_40681318f5a20b::t_6ba491871abb99 13,16
+clean_robot_agentloop/tests/test_retrieval.py
+  s_40681318f5a20b::t_f4e4d3f2a133e4 47-72
+  s_40681318f5a20b::t_0ae5ed8c1ac4b2 5
+clean_robot_agentloop/tests/test_loop_provider.py
+  s_40681318f5a20b::t_ee07e5c6010efe 4-9
+  s_40681318f5a20b::t_433e70eafabba9 157-215
+clean_robot_agentloop/common/config.py
+  s_40681318f5a20b::t_7df09d7aa246c3 53-60
+clean_robot_agentloop/stages/contracts.py
+  s_40681318f5a20b::t_d9bea46aa70fef 1-52
+clean_robot_agentloop/provider/loop_provider.py
+  s_40681318f5a20b::t_ac4dac5c5b05ca 59,61
+  s_40681318f5a20b::t_bebb0dbccc3e05 211-218,220-222
+  s_40681318f5a20b::t_f6cda57d4c4ecc 219
+  s_40681318f5a20b::t_9f74643ef48bb2 350-429
+  s_40681318f5a20b::t_1c03a7455ac7ad 528
+  s_40681318f5a20b::t_aeac2d0ffc4a33 10-17
+clean_robot_agentloop/config/agent.yaml
+  s_40681318f5a20b::t_414a11279bc90b 36-44
+clean_robot_agentloop/context/builder.py
+  s_40681318f5a20b::t_f6f7e9736f2424 109,114-124,126-130,148,152,155,158
+  s_40681318f5a20b::t_5e0128a659156f 203,205,216-220,225-228,233
+  s_40681318f5a20b::t_433898f1a62b1b 263,269
+  s_40681318f5a20b::t_b113e862579dcb 336,338-339,342
+clean_robot_agentloop/provider/types.py
+  s_40681318f5a20b::t_2648f31f8ef36f 165
+  s_40681318f5a20b::t_58397a0fa9c5c1 28-37
+clean_robot_agentloop/stages/runner.py
+  s_40681318f5a20b::t_14f71b412fb24d 1-24,27-144
+  s_40681318f5a20b::t_d3bb9c7130fc3b 25-26
+clean_robot_agentloop/common/word_dict.py
+  s_40681318f5a20b::t_0daa829e59d5bf 17-39
+clean_robot_agentloop/stages/migration.py
+  s_40681318f5a20b::t_40fcb51b521037 1-28,30-99
+  s_40681318f5a20b::t_84bf48836e6436 29
+clean_robot_agentloop/stages/__init__.py
+  s_40681318f5a20b::t_d0a82e65ef975e 1-39
+clean_robot_agentloop/tests/test_stages.py
+  s_40681318f5a20b::t_4cf3ab25e88b2c 122-125,133,137,139,144-146
+  s_40681318f5a20b::t_ccbef7ef31118b 1-121,126-132,134-136,138,140-143,147-159,161-261
+  s_40681318f5a20b::t_7b8db77f24e6a3 160
+clean_robot_agentloop/provider/messages.py
+  s_40681318f5a20b::t_5e45df4b08141f 1-85
+clean_robot_agentloop/tests/test_context.py
+  s_40681318f5a20b::t_50a422b507c809 67-84
+  s_40681318f5a20b::t_f8ec88968ab2ae 117-119
+  s_40681318f5a20b::t_f00e91f204368d 121
+  s_40681318f5a20b::t_d14d924f4c9482 134-135
+  s_40681318f5a20b::t_b06f90489ad7a0 48-54,56
+  s_40681318f5a20b::t_f976778f84670b 94,97-99
+clean_robot_agentloop/common/embedding.py
+  s_40681318f5a20b::t_7e08112e7b608d 1,5,16,20-64,66,75-76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "288021c170457d12acd0615d6e47fd9c0a48a7cc",
+  "prompts": {},
+  "sessions": {
+    "s_40681318f5a20b": {
+      "agent_id": {
+        "tool": "chengxiaobang",
+        "id": "s_p0tu8b8f9edg",
+        "model": "DeepSeek-V4.1-Flash"
+      },
+      "human_author": "apkdio <wanqw@trip.com>"
+    }
+  }
+}
