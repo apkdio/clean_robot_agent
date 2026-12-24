@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from context import store as session_store
 from provider.mock_client import build_mock_provider
@@ -56,6 +57,10 @@ class WebappTests(unittest.TestCase):
         self.assertNotIn("/api/ingest", html)
         self.assertNotIn("/api/reset", html)
         self.assertNotIn("/api/stats", html)
+        self.assertIn("sawMeta", html)
+        self.assertIn("hadError", html)
+        self.assertIn("welcome.style.display = 'none'", html)
+        self.assertNotIn("welcome.remove()", html)
         static = client.get("/static/vendor/marked.min.js")
         self.assertEqual(static.status_code, 200)
         static.close()
@@ -147,6 +152,52 @@ class WebappTests(unittest.TestCase):
         self.assertIn("data: [DONE]", body)
         self.assertEqual(session_store.get_recent(self.sid, n=10), [])
         self.assertFalse(cs.is_stopped(self.sid))
+
+    def test_finish_turn_error_emits_sse_error_and_done(self):
+        def fake_ask(request, **_kwargs):
+            session_store.append_message(request.session_id, "user", request.query)
+            yield "你好"
+
+        client = self._client(ask_stream_func=fake_ask)
+        with mock.patch.object(cs, "_finish_turn",
+                               side_effect=RuntimeError("finish boom")):
+            r = client.post("/api/chat/stream",
+                            json={"query": "推荐一款", "session_id": self.sid})
+            self.assertEqual(r.status_code, 200)
+            body = r.get_data(as_text=True)
+        self.assertIn("event: error", body)
+        self.assertIn("data: [DONE]", body)
+        self.assertNotIn("event: meta", body)
+        self.assertEqual(session_store.get_recent(self.sid, n=10), [])
+        self.assertTrue(cs.acquire_turn_lock(self.sid))
+        cs.release_turn_lock(self.sid)
+
+    def test_response_close_without_iteration_releases_lock(self):
+        app = self._app(ask_stream_func=lambda req, **kw: iter(()))
+        payload = json.dumps({"query": "你好", "session_id": self.sid})
+        with app.test_request_context(
+                "/api/chat/stream", method="POST", data=payload,
+                content_type="application/json"):
+            response = app.view_functions["chat_stream"]()
+            self.assertEqual(response.status_code, 200)
+            self.assertFalse(cs.acquire_turn_lock(self.sid))
+            response.close()
+        self.assertTrue(cs.acquire_turn_lock(self.sid))
+        cs.release_turn_lock(self.sid)
+        self.assertFalse(cs.is_stopped(self.sid))
+
+    def test_stream_generator_exception_emits_error_and_done(self):
+        client = self._client()
+        with mock.patch("webapp.app.stream_turn",
+                        side_effect=RuntimeError("stream boom")):
+            r = client.post("/api/chat/stream",
+                            json={"query": "你好", "session_id": self.sid})
+            self.assertEqual(r.status_code, 200)
+            body = r.get_data(as_text=True)
+        self.assertIn("event: error", body)
+        self.assertIn("data: [DONE]", body)
+        self.assertTrue(cs.acquire_turn_lock(self.sid))
+        cs.release_turn_lock(self.sid)
 
     def test_feedback_submit_validation_and_update(self):
         from trace import read as trace_read

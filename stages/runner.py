@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Callable, Iterator
 
 from context.turn_context import TurnContext
-from stages.contracts import Continue, Finish, Handoff, StageOutcome
+from stages.contracts import Continue, Finish, Handoff, StageOutcome, TurnStopped
 from trace import store as trace_store
 
 
@@ -61,6 +61,20 @@ def _record_stage(span_id, spec: StageSpec, outcome: StageOutcome | None,
                          ms=int((time.perf_counter() - started) * 1000), out=out)
 
 
+def _stopped(ctx: TurnContext) -> bool:
+    check = getattr(ctx, "stop_check", None)
+    return bool(callable(check) and check())
+
+
+def _record_stage_aborted(span_id, started: float, stage_id: str | None = None) -> None:
+    out = {"result": "aborted"}
+    if stage_id:
+        out["stage"] = stage_id
+    trace_store.end_span(span_id, status="degraded",
+                         ms=int((time.perf_counter() - started) * 1000),
+                         out=out)
+
+
 class StageRunner:
     """按 StageSpec 顺序执行；handoff 只允许向前跳。"""
 
@@ -83,16 +97,24 @@ class StageRunner:
         """产出 prefix / text / stream 片段；流消费完才关 stage span。"""
         i = 0
         while i < len(self.stages):
+            if _stopped(ctx):
+                raise TurnStopped()
             spec = self.stages[i]
             started = time.perf_counter()
             span_id = trace_store.begin_span(spec.node, kind="stage")
             before = _ctx_mark(ctx)
             try:
                 outcome = spec.fn(ctx)
+            except TurnStopped:
+                _record_stage_aborted(span_id, started, spec.id)
+                raise
             except Exception as exc:  # noqa: BLE001
                 trace_store.note_error(exc)
                 _record_stage(span_id, spec, None, started, True, error=exc)
                 raise
+            if _stopped(ctx):
+                _record_stage_aborted(span_id, started, spec.id)
+                raise TurnStopped()
             if isinstance(outcome, Continue):
                 _record_stage(span_id, spec, outcome, started,
                               _stage_acted(outcome, _ctx_mark(ctx) != before))
@@ -123,18 +145,36 @@ class StageRunner:
                     yield outcome.text
                 completed = False
                 failed = False
+                stopped_stream = False
+                stream_iter = outcome.stream
                 try:
-                    yield from outcome.stream
+                    for piece in stream_iter:
+                        if _stopped(ctx):
+                            stopped_stream = True
+                            raise TurnStopped()
+                        yield piece
                     completed = True
+                except TurnStopped:
+                    stopped_stream = True
+                    raise
                 except Exception as exc:  # noqa: BLE001
                     failed = True
                     trace_store.note_error(exc)
                     _record_stage(span_id, spec, outcome, started, acted, error=exc)
                     raise
                 finally:
+                    close = getattr(stream_iter, "close", None)
+                    if callable(close):
+                        try:
+                            close()
+                        except Exception:  # noqa: BLE001
+                            pass
                     if not failed:
-                        _record_stage(span_id, spec, outcome, started, acted,
-                                      stream_completed=completed)
+                        if stopped_stream:
+                            _record_stage_aborted(span_id, started, spec.id)
+                        else:
+                            _record_stage(span_id, spec, outcome, started, acted,
+                                          stream_completed=completed)
                 return
             error = TypeError("阶段返回了未知 outcome：%r" % (outcome,))
             trace_store.note_error(error)

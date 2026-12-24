@@ -199,6 +199,24 @@ class WorkflowTests(unittest.TestCase):
         result = Workflow(stages).run("wf-prefix", "q")
         self.assertEqual(result.text, "前缀")
 
+    def test_stop_check_aborts_before_first_stage(self):
+        called = []
+
+        def stage(ctx):
+            called.append("stage")
+            return Finish(text="不应输出")
+
+        result = Workflow(
+            [StageSpec("ops_loop", "stage.ops_loop", stage)],
+            stop_check=lambda: True,
+        ).run("wf-stop", "q")
+        self.assertTrue(result.aborted)
+        self.assertEqual(result.text, "")
+        self.assertEqual(called, [])
+        row = self._latest("wf-stop")
+        self.assertTrue(row["aborted"])
+        self.assertEqual(session_store.get_recent("wf-stop"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

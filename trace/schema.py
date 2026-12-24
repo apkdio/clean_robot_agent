@@ -72,6 +72,7 @@ OPS_LOOP_ATTEMPT_STATUSES = (
     "handoff",
     "not_mine",
     "invalid_result",
+    "aborted",
 )
 
 OPS_LOOP_STOP_REASONS = (

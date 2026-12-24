@@ -381,9 +381,11 @@
       const r = await fetch('/api/sessions/' + encodeURIComponent(sid) + '/messages');
       const data = await r.json();
       if (sid !== sessionId) return;   // 过期响应：期间已切到别的会话
-      welcome.style.display = 'none';
+      const messages = data.messages || [];
+      if (welcome) welcome.style.display = messages.length ? 'none' : 'block';
+      if (!messages.length) return;
       let lastUser = '', lastAnchor = null;
-      (data.messages || []).forEach(m => {
+      messages.forEach(m => {
         if (m.role === 'user') {
           lastUser = m.content || '';
           lastAnchor = m.trace || null;   // 该轮的 trace 锚点：回标时直接定位，不靠 query 猜
@@ -432,6 +434,8 @@
     let streamedText = '';
     let stoppedByUser = false;
     let lastAnchor = null;   // meta 帧里的本轮锚点（date + turn_index），评价用
+    let sawMeta = false;     // 只有收到 meta 且正常结束才挂评价条
+    let hadError = false;
 
     try {
       const r = await fetch('/api/chat/stream', {
@@ -449,6 +453,7 @@
         streamedText = msg;
         bubble.innerHTML = md(msg);
         scrollBottom();
+        if (retry) retry.style.display = '';
         return;
       }
 
@@ -470,6 +475,7 @@
             if (m) {
               try {
                 const meta = JSON.parse(m[1]);
+                sawMeta = true;
                 if (meta && meta.sop_active && retry) retry.style.display = 'none';
                 // 保存本轮锚点：实时评价带上它，重复提问时不再靠 query 猜轮次（会标错）
                 if (meta && meta.anchor) lastAnchor = meta.anchor;
@@ -482,6 +488,7 @@
             const m = part.match(/\ndata: ([\s\S]*)$/);
             let msg = '生成失败，请重试';
             if (m) { try { msg = JSON.parse(m[1]); } catch (e) { /* 用默认文案 */ } }
+            hadError = true;
             streamedText = msg;
             bubble.innerHTML = md(msg);
             scrollBottom();
@@ -510,15 +517,21 @@
         return;
       }
     } catch (err) {
+      hadError = true;
       bubble.innerHTML = md('抱歉，连接失败，请检查服务是否启动。');
     }
 
     // 回答期间切了会话：旧气泡已不在页面上，别再往里挂东西
     if (sidAtSend !== sessionId) return;
-    if (retry) retry.style.display = '';
-    // 回答完成后挂评价条（被停止的轮次在 trace 里是 aborted，不挂）；
-    // 实时轮带上 meta 帧的锚点，重复提问也不会标到别的轮次
-    if (!stoppedByUser && retry) retry.after(makeFeedbackBar(query, sidAtSend, lastAnchor));
+    if (hadError || !sawMeta) {
+      if (retry) retry.style.display = '';
+      return;
+    }
+    // 回答完成后挂评价条（仅收到 meta 且正常结束；被停止/错误轮不挂）
+    if (retry) {
+      retry.style.display = '';
+      retry.after(makeFeedbackBar(query, sidAtSend, lastAnchor));
+    }
   }
 
   function setSendBtn(streaming) {
@@ -547,7 +560,7 @@
     if (isStreaming) return;   // 正在回答，忽略新消息（按钮 + enter 双保险）
     const query = chatInput.value.trim();
     if (!query) return;
-    if (welcome) welcome.remove();
+    if (welcome) welcome.style.display = 'none';
     // 移除之前所有"重新回答"按钮，只保留最新一条
     document.querySelectorAll('.retry-btn').forEach(el => el.remove());
     appendMessage('user', query);

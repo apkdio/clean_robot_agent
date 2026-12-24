@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import threading
 import time
+import uuid
 from dataclasses import dataclass
 from typing import Any, Callable, Iterator, Literal
 
@@ -12,11 +13,11 @@ from workflow import iter_run_turn
 
 logger = get_logger("service.chat_service")
 
-_STOP_TTL = 120
-_stop_flags: dict[str, Any] = {}
+_stop_flags: dict[str, float] = {}
 _stop_lock = threading.Lock()
 
-_held_locks: set[str] = set()
+_DEFAULT_LOCK_TTL_SECONDS = 600.0
+_held_locks: dict[str, dict[str, Any]] = {}
 _locks_guard = threading.Lock()
 
 _EVENT_KINDS = ("delta", "error", "stopped", "meta", "done")
@@ -57,21 +58,14 @@ class TurnEvent:
 
 
 def set_stop(session_id: str) -> None:
+    # 停止状态按 turn 生命周期由 clear_stop / SSE 收尾清理，不按固定 TTL 过期。
     with _stop_lock:
-        _stop_flags[str(session_id)] = time.time() + _STOP_TTL
+        _stop_flags[str(session_id)] = time.monotonic()
 
 
 def is_stopped(session_id: str) -> bool:
-    key = str(session_id)
     with _stop_lock:
-        value = _stop_flags.get(key)
-        if value is None:
-            return False
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            if value <= time.time():
-                _stop_flags.pop(key, None)
-                return False
-        return bool(value)
+        return str(session_id) in _stop_flags
 
 
 def clear_stop(session_id: str) -> None:
@@ -79,13 +73,13 @@ def clear_stop(session_id: str) -> None:
         _stop_flags.pop(str(session_id), None)
 
 
-def make_stop_probe(session_id: str, min_interval: float = 0.15) -> Callable[[], bool]:
-    """节流停止探测：流式循环每个 chunk 查一次。"""
+def make_stop_probe(session_id: str, min_interval: float = 0.0) -> Callable[[], bool]:
+    """停止探测；默认每次检查，传入正数 min_interval 时做节流。"""
     last = [0.0]
 
     def probe() -> bool:
         now = time.monotonic()
-        if now - last[0] >= min_interval:
+        if min_interval <= 0 or now - last[0] >= min_interval:
             last[0] = now
             return is_stopped(session_id)
         return False
@@ -93,18 +87,58 @@ def make_stop_probe(session_id: str, min_interval: float = 0.15) -> Callable[[],
     return probe
 
 
-def acquire_turn_lock(session_id: str) -> bool:
+def acquire_turn_lock_lease(session_id: str, *,
+                            ttl_seconds: float | None = None) -> str | None:
+    """获取带租约的会话锁，返回本次持有 token；已被未过期占用时返回 None。"""
     key = str(session_id)
+    now = time.monotonic()
+    ttl = (_DEFAULT_LOCK_TTL_SECONDS if ttl_seconds is None
+           else float(ttl_seconds))
     with _locks_guard:
-        if key in _held_locks:
+        entry = _held_locks.get(key)
+        if entry is not None and entry["expires_at"] > now:
+            return None
+        token = uuid.uuid4().hex
+        _held_locks[key] = {
+            "token": token,
+            "acquired_at": now,
+            "expires_at": now + ttl,
+        }
+        return token
+
+
+def acquire_turn_lock(session_id: str, *,
+                      ttl_seconds: float | None = None) -> bool:
+    return acquire_turn_lock_lease(session_id, ttl_seconds=ttl_seconds) is not None
+
+
+def refresh_turn_lock(session_id: str, token: str | None = None, *,
+                      ttl_seconds: float | None = None) -> bool:
+    key = str(session_id)
+    now = time.monotonic()
+    ttl = (_DEFAULT_LOCK_TTL_SECONDS if ttl_seconds is None
+           else float(ttl_seconds))
+    with _locks_guard:
+        entry = _held_locks.get(key)
+        if entry is None:
             return False
-        _held_locks.add(key)
+        if token is not None and entry.get("token") != token:
+            return False
+        if entry["expires_at"] <= now:
+            return False
+        entry["expires_at"] = now + ttl
         return True
 
 
-def release_turn_lock(session_id: str) -> None:
+def release_turn_lock(session_id: str, token: str | None = None) -> None:
+    key = str(session_id)
     with _locks_guard:
-        _held_locks.discard(str(session_id))
+        entry = _held_locks.get(key)
+        if entry is None:
+            return
+        if token is not None and entry.get("token") != token:
+            return
+        _held_locks.pop(key, None)
 
 
 def _rollback_user(session_id: str) -> None:
@@ -152,7 +186,7 @@ def _default_ask_stream(request: ChatRequest, *,
         request.session_id, request.query,
         provider=provider, message_sink=message_sink,
         ops_registry=ops_registry, persist_assistant=False,
-        retry=request.retry,
+        retry=request.retry, stop_check=stop_check,
     )
 
 
@@ -174,7 +208,8 @@ def stream_turn(request: ChatRequest, ask_stream_func=None, *,
                 ops_registry: Any = None) -> Iterator[TurnEvent]:
     """跑完一轮问答并产出统一 TurnEvent。
 
-    调用方需先 acquire_turn_lock；停止/异常/断连在这里统一回滚与清理。
+    调用方需先 acquire_turn_lock_lease（或兼容的 acquire_turn_lock）；
+    停止/异常/断连在这里统一回滚与清理。
     """
     if ask_stream_func is None:
         def ask_stream_func(req, **kwargs):
@@ -221,7 +256,15 @@ def stream_turn(request: ChatRequest, ask_stream_func=None, *,
             yield TurnEvent(kind="stopped")
             completed = True
             return
-        meta = _finish_turn(sid, request.query, "".join(parts))
+        try:
+            meta = _finish_turn(sid, request.query, "".join(parts))
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[ChatService] finish turn failed: %s", exc)
+            _rollback_user(sid)
+            yield TurnEvent(kind="error", text="生成失败，请重试")
+            yield TurnEvent(kind="done")
+            completed = True
+            return
         yield TurnEvent(kind="meta", meta=meta)
         yield TurnEvent(kind="done")
         completed = True

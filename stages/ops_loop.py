@@ -15,7 +15,7 @@ from provider.messages import assistant_message, user_message
 from provider.types import LoopContext, LoopOutcome, LoopSpec
 from provider.validation import validate_schema
 from service import get_service_spec
-from stages.contracts import Continue, Handoff, StageOutcome
+from stages.contracts import Continue, Handoff, StageOutcome, TurnStopped
 from trace import store as trace_store
 from trace.schema import BEHAVIOR_BY_TAG
 
@@ -121,20 +121,23 @@ class OpsLoopStage:
         last_args: dict | None = None
         last_outcome = "answer"
         had_retryable_error = False
+        stop_check = getattr(ctx, "stop_check", None)
 
         for attempt in range(1, self.max_turns + 1):
             loop.budgets["current_turn"] = attempt
+            if callable(stop_check) and stop_check():
+                self._aborted(ctx, loop, op_name, last_model, attempt_log,
+                              attempt, None, llm_seq)
             outcome = self.provider.run(
-                provider_spec, loop.messages, loop_context=loop)
+                provider_spec, loop.messages, loop_context=loop,
+                stop_check=stop_check)
             raw_text = outcome.text or ""
             if outcome.model:
                 last_model = outcome.model
 
-            if outcome.aborted:
-                return self._fail(
-                    ctx, loop, op_name, last_model, "aborted", "aborted",
-                    ["aborted"], attempt_log, llm_seq=llm_seq,
-                    outcome=outcome)
+            if outcome.aborted or (callable(stop_check) and stop_check()):
+                self._aborted(ctx, loop, op_name, last_model, attempt_log,
+                              attempt, outcome, llm_seq)
             if not outcome.ok:
                 code = outcome.error or "provider_error"
                 return self._fail(
@@ -198,7 +201,13 @@ class OpsLoopStage:
                                 "max_attempts", "max_attempts",
                                 ["max_attempts"], attempt_log,
                                 llm_seq=llm_seq)
+                        if callable(stop_check) and stop_check():
+                            self._aborted(ctx, loop, op_name, last_model,
+                                          attempt_log, attempt, outcome, llm_seq)
                         result = self._call_executor(executor, ctx, args)
+                        if callable(stop_check) and stop_check():
+                            self._aborted(ctx, loop, op_name, last_model,
+                                          attempt_log, attempt, outcome, llm_seq)
                         if isinstance(result, OpReply):
                             if result.handoff is not None:
                                 ctx.direct_answer = {
@@ -497,6 +506,39 @@ class OpsLoopStage:
             op_name, refuse_reason, stop_reason, ", ".join(clean_errors)[:200])
         return Continue(handoff=Handoff(target="generation",
                                         query=ctx.query_text))
+
+    def _aborted(self, ctx: TurnContext, loop: LoopContext, op_name: str,
+                 model: str, attempt_log: list[dict], attempt: int,
+                 outcome: LoopOutcome | None, llm_seq: int) -> StageOutcome:
+        attempt_log.append({
+            "attempt": attempt,
+            "status": "aborted",
+            "errors": [],
+        })
+        if outcome is not None:
+            llm_seq = self._emit_llm_calls(outcome, llm_seq, "aborted", [])
+        loop.stop_reason = "aborted"
+        loop.aborted = True
+        loop.error = "aborted"
+        ctx.validation = {"ok": False, "state": "invalid",
+                          "errors": ["aborted"]}
+        trace_store.ops_loop({
+            "op": op_name,
+            "model": model,
+            "max_turns": self.max_turns,
+            "attempts": len(attempt_log),
+            "attempt_log": list(attempt_log),
+            "stop_reason": "aborted",
+            "state": "invalid",
+            "errors": [],
+        })
+        trace_store.node(
+            "ops_loop.decision", kind="decision", status="degraded",
+            out={"op": op_name, "state": "aborted",
+                 "attempts": len(attempt_log)})
+        logger.warning("[OpsLoop] op=%s aborted at attempt=%d/%d",
+                       op_name, attempt, self.max_turns)
+        raise TurnStopped()
 
     @staticmethod
     def _refuse_reason(status: str) -> str:

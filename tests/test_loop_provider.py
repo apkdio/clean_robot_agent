@@ -253,6 +253,29 @@ class LoopProviderTests(unittest.TestCase):
         self.assertTrue(outcome2.aborted)
         self.assertEqual(len(transport2.calls), 0)
 
+    def test_stop_during_provider_call_aborts_before_tool_execution(self):
+        stop = {"value": False}
+
+        class StoppingTransport(FakeTransport):
+            def complete(self, messages, **kwargs):
+                result = super().complete(messages, **kwargs)
+                stop["value"] = True
+                return result
+
+        transport = StoppingTransport(['{"action":"search","query":"q"}'])
+        called = []
+        spec = LoopSpec(
+            stage="retrieval",
+            tools=[ToolSpec("search", lambda args: called.append(args))],
+        )
+        outcome = _provider(transport).run(
+            spec, [], stop_check=lambda: stop["value"])
+        self.assertTrue(outcome.aborted)
+        self.assertFalse(outcome.ok)
+        self.assertEqual(outcome.stop_reason, "aborted")
+        self.assertEqual(len(transport.calls), 1)
+        self.assertEqual(called, [])
+
     def test_trace_sink_records_summary_only(self):
         records = []
 

@@ -6,7 +6,7 @@ import time
 
 from common.logging import get_logger
 from context.turn_context import TurnContext
-from stages.contracts import Finish, StageOutcome
+from stages.contracts import Finish, StageOutcome, TurnStopped
 from trace import store as trace_store
 
 logger = get_logger("stages.generation")
@@ -20,6 +20,9 @@ class GenerationStage:
         self.chunk_delay_ms = max(0.0, float(chunk_delay_ms))
 
     def __call__(self, ctx: TurnContext) -> StageOutcome:
+        stop_check = getattr(ctx, "stop_check", None)
+        if callable(stop_check) and stop_check():
+            raise TurnStopped()
         answer = ctx.direct_answer if isinstance(ctx.direct_answer, dict) else {}
         raw_text = str(answer.get("text") or "")
         full_text = ctx.apply_prefix(raw_text)
@@ -47,11 +50,15 @@ class GenerationStage:
         )
         logger.info("[Generation] prepared text stream chunks=%d chars=%d",
                     chunks, len(full_text))
-        return Finish(stream=self._iter_chunks(full_text))
+        return Finish(stream=self._iter_chunks(full_text, stop_check))
 
-    def _iter_chunks(self, text: str):
+    def _iter_chunks(self, text: str, stop_check=None):
         delay = self.chunk_delay_ms / 1000.0
         for start in range(0, len(text), self.chunk_size):
+            if callable(stop_check) and stop_check():
+                raise TurnStopped()
             if start > 0 and delay > 0:
                 time.sleep(delay)
+            if callable(stop_check) and stop_check():
+                raise TurnStopped()
             yield text[start:start + self.chunk_size]

@@ -9,7 +9,7 @@ from context.turn_context import ReplyPolicy, TurnContext
 from ops import ExecutorRegistry, OpReply
 from provider.loop_provider import LoopProvider
 from provider.mock_client import MockLLMClient
-from stages.contracts import Finish
+from stages.contracts import Finish, TurnStopped
 from stages.generation import GenerationStage
 from trace import read
 from trace import store as trace_store
@@ -86,6 +86,15 @@ class GenerationStageTests(unittest.TestCase):
         self.assertEqual(pieces, ["ab", "cd", "ef"])
         self.assertEqual([call.args for call in sleep.call_args_list],
                          [(0.015,), (0.015,)])
+
+    def test_chunks_stop_between_yields(self):
+        stage = GenerationStage(chunk_size=2, chunk_delay_ms=0)
+        stop = {"value": False}
+        gen = stage._iter_chunks("abcdef", stop_check=lambda: stop["value"])
+        self.assertEqual(next(gen), "ab")
+        stop["value"] = True
+        with self.assertRaises(TurnStopped):
+            next(gen)
 
     def _ops_loop_responses(self, args, answer):
         return [
