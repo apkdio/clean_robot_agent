@@ -58,7 +58,17 @@ def _default_provider():
     return LoopProvider()
 
 
-def create_app(*, provider=None, ask_stream_func=None, mode=None) -> Flask:
+def _hot_ingest_requested(value: bool | None) -> bool:
+    if value is not None:
+        return bool(value)
+    raw = os.environ.get("AGENTLOOP_HOT_INGEST")
+    if raw is None:
+        return True
+    return raw.strip().lower() not in ("0", "false", "off", "no", "")
+
+
+def create_app(*, provider=None, ask_stream_func=None, mode=None,
+               hot_ingest: bool | None = None) -> Flask:
     app = Flask(__name__)
     app.config["PROVIDER"] = provider if provider is not None else _default_provider()
     app.config["ASK_STREAM_FUNC"] = ask_stream_func
@@ -75,6 +85,12 @@ def create_app(*, provider=None, ask_stream_func=None, mode=None) -> Flask:
         _PROJECT_ROOT, _project_config.config_path("agent"),
         _CHAT_SERVICE_PATH, app.config["PROVIDER_MODE"],
         api_key_env, bool(os.environ.get(api_key_env)))
+    if _hot_ingest_requested(hot_ingest):
+        try:
+            from retrieval.hot_ingest import start_hot_ingest as _start_hot
+            _start_hot()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[WebApp] hot ingest start failed: %s", exc)
 
     @app.route("/", methods=["GET"])
     def index():
@@ -245,7 +261,8 @@ def create_app(*, provider=None, ask_stream_func=None, mode=None) -> Flask:
     return app
 
 
-app = create_app()
+# 模块导入时不启动后台线程，避免测试/import 副作用；WSGI 可通过 create_app() 工厂或显式启动。
+app = create_app(hot_ingest=False)
 
 
 if __name__ == "__main__":

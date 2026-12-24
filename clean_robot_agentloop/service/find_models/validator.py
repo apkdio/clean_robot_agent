@@ -59,16 +59,18 @@ def validate_find_models(args: dict, ctx: Any = None) -> OpValidationResult:
             "invalid_args",
             "find_models args 不能为空，至少提供一个查询条件",
         )
-    if normalized.get("budget_max") is None and "budget" in normalized:
-        raw = str(normalized.pop("budget") or "").strip()
-        match = _BUDGET_RE.search(raw)
-        if not match:
-            return _fail(
-                "invalid_args",
-                "无法解析预算 %r，请输出数字 budget_max（单位元）" % raw,
-                "budget_max",
-            )
-        normalized["budget_max"] = _as_number(match.group(1))
+    if "budget" in normalized:
+        raw_budget = normalized.pop("budget")
+        if normalized.get("budget_max") is None and raw_budget not in (None, ""):
+            raw = str(raw_budget).strip()
+            match = _BUDGET_RE.search(raw)
+            if not match:
+                return _fail(
+                    "invalid_args",
+                    "无法解析预算 %r，请输出数字 budget_max（单位元）" % raw,
+                    "budget_max",
+                )
+            normalized["budget_max"] = _as_number(match.group(1))
 
     for key in ("budget_max", "budget_min"):
         value = normalized.get(key)

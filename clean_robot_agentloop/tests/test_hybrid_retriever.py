@@ -49,7 +49,56 @@ DOC_OP = Doc("操作指南 配网步骤", {"file_name": "不染一尘机器人�
 DOC_SPARSE_ONLY = Doc("只在 BM25 命中的噪声", {"file_name": "不染一尘选购指南.txt"})
 
 
+class _BrokenDense:
+    def search(self, query, top_k=None, filter=None):
+        raise RuntimeError("dense down")
+
+
+class _BrokenSparse:
+    is_ready = True
+
+    def search(self, query, top_k=None, filter=None):
+        raise RuntimeError("sparse down")
+
+
 class HybridRetrieverTests(unittest.TestCase):
+    def test_dense_failure_falls_back_to_sparse(self):
+        hybrid = HybridRetriever(
+            dense=_BrokenDense(),
+            sparse=FakeSparse([(DOC_IN, 2.0)]),
+            rerank_fn=lambda query, candidates, top_k=None: None,
+        )
+        facts = {}
+        ranked = hybrid.search_with_scores("云顶", trace_out=facts)
+        self.assertEqual(ranked[0][0], DOC_IN)
+        self.assertTrue(facts["passes"][0]["dense_degraded"])
+        self.assertFalse(facts["passes"][0]["sparse_degraded"])
+        result = SearchTool(hybrid).search("云顶")
+        self.assertTrue(result.ok)
+        self.assertTrue(result.degraded)
+
+    def test_sparse_failure_falls_back_to_dense(self):
+        hybrid = HybridRetriever(
+            dense=FakeDense([(DOC_IN, 0.9)]),
+            sparse=_BrokenSparse(),
+            rerank_fn=lambda query, candidates, top_k=None: None,
+        )
+        facts = {}
+        ranked = hybrid.search_with_scores("云顶", trace_out=facts)
+        self.assertEqual(ranked[0][0], DOC_IN)
+        self.assertTrue(facts["passes"][0]["sparse_degraded"])
+        self.assertFalse(facts["passes"][0]["dense_degraded"])
+
+    def test_both_routes_failure_returns_tool_error(self):
+        hybrid = HybridRetriever(
+            dense=_BrokenDense(), sparse=_BrokenSparse(),
+            rerank_fn=lambda query, candidates, top_k=None: None,
+        )
+        result = SearchTool(hybrid).search("云顶")
+        self.assertFalse(result.ok)
+        self.assertEqual(result.error, "tool_error")
+        self.assertTrue(result.degraded)
+
     def test_rerank_success_scores_and_facts(self):
         def fake_rerank(query, candidates, top_k=None):
             out = []

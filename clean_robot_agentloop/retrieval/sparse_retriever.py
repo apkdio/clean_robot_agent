@@ -6,6 +6,7 @@ import json
 import os
 import pickle
 import re
+import uuid
 from typing import List, Tuple
 
 from common.config import get_config, resolve_path
@@ -181,7 +182,7 @@ class SparseRetriever:
             "corpus_tokens": self.corpus_tokens,
             "bm25_model": self.bm25_model,
         }
-        tmp = path + ".tmp"
+        tmp = "%s.%s.%s.tmp" % (path, os.getpid(), uuid.uuid4().hex[:8])
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(tmp, "wb") as f:

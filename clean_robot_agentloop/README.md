@@ -45,15 +45,15 @@ py -3.13 -m venv .venv
 ```
 
 源文档在 `data/knowledge/`（当前仅支持 `.txt`），向量库独立写入当前项目 `data/vector_store/`（collection `clean_robot_kb`）；
-同一文件按 sha256 跳过未变更、内容变更时替换旧 chunk。
-BM25 稀疏索引缓存写入当前项目 `data/cache/bm25_index.pkl`，带 Chroma 集合内容指纹（条数 + 正文/metadata 摘要 + BM25 参数）；缓存有效时启动直接加载，指纹变化或文件损坏时自动重建，入库/重置后主动失效。
+同一文件按 sha256 跳过未变更、内容变更时替换旧 chunk；替换流程若旧 chunk 删除失败会回滚本次新增 chunk；CLI/热更新通过 `retrieval/lock.py` 的排他文件锁互斥（可用 `AGENTLOOP_INGEST_LOCK` 覆盖锁路径）。
+BM25 稀疏索引缓存写入当前项目 `data/cache/bm25_index.pkl`，带 Chroma 集合内容指纹（条数 + 正文/metadata 摘要 + BM25 参数）；缓存有效时启动直接加载，指纹变化或文件损坏时自动重建，入库/重置后主动失效。`retrieval/version.py` 在入库/重置后更新共享版本标记，检索器单例发现版本变化会自动重建。
 
 ### 知识库热更新
 
 `retrieval/hot_ingest.py` 周期性扫描 `data/knowledge/` 并增量同步到 Chroma（新增/修改入库、删除按 `file_name` 清理、索引缺块自愈；摄取失败不删旧 chunk 且不推进快照，下轮重试）：
 
-- 随 `python -m webapp.app` / `python webapp/app.py` 启动守护线程，启动时立即扫描一次，之后默认每 30 分钟一次；WSGI 部署需自行调用 `from retrieval.hot_ingest import start_hot_ingest; start_hot_ingest()`；
-- 快照写在 `data/state/ingest_snapshot.json`，每次同步后向 `data/state/kb_metadata.jsonl` 追加一行知识库版本记录（逐文件 sha256 + chunk 数 + 指纹）；
+- 随 `python -m webapp.app` / `python webapp/app.py` 启动守护线程，启动时立即扫描一次，之后默认每 30 分钟一次；WSGI/工厂调用 `create_app()` 默认也启动（受 `AGENTLOOP_HOT_INGEST=0/false/off/no` 或 `create_app(hot_ingest=False)` 关闭）；模块级 `app = create_app(hot_ingest=False)` 不产生导入副作用；
+- 快照 `data/state/ingest_snapshot.json` 使用唯一临时文件后 `os.replace` 原子写，每次同步后向 `data/state/kb_metadata.jsonl` 追加一行知识库版本记录（逐文件 sha256 + chunk 数 + 指纹）；
 - 变更后失效 BM25 缓存并重置混合检索器单例，下一轮检索自动重建；
 - 可选在 `config/rag.yaml` 配置 `hot_ingest.enabled`（默认 true）、`hot_ingest.interval_seconds`（默认 1800），以及 `snapshot_path` / `metadata_path` 覆盖路径。
 
@@ -67,7 +67,7 @@ result = search_knowledge("云顶 X2 价格", domain="model")
 
 `result.full_kb` 标识本次检索最终是否覆盖全库（未限定 `domain`，或限定的 domain 首轮不达标后触发了撤域全库二次召回），`result.score_kind` 为 `rerank` 或 `dense`（精排降级）。
 
-检索与模型能力均在本项目内实现并通过 `tests/test_import_isolation.py` 隔离外层代码：LLM 使用 `provider/transport.py` 的 OpenAI 兼容传输（OpenRouter，`robot_key`）；embedding 使用 `common/embedding.py`（默认本地 Ollama `bge-m3`）；精排使用 `retrieval/reranker.py`（`BAAI/bge-reranker-v2-m3`，模型不可用时降级）；dense 使用 `chromadb` 本地持久化目录；sparse 使用本地 BM25 缓存。
+检索与模型能力均在本项目内实现并通过 `tests/test_import_isolation.py` 隔离外层代码：LLM 使用 `provider/transport.py` 的 OpenAI 兼容传输（OpenRouter，`robot_key`）；embedding 使用 `common/embedding.py`（默认本地 Ollama `bge-m3`）；精排使用 `retrieval/reranker.py`（`BAAI/bge-reranker-v2-m3`，模型不可用时降级，加载失败后按冷却时间重试）；dense 使用 `chromadb` 本地持久化目录；sparse 使用本地 BM25 缓存。dense/sparse 单路检索异常时保留另一路结果并标记 `dense_degraded/sparse_degraded`，双路都失败才返回 `tool_error`。
 
 ## 运行 workflow
 

@@ -12,10 +12,12 @@ import os
 import subprocess
 import threading
 import time
+import uuid
 
 from common.config import PROJECT_ROOT, get_config, resolve_path
 from common.logging import get_logger
 from retrieval import ingest as _ingest
+from retrieval.lock import IngestLockTimeout, ingest_lock
 
 logger = get_logger("retrieval.hot_ingest")
 
@@ -77,8 +79,18 @@ def load_snapshot() -> dict:
 def save_snapshot(snapshot: dict) -> None:
     path = _snapshot_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(snapshot, f, ensure_ascii=False, indent=2)
+    tmp = "%s.%s.%s.tmp" % (path, os.getpid(), uuid.uuid4().hex[:8])
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(snapshot, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def invalidate_snapshot() -> None:
@@ -346,60 +358,69 @@ def run_once(data_dir: str | None = None) -> bool:
         logger.info("[HotIngest] another ingest in progress, skip this cycle")
         return False
     try:
-        old = load_snapshot()
-        new = scan_files(data_dir)
-        added, changed, removed = diff_snapshot(old, new)
-
-        counts = chunks_by_file([os.path.basename(rel) for rel in new])
-        for rel in files_missing_from_index(new, counts):
-            if rel not in added and rel not in changed:
-                logger.warning(
-                    "[HotIngest] 索引里没有该文件的 chunk，按 changed 重入：%s", rel)
-                changed[rel] = new[rel]
-
-        if not (added or changed or removed):
-            if not new and not os.path.isfile(_snapshot_path()):
-                logger.warning(
-                    "[HotIngest] snapshot invalidated with empty dir, invalidate indexes")
-                invalidate_runtime_caches()
-                save_snapshot(new)
-            logger.info("[HotIngest] No changes detected")
+        try:
+            with ingest_lock(timeout=0):
+                return _run_once_locked(data_dir)
+        except IngestLockTimeout:
+            logger.info("[HotIngest] another process ingest in progress, skip this cycle")
             return False
-
-        logger.info("[HotIngest] added=%d changed=%d removed=%d",
-                    len(added), len(changed), len(removed))
-        for kind, rels in (("added", list(added)),
-                           ("changed", list(changed)),
-                           ("removed", list(removed))):
-            for rel in rels:
-                if kind == "removed":
-                    logger.info(
-                        "[HotIngest] 变更明细：removed %s | 已从目录消失，按记录删其 chunk",
-                        rel)
-                else:
-                    logger.info("[HotIngest] 变更明细：%s %s | %s", kind, rel,
-                                change_detail(os.path.join(data_dir, rel)))
-
-        results = apply_changes(data_dir, added, changed, removed)
-        invalidate_runtime_caches()
-
-        failed = set(results.get("failed") or [])
-        if failed:
-            logger.warning("[HotIngest] 本轮有 %d 个文件未同步，快照不推进：%s",
-                           len(failed), sorted(failed))
-        snapshot = {k: v for k, v in new.items() if k not in failed}
-        # 删除失败的文件保留旧条目，下轮还能被 diff 捕捉到并重试删除。
-        for rel in failed:
-            if rel in old and rel not in new:
-                snapshot[rel] = old[rel]
-        save_snapshot(snapshot)
-
-        synced = {rel: sha for rel, sha in new.items() if rel not in failed}
-        counts = chunks_by_file([os.path.basename(rel) for rel in synced])
-        append_kb_metadata(kb_file_list(synced, counts))
-        return True
     finally:
         _INGEST_LOCK.release()
+
+
+def _run_once_locked(data_dir: str) -> bool:
+    old = load_snapshot()
+    new = scan_files(data_dir)
+    added, changed, removed = diff_snapshot(old, new)
+
+    counts = chunks_by_file([os.path.basename(rel) for rel in new])
+    for rel in files_missing_from_index(new, counts):
+        if rel not in added and rel not in changed:
+            logger.warning(
+                "[HotIngest] 索引里没有该文件的 chunk，按 changed 重入：%s", rel)
+            changed[rel] = new[rel]
+
+    if not (added or changed or removed):
+        if not new and not os.path.isfile(_snapshot_path()):
+            logger.warning(
+                "[HotIngest] snapshot invalidated with empty dir, invalidate indexes")
+            invalidate_runtime_caches()
+            save_snapshot(new)
+        logger.info("[HotIngest] No changes detected")
+        return False
+
+    logger.info("[HotIngest] added=%d changed=%d removed=%d",
+                len(added), len(changed), len(removed))
+    for kind, rels in (("added", list(added)),
+                       ("changed", list(changed)),
+                       ("removed", list(removed))):
+        for rel in rels:
+            if kind == "removed":
+                logger.info(
+                    "[HotIngest] 变更明细：removed %s | 已从目录消失，按记录删其 chunk",
+                    rel)
+            else:
+                logger.info("[HotIngest] 变更明细：%s %s | %s", kind, rel,
+                            change_detail(os.path.join(data_dir, rel)))
+
+    results = apply_changes(data_dir, added, changed, removed)
+    invalidate_runtime_caches()
+
+    failed = set(results.get("failed") or [])
+    if failed:
+        logger.warning("[HotIngest] 本轮有 %d 个文件未同步，快照不推进：%s",
+                       len(failed), sorted(failed))
+    snapshot = {k: v for k, v in new.items() if k not in failed}
+    # 删除失败的文件保留旧条目，下轮还能被 diff 捕捉到并重试删除。
+    for rel in failed:
+        if rel in old and rel not in new:
+            snapshot[rel] = old[rel]
+    save_snapshot(snapshot)
+
+    synced = {rel: sha for rel, sha in new.items() if rel not in failed}
+    counts = chunks_by_file([os.path.basename(rel) for rel in synced])
+    append_kb_metadata(kb_file_list(synced, counts))
+    return True
 
 
 def hot_ingest_loop(data_dir: str | None = None,

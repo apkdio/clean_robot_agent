@@ -25,9 +25,15 @@ FIND_MODELS_TAG_ALIASES = {
     "自动集尘": "auto_dust",
 }
 
+FIND_MODELS_FILTER_KEYS = (
+    "budget_min", "budget_max", "publish_start", "publish_end",
+    "publish_range", "model", "series", "params", "scope", "tags",
+)
+
 FIND_MODELS_ARGS_SCHEMA = {
     "type": "object",
     "minProperties": 1,
+    "additionalProperties": False,
     "properties": {
         "budget_min": {"type": ["number", "null"]},
         "budget_max": {"type": ["number", "null"]},
@@ -40,6 +46,7 @@ FIND_MODELS_ARGS_SCHEMA = {
             "type": "array",
             "items": {
                 "type": "object",
+                "additionalProperties": False,
                 "required": ["key", "op", "value"],
                 "properties": {
                     "key": {"type": "string", "minLength": 1},

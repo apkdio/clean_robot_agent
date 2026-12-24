@@ -83,11 +83,14 @@ def _resolve_city(raw: str, points: list[dict]) -> tuple[str | None, str | None,
         district = _match_district(text, points, city)
         return city, district, "", ""
 
-    # 用户可能说「上海浦东」「北京朝阳」这类城市 + 区县
-    for stem, real_city in sorted(city_stems.items(), key=lambda kv: len(kv[0]), reverse=True):
-        if stem and stem in text:
-            district = _match_district(text, points, real_city)
-            return real_city, district, "", ""
+    # 用户可能说「上海浦东」「北京朝阳」这类城市 + 区县；路名（如南京西路）
+    # 视为地点而不是城市子串，避免被误判成「南京」。
+    has_road = any(marker in text for marker in ("路", "街", "大道", "巷", "弄", "广场"))
+    if not has_road:
+        for stem, real_city in sorted(city_stems.items(), key=lambda kv: len(kv[0]), reverse=True):
+            if stem and stem in text:
+                district = _match_district(text, points, real_city)
+                return real_city, district, "", ""
 
     # 只说了区县或省份：收集可能的城市
     districts = []
@@ -157,7 +160,13 @@ def execute_service_point(ctx, args: dict | None = None):
     """executor 自己校验 args 并查询服务网点。"""
     data = args if isinstance(args, dict) else {}
     raw_city = str(data.get("city") or "").strip()
-    points = _load_points()
+    try:
+        points = _load_points()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[ServicePoint] data load failed: %s", exc)
+        return OpError(code="service_point_data_invalid",
+                       message="服务网点数据读取失败，请检查数据文件～",
+                       retryable=False)
     if not points:
         return OpError(code="service_point_data_missing",
                        message="暂时没有查询到服务网点数据，请稍后再试～",

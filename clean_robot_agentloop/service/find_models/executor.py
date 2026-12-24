@@ -11,7 +11,7 @@ from common.config import resolve_path
 from common.logging import get_logger
 from ops.base import OpError, OpReply
 from context import store as session_store
-from .schema import FIND_MODELS_TAG_LABELS
+from .schema import FIND_MODELS_FILTER_KEYS, FIND_MODELS_TAG_LABELS
 from .validator import validate_find_models
 
 logger = get_logger("service.find_models")
@@ -75,11 +75,22 @@ def _first_number(value: Any) -> float | None:
         return None
 
 
+def _valid_ymd(num: int | None) -> int | None:
+    if not isinstance(num, int) or isinstance(num, bool):
+        return None
+    year, month, day = num // 10000, (num // 100) % 100, num % 100
+    try:
+        datetime(year, month, day)
+    except ValueError:
+        return None
+    return num
+
+
 def _parse_publish_date(value: Any) -> int | None:
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
-        return value if 10000101 <= value <= 99991231 else None
+        return _valid_ymd(value)
     digits = re.sub(r"\D", "", str(value or ""))
     if len(digits) != 8:
         return None
@@ -87,7 +98,7 @@ def _parse_publish_date(value: Any) -> int | None:
         num = int(digits)
     except ValueError:
         return None
-    return num if 10000101 <= num <= 99991231 else None
+    return _valid_ymd(num)
 
 
 def _parse_publish_range(raw: str) -> tuple[int, int] | None:
@@ -116,9 +127,9 @@ def _parse_publish_range(raw: str) -> tuple[int, int] | None:
     )
     if match:
         parts = [int(x) for x in match.groups()]
-        lo = parts[0] * 10000 + parts[1] * 100 + parts[2]
-        hi = parts[3] * 10000 + parts[4] * 100 + parts[5]
-        return (lo, hi) if lo <= hi else None
+        lo = _valid_ymd(parts[0] * 10000 + parts[1] * 100 + parts[2])
+        hi = _valid_ymd(parts[3] * 10000 + parts[4] * 100 + parts[5])
+        return (lo, hi) if lo is not None and hi is not None and lo <= hi else None
     today = datetime.now().date()
     relative_days = {
         "最近半年": 183, "近半年": 183, "半年内": 183,
@@ -136,9 +147,10 @@ def _parse_publish_range(raw: str) -> tuple[int, int] | None:
         text,
     )
     if match:
-        lo = int(match.group(1)) * 10000 + int(match.group(2)) * 100 + int(match.group(3))
-        hi = int(match.group(4)) * 10000 + int(match.group(5)) * 100 + int(match.group(6))
-        return (lo, hi) if lo <= hi else None
+        parts = [int(x) for x in match.groups()]
+        lo = _valid_ymd(parts[0] * 10000 + parts[1] * 100 + parts[2])
+        hi = _valid_ymd(parts[3] * 10000 + parts[4] * 100 + parts[5])
+        return (lo, hi) if lo is not None and hi is not None and lo <= hi else None
     return None
 
 
@@ -158,7 +170,10 @@ def _previous_models(ctx) -> list[dict]:
     if not assistant_text:
         return []
     compact = re.sub(r"\s+", "", assistant_text)
-    models = _load_models()
+    try:
+        models = _load_models()
+    except Exception:  # noqa: BLE001
+        return []
     found = []
     for model in sorted(models, key=lambda m: len(m.get("name") or ""),
                         reverse=True):
@@ -342,18 +357,25 @@ def execute_find_models(ctx, args: dict | None = None):
                        message=message or "find_models 参数不合法",
                        retryable=retryable)
     normalized = dict(check.normalized_args or {})
-    effective_keys = [k for k, v in normalized.items()
-                      if v not in (None, "", [])]
+    effective_keys = [k for k in FIND_MODELS_FILTER_KEYS
+                      if normalized.get(k) not in (None, "", [])]
     if not effective_keys:
         return OpError(code="invalid_args",
                        message="find_models 至少需要一个有效筛选条件，例如预算、系列、特点或型号～",
                        retryable=True)
 
-    models = _load_models()
+    try:
+        models = _load_models()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[FindModels] catalog load failed: %s", exc)
+        return OpError(code="find_models_data_invalid",
+                       message="型号目录数据读取失败，请检查数据文件～",
+                       retryable=False)
     if not models:
         return OpError(code="find_models_data_missing",
                        message="暂时没有可用的型号目录数据，请稍后再试～",
                        retryable=False)
+    catalog = list(models)
 
     prev_models = []
     if normalized.get("scope"):
@@ -467,7 +489,7 @@ def execute_find_models(ctx, args: dict | None = None):
     sort_by = normalized.get("sort_by")
     order = normalized.get("order") or "desc"
     if sort_by:
-        known = (_known_param_key(models, sort_by)
+        known = (_known_param_key(catalog, sort_by)
                  or str(sort_by) in ("price", "publish_date", "发布日期", "价格", "参考价")
                  or str(sort_by) in _PARAM_KEY_ALIASES)
         if not known:

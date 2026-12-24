@@ -1,6 +1,8 @@
 """Cross-Encoder 精排；模型/阈值/降级语义迁移自外层 gateway/reranker.py。"""
 from __future__ import annotations
 
+import threading
+import time
 from typing import Dict, List, Tuple
 
 from common.config import get_config
@@ -9,9 +11,11 @@ from common.logging import get_logger
 logger = get_logger("retrieval.reranker")
 
 _DEFAULT_MODEL = "BAAI/bge-reranker-v2-m3"
+_DEFAULT_RETRY_SECONDS = 300.0
 _model = None
 _tokenizer = None
-_load_failed = False
+_load_failed_at = 0.0
+_model_lock = threading.Lock()
 
 
 def _rerank_cfg() -> dict:
@@ -22,36 +26,45 @@ def _rerank_cfg() -> dict:
 
 
 def _ensure_model() -> bool:
-    global _model, _tokenizer, _load_failed
+    global _model, _tokenizer, _load_failed_at
     if _model is not None:
         return True
-    if _load_failed:
+    cfg = _rerank_cfg()
+    retry_seconds = float(cfg.get("retry_interval_seconds",
+                                  _DEFAULT_RETRY_SECONDS))
+    if _load_failed_at and time.monotonic() - _load_failed_at < retry_seconds:
         return False
-    model_name = _rerank_cfg().get("model", _DEFAULT_MODEL)
-    try:
-        from transformers import AutoModelForSequenceClassification, AutoTokenizer
+    with _model_lock:
+        if _model is not None:
+            return True
+        if _load_failed_at and time.monotonic() - _load_failed_at < retry_seconds:
+            return False
+        model_name = cfg.get("model", _DEFAULT_MODEL)
+        try:
+            from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
-        tokenizer = model = None
-        for local_only in (True, False):
-            try:
-                tokenizer = AutoTokenizer.from_pretrained(model_name, local_files_only=local_only)
-                model = AutoModelForSequenceClassification.from_pretrained(
-                    model_name, local_files_only=local_only
-                )
-                break
-            except Exception as exc:  # noqa: BLE001
-                if local_only:
-                    logger.info("[Rerank] not in local cache, try downloading: %s",
-                                str(exc)[:120])
-                    continue
-                raise
-        _tokenizer, _model = tokenizer, model
-        _model.eval()
-        return True
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("[Rerank] model unavailable, fall back to RRF order: %s", exc)
-        _load_failed = True
-        return False
+            tokenizer = model = None
+            for local_only in (True, False):
+                try:
+                    tokenizer = AutoTokenizer.from_pretrained(model_name, local_files_only=local_only)
+                    model = AutoModelForSequenceClassification.from_pretrained(
+                        model_name, local_files_only=local_only
+                    )
+                    break
+                except Exception as exc:  # noqa: BLE001
+                    if local_only:
+                        logger.info("[Rerank] not in local cache, try downloading: %s",
+                                    str(exc)[:120])
+                        continue
+                    raise
+            _tokenizer, _model = tokenizer, model
+            _model.eval()
+            _load_failed_at = 0.0
+            return True
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[Rerank] model unavailable, fall back to RRF order: %s", exc)
+            _load_failed_at = time.monotonic()
+            return False
 
 
 def _score_batch(query: str, texts: List[str]) -> List[float]:
