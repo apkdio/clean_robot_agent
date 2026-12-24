@@ -209,11 +209,48 @@ class ContextBuilderTests(unittest.TestCase):
             _spec("ops_loop"), history=[])
         content = phase.messages[-1]["content"]
         self.assertIn("已选工具：knowledge_search", content)
-        self.assertIn("当前轮次：1/1", content)
+        self.assertNotIn("当前轮次：1/1", content)
+        self.assertIn("当前轮次见最新消息末尾的 [轮次进度]", content)
         self.assertIn("工具通过输出 args 调用", content)
         self.assertIn("尚未获得工具结果时不要声称已查询或未查到", content)
         self.assertNotIn("剩余检索次数：0/0", content)
         self.assertNotIn("可用工具：无", content)
+
+    def test_history_truncation_repairs_tool_pairs(self):
+        turn = _turn("现在价格")
+        history = [
+            {"role": "user", "content": "旧问题"},
+            {"role": "assistant", "content": "",
+             "tool_calls": [{"id": "call_1", "type": "function",
+                             "function": {"name": "search", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "call_1", "name": "search",
+             "content": "工具结果"},
+            {"role": "user", "content": "最近一句"},
+        ]
+        builder = ContextBuilder(ContextBudget(max_history_msgs=2,
+                                              max_history_tokens=1000,
+                                              max_context_tokens=4000))
+        phase = builder.build(turn, LoopContext(session_id="s1"),
+                              _spec(), history=history)
+        self.assertEqual([m["role"] for m in phase.messages], ["user", "user"])
+        self.assertNotIn("call_1", str(phase.messages))
+
+        intact = ContextBuilder(ContextBudget(max_history_msgs=4,
+                                             max_history_tokens=1000,
+                                             max_context_tokens=4000))
+        phase2 = intact.build(turn, LoopContext(session_id="s1"),
+                              _spec(), history=history)
+        self.assertEqual([m["role"] for m in phase2.messages],
+                         ["user", "assistant", "tool", "user", "user"])
+
+    def test_over_budget_clips_system_and_user(self):
+        builder = ContextBuilder(ContextBudget(max_history_msgs=0,
+                                              max_history_tokens=0,
+                                              max_context_tokens=80))
+        phase = builder.build(_turn(), LoopContext(session_id="s1"),
+                              _spec(), history=[])
+        self.assertTrue(phase.summary["truncated"])
+        self.assertLessEqual(phase.summary["est_tokens"], 80)
 
     def test_history_source_and_concurrency_isolation(self):
         class Source:

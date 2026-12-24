@@ -2,10 +2,13 @@ import unittest
 
 from common.prompts import placeholders, render_text
 from service import (
+    SERVICE_MANIFEST,
     ToolContractError,
+    bootstrap_services,
     get_service_spec,
     get_service_tool,
     render_tool_menu,
+    validate_service_registry,
     validate_service_tools,
 )
 from service.tool_template import ToolField, ToolTemplate
@@ -74,6 +77,27 @@ class ToolTemplateTests(unittest.TestCase):
         self.assertIn("常规产品使用", menu)
         self.assertIn("- service_point：", menu)
         self.assertNotIn("find_models", menu)
+
+    def test_service_manifest_bootstrap_and_consistency_check(self):
+        from ops import get_executor
+        from validation import get_validator
+
+        bootstrap_services()
+        names = {"knowledge_search", "find_models", "service_point"}
+        self.assertEqual(set(SERVICE_MANIFEST), names)
+        for name, entry in SERVICE_MANIFEST.items():
+            self.assertIs(get_executor(name), entry.executor)
+            self.assertIs(get_validator(name), entry.validator)
+            spec = get_service_spec(name)
+            self.assertIs(spec["executor"], entry.executor)
+            self.assertIs(spec["validator"], entry.validator)
+        validate_service_registry(["knowledge_search", "find_models", "service_point"])
+        with self.assertRaises(ToolContractError):
+            validate_service_registry(["knowledge_search"])
+        with self.assertRaises(ToolContractError):
+            validate_service_registry([
+                "knowledge_search", "find_models", "service_point", "extra",
+            ])
 
 
 class PromptTemplateTests(unittest.TestCase):

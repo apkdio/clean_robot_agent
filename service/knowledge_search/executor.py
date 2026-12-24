@@ -1,13 +1,14 @@
 """knowledge_search executor：校验 args，调用混合检索 search 接口并返回 observation。"""
 from __future__ import annotations
 
-import json
-from typing import Any
-
 from common.logging import get_logger
 from common.word_dict import DOMAIN_FILES
-from ops.base import OpError, OpReply, register
-from retrieval.service import SearchKnowledgeResult, search_knowledge
+from ops.base import OpError, OpReply
+from retrieval.service import (
+    SearchKnowledgeResult,
+    format_search_observation,
+    search_knowledge,
+)
 from trace import store as trace_store
 
 logger = get_logger("service.knowledge_search")
@@ -29,29 +30,6 @@ def _validate_args(args: dict) -> tuple[str, str | None] | OpError:
             retryable=True,
         )
     return query, domain or None
-
-
-def _format_observation(result: SearchKnowledgeResult) -> str:
-    payload = {
-        "ok": bool(result.ok),
-        "step": result.step,
-        "query": result.query,
-        "domain": result.domain,
-        "full_kb": bool(result.full_kb),
-        "score_kind": result.score_kind,
-        "rerank_degraded": bool(result.rerank_degraded),
-        "degraded": bool(result.degraded),
-        "n_candidates": result.n_candidates,
-        "n_kept": result.n_kept,
-        "dropped_reasons": result.dropped_reasons,
-        "usable": [
-            {"cid": item.get("cid"), "file": item.get("file"),
-             "score": item.get("score"), "text": item.get("text")}
-            for item in (result.evidence or [])[:8]
-        ],
-        "error": result.error,
-    }
-    return json.dumps(payload, ensure_ascii=False, default=str)
 
 
 def _merge_evidence(ctx, evidence: list[dict]) -> list[dict]:
@@ -155,7 +133,7 @@ def execute_knowledge_search(ctx, args: dict | None = None, *, search_fn=None):
         result.step, result.query, result.domain or "-", len(evidence),
         bool(result.full_kb), result.ok)
     return OpReply(
-        text=_format_observation(result),
+        text=format_search_observation(result),
         behavior="retrieve_answer",
         behavior_detail={
             "kind": "knowledge_search",
@@ -164,6 +142,3 @@ def execute_knowledge_search(ctx, args: dict | None = None, *, search_fn=None):
         },
         trace=trace,
     )
-
-
-register("knowledge_search", execute_knowledge_search, stage="knowledge_search")

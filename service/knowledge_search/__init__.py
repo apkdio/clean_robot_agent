@@ -12,8 +12,12 @@ def load_prompt() -> str:
     return TOOL.render()
 
 
-# 导入 executor 触发 knowledge_search 注册到 ops 注册表。
-from .executor import execute_knowledge_search  # noqa: E402,F401
+def __getattr__(name):
+    if name == "execute_knowledge_search":
+        from .executor import execute_knowledge_search
+        return execute_knowledge_search
+    raise AttributeError(name)
+
 
 __all__ = [
     "ARGS_SCHEMA",

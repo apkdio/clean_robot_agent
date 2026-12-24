@@ -9,7 +9,7 @@ from typing import Any
 
 from common.config import resolve_path
 from common.logging import get_logger
-from ops.base import OpError, OpReply, register
+from ops.base import OpError, OpReply
 from context import store as session_store
 from .schema import FIND_MODELS_TAG_LABELS
 from .validator import validate_find_models
@@ -516,6 +516,3 @@ def execute_find_models(ctx, args: dict | None = None):
         },
         trace=trace,
     )
-
-
-register("find_models", execute_find_models, stage="find_models")

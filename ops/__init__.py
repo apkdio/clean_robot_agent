@@ -1,4 +1,4 @@
-"""Ops 执行层：各业务模块在此注册 executor，由 ops_dispatch Stage 统一分派。"""
+"""Ops 执行层：executor 注册表，由 OpsLoopStage 统一分派。"""
 from ops.base import (
     EXECUTORS,
     ExecutorRegistry,
@@ -11,7 +11,7 @@ from ops.base import (
     registered_ops,
 )
 
-# 后续业务 executor 模块在此 import，触发 register 注册（与 validation/、SOP 一致）。
+# 服务 executor 由 service.bootstrap_services() 显式注册，不依赖包 import 副作用。
 
 __all__ = [
     "EXECUTORS",

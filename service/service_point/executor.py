@@ -9,7 +9,7 @@ from typing import Any
 
 from common.config import resolve_path
 from common.logging import get_logger
-from ops.base import OpError, OpReply, register
+from ops.base import OpError, OpReply
 
 logger = get_logger("service.service_point")
 
@@ -189,6 +189,3 @@ def execute_service_point(ctx, args: dict | None = None):
         behavior_detail={"kind": "service_point", **trace},
         trace=trace,
     )
-
-
-register("service_point", execute_service_point, stage="service_point")

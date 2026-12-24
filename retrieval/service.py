@@ -111,21 +111,38 @@ def search_knowledge(query: str, domain: str | None = None, *,
     )
 
 
-def format_search_observation(result: SearchKnowledgeResult) -> str:
-    payload = {
-        "ok": result.ok,
-        "full_kb": result.full_kb,
+def search_observation_payload(result: SearchKnowledgeResult, *,
+                               max_items: int = 8) -> dict:
+    """知识检索 observation 的唯一字段定义；executor 与 search 工具共用。"""
+    usable = []
+    for item in (result.evidence or [])[:max(0, int(max_items))]:
+        usable.append({
+            "cid": item.get("cid"),
+            "file": item.get("file"),
+            "score": item.get("score"),
+            "text": item.get("text"),
+        })
+    return {
+        "ok": bool(result.ok),
+        "step": result.step,
+        "query": result.query,
+        "domain": result.domain,
+        "full_kb": bool(result.full_kb),
         "score_kind": result.score_kind,
-        "rerank_degraded": result.rerank_degraded,
+        "rerank_degraded": bool(result.rerank_degraded),
+        "degraded": bool(result.degraded),
+        "n_candidates": result.n_candidates,
+        "n_kept": result.n_kept,
+        "usable": usable,
         "dropped_reasons": result.dropped_reasons,
-        "usable": [
-            {"cid": item["cid"], "file": item.get("file"),
-             "score": item.get("score"), "text": item.get("text")}
-            for item in result.evidence
-        ],
         "error": result.error,
     }
-    return json.dumps(payload, ensure_ascii=False, default=str)
+
+
+def format_search_observation(result: SearchKnowledgeResult, *,
+                              max_items: int = 8) -> str:
+    return json.dumps(search_observation_payload(result, max_items=max_items),
+                      ensure_ascii=False, default=str)
 
 
 def build_search_tool_spec(*, retriever=None, question: str = "",
