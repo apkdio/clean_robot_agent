@@ -1,9 +1,5 @@
-"""find_models 服务：维护本服务的 args schema 与 prompt。"""
+"""find_models 服务：ToolTemplate 声明、validator 与 executor。"""
 from __future__ import annotations
-
-from pathlib import Path
-
-from common.prompts import load_prompt_file
 
 from .schema import (
     FIND_MODELS_ARGS_SCHEMA,
@@ -13,14 +9,15 @@ from .schema import (
     FIND_MODELS_TAG_ALIASES,
     FIND_MODELS_TAG_LABELS,
 )
+from .tool import FindModelsTool
 from .validator import validate_find_models
 
-PROMPT_PATH = Path(__file__).with_name("prompt.md")
-ARGS_SCHEMA = FIND_MODELS_ARGS_SCHEMA
+TOOL = FindModelsTool
+ARGS_SCHEMA = TOOL.args_schema
 
 
 def load_prompt() -> str:
-    return load_prompt_file(PROMPT_PATH)
+    return TOOL.render()
 
 
 # 导入 executor 触发 find_models 注册到 ops 注册表。
@@ -34,7 +31,8 @@ __all__ = [
     "FIND_MODELS_SCOPES",
     "FIND_MODELS_TAG_ALIASES",
     "FIND_MODELS_TAG_LABELS",
-    "PROMPT_PATH",
+    "TOOL",
+    "FindModelsTool",
     "execute_find_models",
     "load_prompt",
     "validate_find_models",

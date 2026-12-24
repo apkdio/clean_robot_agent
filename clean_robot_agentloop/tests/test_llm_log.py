@@ -44,9 +44,14 @@ class LLMRawLogTests(unittest.TestCase):
         self.assertEqual(row["session_id"], "log-sid")
         self.assertEqual(row["turn_index"], 3)
         self.assertEqual(row["stage"], "ops_loop")
-        self.assertEqual(row["request"]["messages"][-1],
-                         {"role": "user", "content": "ping"})
+        last = row["request"]["messages"][-1]
+        self.assertEqual(last,
+                         {"role": "user", "loop_stage": "ops_loop",
+                          "content": "ping"})
+        self.assertEqual(list(last.keys()), ["role", "loop_stage", "content"])
         self.assertEqual(row["request"]["messages"][0]["role"], "system")
+        self.assertEqual(row["request"]["messages"][0]["loop_stage"],
+                         "ops_loop")
         self.assertEqual(row["request"]["params"]["max_tokens"], 2048)
         self.assertEqual(row["response"]["text"],
                          '{"answer":"ok","args":null}')

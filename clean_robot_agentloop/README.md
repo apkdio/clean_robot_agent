@@ -72,7 +72,7 @@ result = search_knowledge("云顶 X2 价格", domain="model")
 ## 运行 workflow
 
 当前 MVP 的 Stage 链：`inject_guard` → `record_user` → `agent_loop` → `ops_loop` → `generation`。
-主决策 prompt 在 `prompts/main_decision.md`，完整 MainDecision schema 由 `context/decision.py::build_main_decision_schema` 按配置生成（`ops` 只含 `name` 闭集）；prompt 文件统一由 `common/prompts.py::load_prompt/load_prompt_file` 读取（UTF-8 + strip），不引入占位模板渲染，动态上下文由 ContextBuilder 的独立 section 提供；
+主决策 prompt 在 `prompts/main_decision.md`，动态内容用 `$tool_menu`、`$reason_enums` 占位，由 `common/prompts.py` 的 `string.Template` 风格渲染（`$var`/`${var}`，缺参/多余参数报错，空值显式渲染为 `无`）；完整 MainDecision schema 由 `context/decision.py::build_main_decision_schema` 按配置生成（`ops` 只含 `name` 闭集）；Ops Loop 模板在 `prompts/ops_loop.md`，内嵌 `$tool_skill`；各 service 不再手写 `prompt.md`，而是继承 `service/tool_template.py::ToolTemplate`，由 DTO 声明动态生成 Tool prompt；
 主 AgentLoop Stage 只做理解、场景判断和工具选择：由代码完成 JSON/schema 校验、互斥状态机校验（场景 + 工具）和最多 3 次尝试（1 次正常 + 2 次修复），不提取/校验 `args`，也不加载各服务参数 prompt；校验失败时只把 `assistant(上次原文) + user(校验反馈)` 放进 Stage 内存工作消息重试，不写入会话历史。
 `domain=robot` 的 `knowledge_search` / `execute_ops` 都会 Handoff 给 `ops_loop`。AgentLoop 只把选中的工具名写入 `ctx.ops={"name": ...}`，并在 `route.ops` 记录选择来源与 `agent_loop` 校验结果。
 `OpsLoopStage` 按 `ctx.ops.name` 懒加载 `service/<service>/` 的 prompt / args schema，模型返回 `{"answer": str|null, "args": object|null}`：
@@ -82,14 +82,14 @@ result = search_knowledge("云顶 X2 价格", domain="model")
 - `GenerationStage` 不调用 LLM，只应用 `reply_policy` prefix 后按块节流 yield（`Finish(stream=...)`；默认 `chunk_size=4`、`chunk_delay_ms=25`，可通过构造参数调整或设 `chunk_delay_ms=0` 关闭），由 `Workflow.iter_run` 逐块输出、全部消费后落 assistant 会话。trace 记录 `route.ops`（op/args/outcome/next/executor facts）、`ops_loop` 事实块（attempt_log/stop_reason/state/refuse_reason）、`ops_loop.decision` 节点、`route.generation`（source/chars/chunks/prefix_kind）、`generate` 节点和 `stage.generate` span（含 `stream_completed`）。
 主 AgentLoop 与 OpsLoop 的 provider 故障 / aborted / 尝试耗尽 / 非法输出统一返回固定拒答 `REFUSE_REPLY`，不接旧危险词算法兜底；trace 分别写 `agent_loop` / `ops_loop` 的 `refuse_reason`、`route.fallback{kind,reason,stop_reason,attempts}`，通过 `set_outcome("refuse", tag="fallback_refuse")` 落 `branch=refuse`，并在报告里打印 `refuse: reason=...` / `ops_refuse: reason=...`。
 
-原始 LLM 请求/响应单独落盘到 `data/logs/llm_raw.jsonl`（JSONL，可在 `config/agent.yaml -> llm_raw_log` 配置，或用 `AGENTLOOP_LLM_RAW_LOG` 覆盖路径）：每次调用记录 `stage/session_id/turn_index/model/request.messages/request.params/response.text/response.reasoning/response.finish_reason/response.usage/error/ms`，不记录 API Key；mock transport 默认不写。
+原始 LLM 请求/响应单独落盘到 `data/logs/llm_raw.jsonl`（JSONL，可在 `config/agent.yaml -> llm_raw_log` 配置，或用 `AGENTLOOP_LLM_RAW_LOG` 覆盖路径）：每次调用记录 `stage/session_id/turn_index/model/request.messages/request.params/response.text/response.reasoning/response.finish_reason/response.usage/error/ms`，且 `request.messages` 中每条消息在 `role` 后附带 `loop_stage`（`agent_loop` / `ops_loop`）便于区分阶段；不记录 API Key，mock transport 默认不写。
 JSON 解析使用增强版 `parse_json_object`：支持纯 JSON、Markdown 代码块、前后解释文本、多个对象以及对象尾逗号；同时将默认 `max_tokens` 提升到 2048，避免 reasoning 模型把输出预算耗在 reasoning_tokens 上导致 content 为空。
 
 Trace 闭集已按 Loop 版本收敛（见 `trace/schema.py`）：
 - `branch` 是最终出口闭集：`block_inject / safety_alert / chitchat / refuse / clarify / structured / answer`，由 Stage 显式 `set_outcome` 写入；`tag/tags` 只记过程行为，不再反推 branch；
 - OpsLoop 无工具调用、模型直接输出 answer 时按 `clarify` 处理（`tag=ask_clarify`，`detail.kind=direct_answer`）；
 - `ops_loop.state / attempt_log[].status / stop_reason`、`route.ops.outcome` 均在写入时做闭集校验；旧 SOP/ops_dispatch/安全兼容 Stage 与旧 trace 节点已移除。
-各服务的 schema / prompt / 校验函数 / executor 放在 `service/<service>/`（当前已有 `service/find_models/{schema.py,prompt.md,validator.py,executor.py}`、`service/knowledge_search/{schema.py,prompt.md,executor.py}`、`service/service_point/{schema.py,prompt.md,executor.py}`）。全局 `ops/` 注册表当前默认注册了 `service_point`、`find_models`、`knowledge_search` executor；
+各服务的 ToolTemplate 声明 / schema / 校验函数 / executor 放在 `service/<service>/`（当前已有 `service/find_models/{tool.py,schema.py,validator.py,executor.py}`、`service/knowledge_search/{tool.py,schema.py,executor.py}`、`service/service_point/{tool.py,schema.py,executor.py}`）；`ToolTemplate.render()` 前强制校验服务名/使用说明/入参/入参说明/预期返回形式/返回参数解释，无入参或无返回自动写 `Args 传 null` / `返回为 null`。全局 `ops/` 注册表当前默认注册了 `service_point`、`find_models`、`knowledge_search` executor；
 - `find_models` 使用独立型号目录 `data/find_models/models.json`（16 款型号，由知识文档整理），支持预算、发布年份/日期范围、型号、系列、`params` 规格条件、特点标签、相对上一轮 `scope` 和排序/limit，并返回结构化 observation 给模型。
 - `knowledge_search` 封装混合检索 `retrieval.service.search_knowledge`（即 search 接口）：每次模型输出 `{answer:null, args:{query,domain}}` 发起一次检索，executor 用 `ctx.effective_query`（改写后/结合上下文的问题）作为 `question` 基线，返回带 `cid/file/score/text` 的 observation、`full_kb` 和 `score_kind`，并写入 `retrieval.search` 节点和 chunks 旁路；模型根据返回片段判断是否足以支撑原始问题：足够则输出 `answer`，不足则改写 query/domain 再检索（最多 3 轮），仍不足则诚实说明未查到。
 - `find_models` 校验器要求 args 非空（任意非空字段组合都是有效查询场景），且 `order` 与 `limit` 必须成对出现或同时省略；各 executor 都自行校验 args 并把 `OpError` 交给 OpsLoop 回填模型。

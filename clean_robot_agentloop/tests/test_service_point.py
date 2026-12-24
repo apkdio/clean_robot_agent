@@ -49,8 +49,10 @@ class ServicePointExecutorTests(unittest.TestCase):
         self.assertEqual(SERVICE_POINT_ARGS_SCHEMA["required"], ["city"])
         self.assertIn("city", SERVICE_POINT_ARGS_SCHEMA["properties"])
         prompt = load_prompt()
-        self.assertIn("service_point 服务", prompt)
+        self.assertIn("服务名称", prompt)
+        self.assertIn("服务网点查询（service_point）", prompt)
         self.assertIn("city", prompt)
+        self.assertIn("预期返回形式", prompt)
         self.assertIn("service_point", load_service_prompts())
         self.assertIn(prompt, service_prompt_block())
 

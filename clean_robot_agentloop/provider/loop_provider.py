@@ -33,6 +33,26 @@ from provider.validation import validate_schema
 
 logger = get_logger("provider.loop")
 
+def _tag_messages_with_stage(messages: list, stage: str) -> list:
+    """日志用消息副本：在 role 后插入 loop_stage，不影响实际发给模型的消息。"""
+    tagged = []
+    for message in messages or []:
+        if not isinstance(message, dict):
+            tagged.append(message)
+            continue
+        row = {}
+        for key, value in message.items():
+            if key == "loop_stage":
+                continue
+            row[key] = value
+            if key == "role":
+                row["loop_stage"] = stage
+        if "loop_stage" not in row:
+            row["loop_stage"] = stage
+        tagged.append(row)
+    return tagged
+
+
 def _remove_trailing_commas(text: str) -> str:
     """去掉 JSON 中对象/数组末尾的逗号（忽略字符串内部）。"""
     out: list[str] = []
@@ -638,6 +658,7 @@ class LoopProvider:
                           messages: list, params: dict,
                           tools: list | None, response: Any,
                           error: str | None, ms: int) -> None:
+        stage = spec.stage or "unknown"
         write_llm_exchange({
             "session_id": (getattr(loop_context, "session_id", "")
                            if loop_context is not None else ""),
@@ -645,10 +666,10 @@ class LoopProvider:
                            if loop_context is not None else None),
             "loop_id": (getattr(loop_context, "loop_id", "")
                         if loop_context is not None else ""),
-            "stage": spec.stage or "unknown",
+            "stage": stage,
             "model": model,
             "request": {
-                "messages": messages,
+                "messages": _tag_messages_with_stage(messages, stage),
                 "params": params,
                 "tools": tools or [],
             },

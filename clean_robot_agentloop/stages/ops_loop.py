@@ -1,10 +1,10 @@
 """Ops Loop Stage：懒加载选中工具，模型在 {answer, args} 之间循环直到产出答案。"""
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from common.logging import get_logger
+from common.prompts import load_prompt, render_text
 from common.word_dict import REFUSE_REPLY
 from context import store as session_store
 from context.builder import ContextBuilder
@@ -33,24 +33,22 @@ OPS_LOOP_OUTPUT_SCHEMA = {
     },
 }
 
-_BASE_PROMPT = """你是扫地机器人客服的 Ops Loop，主决策已经选定了要执行的工具：{op_name}。
-请根据用户问题、对话历史和工具 observation 决定下一步，只输出一个 JSON 对象：
-- 调用工具：{{"answer": null, "args": {{...}}}}。只需要按工具参数规范填写 args，不要同时生成 answer。
-- 完成或需要追问用户：{{"answer": "给用户的最终回复或追问", "args": null}}。
-- 需要查询或执行工具时先输出 args 调用工具，不要凭历史或先验知识臆测/否定工具结果；尚未获得 observation 时，只有参数不足需要向用户追问才直接输出 answer。
-执行器会自己校验 args；如果校验失败，会返回错误 observation，请据此修正后重试或直接回答用户。
-不要输出工具名（工具已选定），不要输出代码块、解释或思考过程。"""
+DEFAULT_OPS_SYSTEM_PROMPT = """你是扫地机器人客服的 Ops Loop，主决策已经选定了要执行的工具：$op_name。
+请根据用户问题、对话历史、工具参数规范和工具 observation 决定下一步，只输出一个 JSON 对象。
+## 已选工具技能
+$tool_skill
+## 轮次约束
+最多 $max_turns 轮模型输出；最后一轮不要继续调用工具，应直接输出 answer。"""
 
 
-def build_ops_loop_system_prompt(op_name: str, service_prompt: str = "",
-                                 args_schema: dict | None = None) -> str:
-    parts = [_BASE_PROMPT.format(op_name=op_name)]
-    if service_prompt:
-        parts.append("## 工具参数规范\n" + service_prompt.strip())
-    if args_schema:
-        parts.append("## 工具参数 schema\n" + json.dumps(
-            args_schema, ensure_ascii=False, indent=2))
-    return "\n\n".join(parts)
+def build_ops_loop_system_prompt(op_name: str, tool_skill: str,
+                                 max_turns: int) -> str:
+    template = load_prompt("ops_loop", DEFAULT_OPS_SYSTEM_PROMPT)
+    return render_text("ops_loop", template, {
+        "op_name": op_name,
+        "tool_skill": (tool_skill or "").strip(),
+        "max_turns": int(max_turns),
+    })
 
 
 class OpsLoopStage:
@@ -96,8 +94,10 @@ class OpsLoopStage:
     def _run(self, ctx: TurnContext, loop: LoopContext, op_name: str,
              executor) -> StageOutcome:
         service = get_service_spec(op_name) or {}
+        tool = service.get("tool")
+        tool_skill = tool.render() if tool is not None else service.get("prompt") or ""
         system_prompt = build_ops_loop_system_prompt(
-            op_name, service.get("prompt") or "", service.get("args_schema"))
+            op_name, tool_skill, self.max_turns)
         spec = LoopSpec(
             stage="ops_loop",
             system=system_prompt,
@@ -110,6 +110,7 @@ class OpsLoopStage:
             ctx, loop, spec, history_source=self.history_source)
         loop.messages = list(stage_ctx.messages)
         trace_store.set_context(stage_ctx.summary)
+        provider_spec = stage_ctx.provider_spec(spec)
 
         attempt_log: list[dict] = []
         last_model = ""
@@ -124,7 +125,7 @@ class OpsLoopStage:
         for attempt in range(1, self.max_turns + 1):
             loop.budgets["current_turn"] = attempt
             outcome = self.provider.run(
-                spec, loop.messages, loop_context=loop)
+                provider_spec, loop.messages, loop_context=loop)
             raw_text = outcome.text or ""
             if outcome.model:
                 last_model = outcome.model

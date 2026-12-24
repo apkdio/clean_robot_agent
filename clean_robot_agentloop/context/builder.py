@@ -203,16 +203,22 @@ class ContextBuilder:
         system = self._system_contract(spec, state)
 
         def user_content(turn_ctx: TurnContext, loop_ctx: LoopContext) -> str:
-            return "\n\n".join([
+            sections = [
                 "## 当前 query\n" + (
                     "原始 query：%s\neffective_query：%s" % (
                         turn_ctx.raw_query, turn_ctx.effective_query or turn_ctx.raw_query)
                 ),
                 "## 阶段输入\n" + self._stage_input(turn_ctx, spec),
-                "## 工具结果\n" + self._tool_results(loop_ctx, spec, tool_names),
-                "## 预算与停止条件\n" + self._budget_text(
-                    loop_ctx, spec, tool_names, turn_ctx),
-            ])
+            ]
+            # AgentLoop 每次只发一次单轮请求，没有工具/检索预算，预算块只会造成噪声。
+            if spec.stage != "agent_loop":
+                sections.extend([
+                    "## 工具结果\n" + self._tool_results(
+                        loop_ctx, spec, tool_names),
+                    "## 预算与停止条件\n" + self._budget_text(
+                        loop_ctx, spec, tool_names, turn_ctx),
+                ])
+            return "\n\n".join(sections)
 
         content = user_content(turn, loop)
         messages = [dict(item) for item in selected] + [
@@ -263,8 +269,10 @@ class ContextBuilder:
     @staticmethod
     def _system_contract(spec: LoopSpec, state: dict | None = None) -> str:
         base = (spec.system or "").strip() or "你是扫地机器人客服助手。"
+        # spec.schema 是代码生成的受控契约，不能走日志脱敏/深度截断，否则嵌套
+        # 字段的 type/enum/items 会被替换成 null，模型看到损坏的 schema。
         schema_text = ("（无固定 schema）" if not spec.schema else json.dumps(
-            _safe_value(spec.schema), ensure_ascii=False, separators=(",", ":")))
+            spec.schema, ensure_ascii=False, separators=(",", ":")))
         parts = [
             base,
             "## 会话状态\n" + (_safe_json(state) if state else "（无）"),

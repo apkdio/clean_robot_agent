@@ -45,6 +45,23 @@ class ValidationResult:
         return {"ok": self.ok, "state": self.state, "errors": list(self.errors)}
 
 
+REASON_ENUMS = (
+    ("domain", MAIN_DOMAIN_REASONS),
+    ("safety", SAFETY_REASONS),
+    ("rewrite", REWRITE_REASONS),
+    ("ops", OPS_REASONS),
+    ("emotion", EMOTION_REASONS),
+)
+
+
+def render_reason_enums() -> str:
+    """生成主决策 prompt 的 reason 枚举段，唯一来源是 trace/schema 闭集。"""
+    return "\n".join(
+        "  - reason.%s：%s" % (key, " / ".join(values))
+        for key, values in REASON_ENUMS
+    )
+
+
 def _default_allowed_ops() -> tuple[str, ...]:
     configured = get_decision_config().get("allowed_ops")
     if isinstance(configured, (list, tuple)) and configured:

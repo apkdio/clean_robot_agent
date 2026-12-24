@@ -1,6 +1,5 @@
 import unittest
 
-from common.prompts import load_prompt_file
 from service import load_service_prompts, service_prompt_block
 from service.find_models import (
     FIND_MODELS_ARGS_SCHEMA,
@@ -8,7 +7,7 @@ from service.find_models import (
     FIND_MODELS_PARAM_OPS,
     FIND_MODELS_SCOPES,
     FIND_MODELS_TAG_LABELS,
-    PROMPT_PATH,
+    TOOL,
     load_prompt,
 )
 
@@ -29,12 +28,16 @@ class ServiceFindModelsTests(unittest.TestCase):
         self.assertEqual(props["order"]["enum"], list(FIND_MODELS_ORDERS))
 
     def test_service_prompt_loaded_and_composed(self):
+        self.assertEqual(TOOL.validate(), [])
         prompt = load_prompt()
-        self.assertEqual(prompt, load_prompt_file(PROMPT_PATH))
-        self.assertIn("find_models 服务", prompt)
+        self.assertEqual(prompt, TOOL.render())
+        for heading in ("服务名称", "使用说明", "入参", "入参说明",
+                        "预期返回形式", "返回参数解释"):
+            self.assertIn("### " + heading, prompt)
+        self.assertIn("find_models", prompt)
         self.assertIn("budget_max", prompt)
         self.assertIn("scope", prompt)
-        self.assertIn("必须同时出现", prompt)
+        self.assertIn("order 和 limit 必须同时出现或同时省略", prompt)
         prompts = load_service_prompts()
         self.assertIn("find_models", prompts)
         block = service_prompt_block()
