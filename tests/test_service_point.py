@@ -97,10 +97,22 @@ class ServicePointExecutorTests(unittest.TestCase):
         self.assertTrue(unknown.retryable)
         self.assertIn("火星", unknown.message)
 
+        road = execute_service_point(self.ctx, {"city": "北京路"})
+        self.assertIsInstance(road, OpError)
+
         missing = execute_service_point(self.ctx, {})
         self.assertIsInstance(missing, OpError)
         self.assertEqual(missing.code, "missing_city")
         self.assertTrue(missing.retryable)
+
+    def test_corrupt_data_returns_non_retryable_error(self):
+        from unittest import mock
+        with mock.patch("service.service_point.executor._load_points",
+                        side_effect=ValueError("bad json")):
+            result = execute_service_point(self.ctx, {"city": "上海"})
+        self.assertIsInstance(result, OpError)
+        self.assertEqual(result.code, "service_point_data_invalid")
+        self.assertFalse(result.retryable)
 
 
 class ServicePointDispatchTests(unittest.TestCase):

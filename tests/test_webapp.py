@@ -36,6 +36,7 @@ class WebappTests(unittest.TestCase):
 
     def _app(self, **kwargs):
         kwargs.setdefault("provider", build_mock_provider())
+        kwargs.setdefault("hot_ingest", False)
         app = create_app(**kwargs)
         app.config["TESTING"] = True
         return app
@@ -232,6 +233,20 @@ class WebappTests(unittest.TestCase):
         missing = {"session_id": self.sid, "query": "不存在的轮次",
                    "rating": "useful"}
         self.assertEqual(client.post("/api/feedback", json=missing).status_code, 404)
+
+    def test_create_app_hot_ingest_hook_controlled(self):
+        with mock.patch("retrieval.hot_ingest.start_hot_ingest") as start:
+            create_app(provider=build_mock_provider(), hot_ingest=True)
+        start.assert_called_once()
+
+        with mock.patch("retrieval.hot_ingest.start_hot_ingest") as start:
+            create_app(provider=build_mock_provider(), hot_ingest=False)
+        start.assert_not_called()
+
+        with mock.patch.dict(os.environ, {"AGENTLOOP_HOT_INGEST": "0"}), \
+                mock.patch("retrieval.hot_ingest.start_hot_ingest") as start:
+            create_app(provider=build_mock_provider())
+        start.assert_not_called()
 
     def test_stream_retry_rolls_back_previous_turn_and_marks_trace(self):
         from trace import read as trace_read

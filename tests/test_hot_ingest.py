@@ -5,6 +5,7 @@ import unittest
 from unittest import mock
 
 from retrieval import hot_ingest as hi
+from retrieval.lock import IngestLockTimeout, ingest_lock
 
 
 class _FakeCollection:
@@ -20,6 +21,25 @@ class _FakeCollection:
 
 
 class HotIngestTests(unittest.TestCase):
+    def test_ingest_lock_exclusive_and_cleans_up(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "ingest.lock")
+            with ingest_lock(path=path, timeout=1):
+                self.assertTrue(os.path.isfile(path))
+                with self.assertRaises(IngestLockTimeout):
+                    with ingest_lock(path=path, timeout=0):
+                        pass
+            self.assertFalse(os.path.exists(path))
+
+    def test_save_snapshot_atomic_leaves_no_temp_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "snapshot.json")
+            with mock.patch.object(hi, "_snapshot_path", return_value=path):
+                hi.save_snapshot({"a.txt": "sha1"})
+            with open(path, encoding="utf-8") as f:
+                self.assertIn("a.txt", f.read())
+            self.assertEqual(os.listdir(tmp), ["snapshot.json"])
+
     def test_scan_files_and_diff_snapshot(self):
         with tempfile.TemporaryDirectory() as tmp:
             with open(os.path.join(tmp, "a.txt"), "w", encoding="utf-8") as f:

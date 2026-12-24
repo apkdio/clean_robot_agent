@@ -1,6 +1,7 @@
 """混合检索器：双路召回 → RRF → Cross-Encoder → 阈值/二次召回。"""
 from __future__ import annotations
 
+import threading
 import time
 from typing import Dict, List, Tuple
 
@@ -10,6 +11,7 @@ from retrieval.dense_retriever import DenseRetriever, build_hybrid_index
 from retrieval.reranker import rerank
 from retrieval.rrf import reciprocal_rank_fusion
 from retrieval.sparse_retriever import SparseRetriever
+from retrieval.version import current_version
 from trace import store as trace_store
 
 logger = get_logger("retrieval.hybrid")
@@ -39,10 +41,25 @@ class HybridRetriever:
         rerank_on = bool(rerank_cfg.get("enabled", False))
         candidate_top_k = (rerank_cfg.get("candidate_top_k", final_top_k)
                            if rerank_on else final_top_k)
-        dense_results = self.dense.search(query, filter=filter)
+        dense_degraded = sparse_degraded = False
+        try:
+            dense_results = self.dense.search(query, filter=filter)
+        except Exception as exc:  # noqa: BLE001
+            dense_degraded = True
+            dense_results = []
+            logger.warning("[Hybrid] dense failed, fall back to sparse: %s",
+                           type(exc).__name__)
         started = time.perf_counter()
-        sparse_results = self.sparse.search(query, filter=filter)
+        try:
+            sparse_results = self.sparse.search(query, filter=filter)
+        except Exception as exc:  # noqa: BLE001
+            sparse_degraded = True
+            sparse_results = []
+            logger.warning("[Hybrid] sparse failed, fall back to dense: %s",
+                           type(exc).__name__)
         trace_store.add_ms("bm25_score", started)
+        if dense_degraded and sparse_degraded:
+            raise RuntimeError("both dense and sparse retrieval failed")
         fused = reciprocal_rank_fusion(dense_results, sparse_results,
                                        top_k=candidate_top_k)
         started = time.perf_counter()
@@ -53,13 +70,18 @@ class HybridRetriever:
             out, degraded = reranked, False
             score_kind = "rerank"
         else:
-            out = self._drop_without_dense_support(fused, dense_results)
-            out = self._with_dense_scores(out, dense_results)
+            if dense_degraded:
+                out = [(doc, score, dict(meta or {}))
+                       for doc, score, meta in fused]
+            else:
+                out = self._drop_without_dense_support(fused, dense_results)
+                out = self._with_dense_scores(out, dense_results)
             degraded = rerank_on
             score_kind = "dense"
         if facts is not None:
             facts.update(
                 filter=filter, dense=len(dense_results), sparse=len(sparse_results),
+                dense_degraded=dense_degraded, sparse_degraded=sparse_degraded,
                 fused=len(fused), score_kind=score_kind,
                 rerank={"model": rerank_cfg.get("model") if rerank_on else None,
                         "in": len(fused), "out": len(out), "degraded": degraded},
@@ -169,16 +191,24 @@ class HybridRetriever:
 
 
 _default_retriever = None
+_default_retriever_version = None
+_retriever_lock = threading.RLock()
 
 
 def get_hybrid_retriever():
-    global _default_retriever
-    if _default_retriever is None:
-        _default_retriever = HybridRetriever()
-        _default_retriever.ensure_sparse_index()
-    return _default_retriever
+    global _default_retriever, _default_retriever_version
+    version = current_version()
+    with _retriever_lock:
+        if (_default_retriever is None
+                or _default_retriever_version != version):
+            _default_retriever = HybridRetriever()
+            _default_retriever.ensure_sparse_index()
+            _default_retriever_version = version
+        return _default_retriever
 
 
 def reset_hybrid_retriever():
-    global _default_retriever
-    _default_retriever = None
+    global _default_retriever, _default_retriever_version
+    with _retriever_lock:
+        _default_retriever = None
+        _default_retriever_version = None

@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from context import store as session_store
 from context.turn_context import TurnContext
@@ -188,6 +189,41 @@ class FindModelsExecutorTests(unittest.TestCase):
         bad_range = execute_find_models(self.ctx, {"publish_range": "很久以前"})
         self.assertIsInstance(bad_range, OpError)
         self.assertEqual(bad_range.code, "invalid_args")
+
+    def test_unknown_field_rejected_and_budget_alias_cleaned(self):
+        from service.find_models.validator import validate_find_models
+
+        unknown = execute_find_models(self.ctx, {"budget_maxx": 3000})
+        self.assertIsInstance(unknown, OpError)
+        self.assertEqual(unknown.code, "invalid_args")
+
+        checked = validate_find_models({"budget": "3000元", "budget_max": 2500})
+        self.assertTrue(checked.ok)
+        self.assertNotIn("budget", checked.normalized_args)
+        self.assertEqual(checked.normalized_args["budget_max"], 2500)
+
+        zero = execute_find_models(self.ctx, {
+            "budget_max": 1, "sort_by": "price", "order": "asc", "limit": 5,
+        })
+        self.assertIsInstance(zero, OpReply)
+        self.assertEqual(zero.trace["n_models"], 0)
+
+        bad_date = execute_find_models(self.ctx, {"publish_start": 20260231})
+        self.assertIsInstance(bad_date, OpError)
+        self.assertEqual(bad_date.code, "invalid_args")
+
+        bad_range = execute_find_models(self.ctx, {
+            "publish_range": "2026-02-01至2026-02-30"})
+        self.assertIsInstance(bad_range, OpError)
+        self.assertEqual(bad_range.code, "invalid_args")
+
+    def test_corrupt_catalog_returns_non_retryable_error(self):
+        with mock.patch("service.find_models.executor._load_models",
+                        side_effect=ValueError("bad json")):
+            result = execute_find_models(self.ctx, {"budget_max": 3000})
+        self.assertIsInstance(result, OpError)
+        self.assertEqual(result.code, "find_models_data_invalid")
+        self.assertFalse(result.retryable)
 
     def test_scope_relative_to_previous_assistant_message(self):
         session_store.append_message(

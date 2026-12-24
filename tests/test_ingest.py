@@ -117,6 +117,44 @@ class IngestTests(unittest.TestCase):
         self.assertEqual(row["status"], "error")
         self.assertEqual(self.collection.count(), 0)
 
+    def test_ingest_rolls_back_new_chunks_when_old_delete_fails(self):
+        class FlakyCollection:
+            def __init__(self):
+                self.rows = {}
+                self.fail_old_delete = False
+
+            def get(self, where=None, include=None):
+                ids = list(self.rows)
+                return {
+                    "ids": ids,
+                    "metadatas": [self.rows[i] for i in ids],
+                }
+
+            def add(self, ids, embeddings, documents, metadatas):
+                for i, meta in zip(ids, metadatas):
+                    self.rows[i] = meta
+
+            def delete(self, ids=None, where=None):
+                if self.fail_old_delete:
+                    self.fail_old_delete = False
+                    raise RuntimeError("delete old failed")
+                for i in list(ids or []):
+                    self.rows.pop(i, None)
+
+        collection = FlakyCollection()
+        embedder = FakeEmbedder()
+        first = ingest_file(self.path, collection=collection,
+                            embed_client=embedder)
+        self.assertEqual(first["status"], "ok")
+        old_count = len(collection.rows)
+        with open(self.path, "w", encoding="utf-8") as f:
+            f.write("# 型号\n1. 新条目 1999\n")
+        collection.fail_old_delete = True
+        failed = ingest_file(self.path, collection=collection,
+                             embed_client=embedder)
+        self.assertEqual(failed["status"], "error")
+        self.assertEqual(len(collection.rows), old_count)
+
 
 if __name__ == "__main__":
     unittest.main()
