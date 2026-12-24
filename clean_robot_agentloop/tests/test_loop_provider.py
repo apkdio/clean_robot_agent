@@ -76,6 +76,20 @@ class LoopProviderTests(unittest.TestCase):
             '说明\n```json\n{"answer":"fenced", "args":null}\n```\n')
         self.assertEqual(fenced_prose["answer"], "fenced")
 
+    def test_empty_response_and_transport_content_parts(self):
+        outcome = _provider(FakeTransport([""])).run(
+            LoopSpec(stage="agent_loop"), [])
+        self.assertFalse(outcome.ok)
+        self.assertEqual(outcome.error, "empty_response")
+        self.assertTrue(outcome.degraded)
+
+        from provider.transport import _classify_error, _content_text
+        self.assertEqual(_content_text([{"type": "text", "text": "a"},
+                                        {"type": "text", "text": "b"}]), "ab")
+        self.assertEqual(_content_text("x"), "x")
+        self.assertEqual(_classify_error(RuntimeError("429 rate limit")),
+                         "provider_rate_limit")
+
     def test_single_turn_returns_raw_text_without_validation(self):
         transport = FakeTransport(["not json at all"])
         spec = LoopSpec(

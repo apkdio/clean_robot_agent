@@ -1,0 +1,9 @@
+# 向量库配置模板：复制为 config/chroma.yaml 后按需调整。
+persist_dir: data/vector_store
+collection_name: clean_robot_kb
+
+embedding:
+  base_url: http://localhost:11434/v1
+  api_key: ollama
+  model: bge-m3
+  timeout_ms: 30000

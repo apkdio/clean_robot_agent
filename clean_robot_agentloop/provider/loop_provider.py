@@ -242,6 +242,13 @@ class LoopProvider:
             return self._finish(started, spec, model, loop_context,
                                 calls=calls, steps=steps, usage=usage,
                                 ok=False, aborted=True, stop_reason="aborted")
+        if not (resp.text or "").strip():
+            self._call_record(calls, spec, model, status="error",
+                              ms=now_ms(call_started), usage=resp.usage,
+                              loop_context=loop_context, error="empty_response")
+            return self._finish(started, spec, model, loop_context,
+                                calls=calls, steps=steps, usage=usage,
+                                ok=False, error="empty_response", degraded=True)
         self._call_record(calls, spec, model, status="ok",
                           ms=now_ms(call_started), usage=resp.usage,
                           loop_context=loop_context)

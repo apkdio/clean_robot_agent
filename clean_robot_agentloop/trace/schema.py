@@ -59,6 +59,11 @@ AGENT_LOOP_STATES = (
     "knowledge_search", "invalid",
 )
 
+AGENT_LOOP_ATTEMPT_STATUSES = (
+    "ok", "aborted", "invalid_json", "invalid_schema",
+    "invalid_state", "provider_error",
+)
+
 OPS_LOOP_STATES = ("answer", "invalid", "handoff")
 
 OPS_LOOP_ATTEMPT_STATUSES = (
@@ -143,6 +148,7 @@ REASON_SETS = {
     "branch": BRANCHES,
     "behavior_tag": BEHAVIOR_TAGS,
     "agent_loop_state": AGENT_LOOP_STATES,
+    "agent_loop_attempt": AGENT_LOOP_ATTEMPT_STATUSES,
     "ops_loop_state": OPS_LOOP_STATES,
     "ops_loop_attempt": OPS_LOOP_ATTEMPT_STATUSES,
     "ops_loop_stop": OPS_LOOP_STOP_REASONS,

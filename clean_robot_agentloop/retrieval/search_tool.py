@@ -125,7 +125,7 @@ class SearchTool:
                                or first.get("sparse_degraded"))
         degraded = rerank_degraded or dense_degraded or sparse_degraded
         score_kind = str(facts.get("score_kind") or first.get("score_kind")
-                         or ("dense" if degraded else "rerank"))
+                         or "dense")
         twice = facts.get("twice_retrieval") if isinstance(facts.get("twice_retrieval"), dict) else {}
         # full_kb 表示本次检索最终覆盖全库：未限定 domain，或 domain 首轮
         # 不达标后触发了撤域全库二次召回。

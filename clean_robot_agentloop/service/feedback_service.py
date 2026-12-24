@@ -102,7 +102,12 @@ def submit(request: FeedbackRequest) -> FeedbackResult:
         return FeedbackResult("no_turn", message="没找到对应的轮次（可能已超出回看天数）")
 
     marked = sidecar.feedback_of(session_id, ctx.get("date"), ctx.get("turn_index"))
-    sidecar.feedback_turn(ctx, rating=rating, reason=reason[:40], note=note[:200])
+    written = sidecar.feedback_turn(
+        ctx, rating=rating, reason=reason[:40], note=note[:200])
+    if not written:
+        logger.warning("[Feedback] sidecar write failed: session=%s turn=%s/%s",
+                       session_id, ctx.get("date"), ctx.get("turn_index"))
+        return FeedbackResult("error", message="反馈写入失败，请稍后再试")
     logger.info("[Feedback] turn=%s/%s rating=%s reason=%s session=%s%s",
                 ctx.get("date"), ctx.get("turn_index"), rating,
                 reason or "-", session_id, " (revise)" if marked else "")

@@ -33,6 +33,17 @@ class ChunkingTests(unittest.TestCase):
         self.assertIn("- 吸力 6000Pa", docs[0].page_content)
         self.assertEqual(docs[1].metadata["file_name"], "a.txt")
 
+    def test_numbered_entries_keep_preamble_and_split_long_entry(self):
+        text = ("这是前言说明\n## 型号\n1. **云顶 X2**：" + "参数" * 80 + "\n")
+        docs = split_document_text(text, {"file_name": "a.txt"},
+                                   chunk_size=40, chunk_overlap=100)
+        combined = "\n".join(d.page_content for d in docs)
+        self.assertIn("这是前言说明", combined)
+        self.assertTrue(docs)
+        self.assertTrue(all(d.metadata["file_name"] == "a.txt" for d in docs))
+        self.assertGreater(
+            len(split_text("abcdef", chunk_size=4, chunk_overlap=99)), 1)
+
     def test_plain_text_falls_back_to_recursive_split(self):
         self.assertEqual(split_numbered_entries("没有编号条目的普通文本"), [])
         text = "第一段内容。" * 40 + "\n\n" + "第二段内容。" * 40

@@ -1,0 +1,32 @@
+# 检索配置模板：复制为 config/rag.yaml 后按需调整。
+chunk:
+  chunk_size: 600
+  chunk_overlap: 50
+
+retrieval:
+  dense_top_k: 10
+  sparse_top_k: 10
+  final_top_k: 5
+  score_threshold: 0.25
+
+sparse:
+  bm25_k1: 1.5
+  bm25_b: 0.75
+  cache_path: data/cache/bm25_index.pkl
+
+rerank:
+  enabled: true
+  model: BAAI/bge-reranker-v2-m3
+  candidate_top_k: 12
+  score_threshold: 0.2
+  max_length: 512
+  batch_size: 8
+  retry_interval_seconds: 300
+
+data_dir: data/knowledge
+
+hot_ingest:
+  enabled: true
+  interval_seconds: 1800
+  snapshot_path: data/state/ingest_snapshot.json
+  metadata_path: data/state/kb_metadata.jsonl

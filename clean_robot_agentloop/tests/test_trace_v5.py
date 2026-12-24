@@ -138,6 +138,22 @@ class TraceV5Tests(unittest.TestCase):
             trace_store.ops_loop({"state": "answer", "stop_reason": "free"})
         with self.assertRaises(ValueError):
             trace_store.route_ops({"outcome": "free"})
+        with self.assertRaises(ValueError):
+            trace_store.agent_loop({
+                "state": "answer", "attempt_log": [{"status": "free"}],
+            })
+
+    def test_sidecar_event_protects_envelope_and_flattens_facts(self):
+        from trace import sidecar
+        sidecar.event("probe", v=999, ts="fake", session_id="hijack",
+                      event="forged", facts={"domain": "robot", "v": 999})
+        rows = trace_store.events_of(self.sid)
+        row = next(item for item in rows if item.get("event") == "probe")
+        self.assertEqual(row["v"], sidecar.SIDE_VERSION)
+        self.assertNotEqual(row["ts"], "fake")
+        self.assertEqual(row["session_id"], self.sid)
+        self.assertEqual(row["domain"], "robot")
+        self.assertNotEqual(row.get("v"), 999)
 
     def test_reason_and_node_closures(self):
         for group in ("domain", "safety", "rewrite", "ops", "emotion",

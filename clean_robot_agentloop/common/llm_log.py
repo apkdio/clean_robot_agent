@@ -40,7 +40,9 @@ def write_llm_exchange(record: dict, *, transport=None) -> None:
     """追加写入一次原始请求/响应；mock transport 默认不写，除非显式设置 env。"""
     if not is_enabled():
         return
-    if transport is not None and transport.__class__.__name__ == "MockLLMClient":
+    if transport is not None and (
+            bool(getattr(transport, "is_mock", False))
+            or transport.__class__.__name__ == "MockLLMClient"):
         if not os.environ.get("AGENTLOOP_LLM_RAW_LOG"):
             return
     path = raw_log_path()

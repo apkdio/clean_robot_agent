@@ -347,12 +347,6 @@ class OpsLoopStage:
                             logger.info(
                                 "[OpsLoop] op=%s attempt=%d/%d executor replied",
                                 op_name, attempt, self.max_turns)
-                            if attempt >= self.max_turns:
-                                return self._fail(
-                                    ctx, loop, op_name, last_model,
-                                    "max_attempts", "max_attempts",
-                                    ["max_attempts"], attempt_log,
-                                    llm_seq=llm_seq)
                             if raw_text:
                                 loop.messages.append(assistant_message(raw_text))
                             observation = _wrap_untrusted(
@@ -391,11 +385,6 @@ class OpsLoopStage:
                                     "tool_error", "tool_error",
                                     [result.code], attempt_log, llm_seq=llm_seq)
                             had_retryable_error = True
-                            if attempt >= self.max_turns:
-                                return self._fail(
-                                    ctx, loop, op_name, last_model,
-                                    "max_attempts", "tool_error",
-                                    [result.code], attempt_log, llm_seq=llm_seq)
                             if raw_text:
                                 loop.messages.append(assistant_message(raw_text))
                             detail_text = _format_error_details(result.details)

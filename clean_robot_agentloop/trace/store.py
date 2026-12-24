@@ -12,6 +12,7 @@ from common.logging import get_logger
 from trace import facts as fact_utils
 from trace import paths, sidecar
 from trace.schema import (
+    AGENT_LOOP_ATTEMPT_STATUSES,
     AGENT_LOOP_STATES,
     BEHAVIOR_TAGS,
     BRANCHES,
@@ -277,6 +278,10 @@ def agent_loop(data: dict) -> None:
     state = payload.get("state")
     if state is not None and state not in AGENT_LOOP_STATES:
         raise ValueError("未登记的 agent_loop.state：%s" % state)
+    for item in payload.get("attempt_log") or []:
+        status = item.get("status") if isinstance(item, dict) else None
+        if status is not None and status not in AGENT_LOOP_ATTEMPT_STATUSES:
+            raise ValueError("未登记的 agent_loop attempt.status：%s" % status)
     turn["agent_loop"] = fact_utils.trim(payload)
     sidecar.event("agent_loop", **fact_utils.to_facts(payload))
 
@@ -501,26 +506,6 @@ def end_turn(aborted: bool = False, reply: str = "") -> None:
         turn.pop("_day", None)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[Trace] end_turn failed: %s", type(exc).__name__)
-
-
-def step(name: str, **fields) -> None:
-    """兼容入口：按事实块名分发，未知名称只写事件。"""
-    if name == "context":
-        context(**fields)
-    elif name == "understanding":
-        understanding(**fields)
-    elif name == "agent_loop":
-        agent_loop(fields)
-    elif name == "ops_loop":
-        ops_loop(fields)
-    elif name == "answer":
-        answer(**fields)
-    elif name == "ops":
-        route_ops(fields)
-    elif name == "llm_call":
-        llm_call(fields)
-    else:
-        sidecar.event("step", name=name, facts=fact_utils.to_facts(fields))
 
 
 class TraceSink:

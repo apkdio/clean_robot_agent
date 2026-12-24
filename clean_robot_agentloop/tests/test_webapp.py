@@ -62,6 +62,8 @@ class WebappTests(unittest.TestCase):
         self.assertIn("hadError", html)
         self.assertIn("welcome.style.display = 'none'", html)
         self.assertNotIn("welcome.remove()", html)
+        self.assertNotIn('id="typing"', html)
+        self.assertIn("m.role !== 'assistant'", html)
         static = client.get("/static/vendor/marked.min.js")
         self.assertEqual(static.status_code, 200)
         static.close()

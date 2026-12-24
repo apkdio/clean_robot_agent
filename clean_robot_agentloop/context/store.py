@@ -16,6 +16,7 @@ _TS_FORMAT = "%Y%m%d_%H%M"
 _TS_SUFFIX_RE = re.compile(r"_(\d{8}_\d{4})$")
 _lock = threading.RLock()
 _path_cache: dict[tuple[str, str], tuple[str, str]] = {}
+_PATH_CACHE_MAX = 512
 
 
 def _root() -> str:
@@ -34,7 +35,9 @@ def _safe_session_id(session_id: str) -> str:
 
 
 def is_valid_session_id(session_id: str) -> bool:
-    return isinstance(session_id, str) and bool(_SESSION_ID_RE.fullmatch(session_id))
+    if not isinstance(session_id, str) or not _SESSION_ID_RE.fullmatch(session_id):
+        return False
+    return session_id not in (".", "..") and len(session_id) <= 128
 
 
 def ensure_session_id(session_id) -> str:
@@ -135,19 +138,24 @@ def _meta_from_file(path: str) -> str:
 def _paths_for(session_id: str, *, create: bool = False) -> tuple[str | None, str | None]:
     root = os.path.abspath(_root())
     key = (root, str(session_id))
-    cached = _path_cache.get(key)
-    if cached is not None:
-        return cached
-    found = _find_file(session_id)
-    if found is not None:
-        pair = (found, _meta_from_file(found))
-    elif create:
-        created = _new_file(session_id)
-        pair = (created, _meta_from_file(created))
-    else:
-        return None, None
-    _path_cache[key] = pair
-    return pair
+    with _lock:
+        cached = _path_cache.get(key)
+        if cached is not None:
+            if os.path.isfile(cached[0]):
+                return cached
+            _path_cache.pop(key, None)
+        found = _find_file(session_id)
+        if found is not None:
+            pair = (found, _meta_from_file(found))
+        elif create:
+            created = _new_file(session_id)
+            pair = (created, _meta_from_file(created))
+        else:
+            return None, None
+        if len(_path_cache) >= _PATH_CACHE_MAX:
+            _path_cache.pop(next(iter(_path_cache)), None)
+        _path_cache[key] = pair
+        return pair
 
 
 def _file_for(session_id: str, *, create: bool = False) -> str | None:
@@ -175,24 +183,25 @@ def get_meta(session_id: str) -> dict:
 
 
 def update_meta(session_id: str, **fields) -> dict:
-    path = _meta_path_for(session_id, create=True)
-    if not path:
-        return {}
-    data = _load_meta(session_id)
-    data.update(fields)
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, default=str)
-        os.replace(tmp, path)
-    except OSError:
+    with _lock:
+        path = _meta_path_for(session_id, create=True)
+        if not path:
+            return {}
+        data = _load_meta(session_id)
+        data.update(fields)
         try:
-            if os.path.exists(path + ".tmp"):
-                os.remove(path + ".tmp")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, default=str)
+            os.replace(tmp, path)
         except OSError:
-            pass
-    return data
+            try:
+                if os.path.exists(path + ".tmp"):
+                    os.remove(path + ".tmp")
+            except OSError:
+                pass
+        return data
 
 
 def get_session_title(session_id: str) -> str | None:

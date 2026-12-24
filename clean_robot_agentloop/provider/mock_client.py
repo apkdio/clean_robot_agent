@@ -23,6 +23,8 @@ def _extract_query(messages: list[dict] | None) -> str:
 class MockLLMClient:
     """实现 transport.complete 的 mock 会话；每个实例记录自己的调用历史。"""
 
+    is_mock = True
+
     def __init__(self, responses: list[Any] | None = None,
                  responder: Callable[[list, dict], Any] | None = None,
                  model: str = "mock-model",
