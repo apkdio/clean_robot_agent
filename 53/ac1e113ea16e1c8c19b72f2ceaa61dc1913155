@@ -1,0 +1,99 @@
+clean_robot_agentloop/tests/test_webapp.py
+  s_d8da3deee92e99::t_a1754933716aa8 156-201
+  s_d8da3deee92e99::t_f0eb1c7e84478a 5
+  s_d8da3deee92e99::t_2812a66e8ebe29 60-63
+clean_robot_agentloop/provider/loop_provider.py
+  s_d8da3deee92e99::t_5e8664f89f529f 498-501
+  s_d8da3deee92e99::t_8f77c44e4370ec 560-566
+  s_d8da3deee92e99::t_f680766852f4f7 238-244
+  s_d8da3deee92e99::t_6b092ebbc4b40e 293-300,305
+  s_d8da3deee92e99::t_f67dc4a779c27c 364-371
+  s_d8da3deee92e99::t_89ef8b4ea6228a 451
+clean_robot_agentloop/stages/agent_loop.py
+  s_d8da3deee92e99::t_70fb6b35a5aa8d 101,113-114,119,128-136
+  s_d8da3deee92e99::t_f54677a4ff742d 22
+  s_d8da3deee92e99::t_6333da0e62864c 303-318
+clean_robot_agentloop/tests/test_generation.py
+  s_d8da3deee92e99::t_55015e2c110dfa 90-98
+  s_d8da3deee92e99::t_2baad1909f6236 12
+clean_robot_agentloop/service/chat_service.py
+  s_d8da3deee92e99::t_ff076b893db286 211-212
+  s_d8da3deee92e99::t_79629f8bb91e74 6,16,19-20
+  s_d8da3deee92e99::t_69aa9f2ac5c929 61,63,68,76-77,82,90-92,94-96,98-127,129,133-134,136-141
+  s_d8da3deee92e99::t_a854ab08d6a950 259-267
+  s_d8da3deee92e99::t_203100043968c0 189
+clean_robot_agentloop/tests/test_chat_service.py
+  s_d8da3deee92e99::t_1c1739f5f11b93 51,56-59,72-85
+  s_d8da3deee92e99::t_e66b69d2f9955f 86-87
+  s_d8da3deee92e99::t_d20e6c1eed3692 5,8-9
+  s_d8da3deee92e99::t_7d848514b26259 207-223,226-227
+  s_d8da3deee92e99::t_472b8869ac4f2f 224-225
+  s_d8da3deee92e99::t_fe471c0cbe2a19 121-134
+clean_robot_agentloop/webapp/app.py
+  s_d8da3deee92e99::t_e53f95688207fa 26,28
+  s_d8da3deee92e99::t_46bf1a76ad2c07 145-146,151-159,161-163,165-170,172,176,185,187-193,195-213
+clean_robot_agentloop/context/turn_context.py
+  s_d8da3deee92e99::t_ae851ad5f000e9 59-60,64-65,67-68
+  s_d8da3deee92e99::t_4bc4561ddc04b3 5
+clean_robot_agentloop/webapp/templates/index.html
+  s_d8da3deee92e99::t_5dfba4409b326b 520,526-534
+  s_d8da3deee92e99::t_de98985dcf2710 563
+  s_d8da3deee92e99::t_b77b00f6dd8533 384-386,388
+  s_d8da3deee92e99::t_673cbff56cf1a1 456
+  s_d8da3deee92e99::t_bbc753613790f2 478,491
+  s_d8da3deee92e99::t_55aa3a0d7b71b6 437-438
+clean_robot_agentloop/tests/test_loop_provider.py
+  s_d8da3deee92e99::t_1a8cd83be58892 256-278
+clean_robot_agentloop/tests/test_ops_loop.py
+  s_d8da3deee92e99::t_9c8e366bfcaea4 59-79
+  s_d8da3deee92e99::t_9aa421a5329b77 12
+clean_robot_agentloop/stages/runner.py
+  s_d8da3deee92e99::t_4fe5d209b21dd9 100-101,108-110,115-117,148-149,151-155,157-159,166-171,173-177
+  s_d8da3deee92e99::t_e24865f58f5e0a 64-77
+  s_d8da3deee92e99::t_c7c03b5fa0d5e6 9
+clean_robot_agentloop/stages/ops_loop.py
+  s_d8da3deee92e99::t_b7b61f77e72d14 124,128-130,132-133,138-140
+  s_d8da3deee92e99::t_cb6f1e8d801ddc 18
+  s_d8da3deee92e99::t_94b02f4f4ed548 208-210
+  s_d8da3deee92e99::t_ab0918348386ca 204-206
+  s_d8da3deee92e99::t_ef68418cb4b249 510-542
+clean_robot_agentloop/workflow.py
+  s_d8da3deee92e99::t_72e254ecd56d36 70,75,77-78,87-90,109,114,116-117,123-129,143,146,153,157-158,165,169-170
+  s_d8da3deee92e99::t_c4ba6eda34b420 13,26
+  s_d8da3deee92e99::t_71fd79a721b39d 51,57
+clean_robot_agentloop/trace/schema.py
+  s_d8da3deee92e99::t_1e1b8062e844dd 75
+clean_robot_agentloop/tests/test_workflow.py
+  s_d8da3deee92e99::t_debaaaabb87daa 202-219
+clean_robot_agentloop/README.md
+  s_d8da3deee92e99::t_4f667e7d900a41 107
+  s_d8da3deee92e99::t_9a7edf5cb6f26b 131,135
+  s_d8da3deee92e99::t_c6f69d7fb8ba7f 83-84
+clean_robot_agentloop/stages/contracts.py
+  s_d8da3deee92e99::t_76dc5595327268 8-11
+clean_robot_agentloop/stages/generation.py
+  s_d8da3deee92e99::t_ff65c20b337456 23-25
+  s_d8da3deee92e99::t_ac9268de1a3493 53,55,58-59,62-63
+  s_d8da3deee92e99::t_88868e35a676ed 9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "53ac1e113ea16e1c8c19b72f2ceaa61dc1913155",
+  "prompts": {},
+  "humans": {
+    "h_952a84a89de961": {
+      "author": "apkdio <wanqw@trip.com>"
+    }
+  },
+  "sessions": {
+    "s_d8da3deee92e99": {
+      "agent_id": {
+        "tool": "chengxiaobang",
+        "id": "s_aitmef2wkuv6",
+        "model": "DeepSeek-V4.1-Flash"
+      },
+      "human_author": "apkdio <wanqw@trip.com>"
+    }
+  }
+}
