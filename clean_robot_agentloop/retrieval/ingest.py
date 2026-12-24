@@ -17,6 +17,11 @@ logger = get_logger("retrieval.ingest")
 _TEXT_EXTS = (".txt",)
 
 
+def supported_extensions() -> tuple[str, ...]:
+    """当前入库支持的扩展名（热更新扫描复用同一闭集）。"""
+    return _TEXT_EXTS
+
+
 def _sha256(path: str) -> str | None:
     if not os.path.isfile(path):
         return None

@@ -15,8 +15,8 @@ clean_robot_agentloop/
 ├── stages/          # AgentLoop / OpsLoop / Generation Stage，以及 guards/runner/contracts
 ├── validation/      # 各 Stage 注册的 op 参数校验器与 OpValidationHarness
 ├── ops/             # Ops 执行器契约、注册表与业务 executor 模块
-├── service/         # 业务服务目录：各服务维护自己的 schema / prompt / executor（find_models、service_point），OpsLoop 按选中工具懒加载
-├── retrieval/       # 入库、search 工具、filter、hybrid retriever、rerank、search_knowledge
+├── service/         # 业务服务目录：各服务维护自己的 schema / prompt / executor（find_models、knowledge_search、service_point），OpsLoop 按选中工具懒加载
+├── retrieval/       # 入库、热更新、search 工具、filter、hybrid retriever、rerank、search_knowledge
 ├── trace/           # Trace v5 读写、events/chunks 旁路、report
 ├── webapp/          # 独立 Flask/SSE 服务（chat stream/stop、sessions、config、health）
 ├── workflow.py      # 单轮 workflow 入口：trace 开闭 + StageRunner 编排
@@ -48,6 +48,15 @@ py -3.13 -m venv .venv
 同一文件按 sha256 跳过未变更、内容变更时替换旧 chunk。
 BM25 稀疏索引缓存写入当前项目 `data/cache/bm25_index.pkl`，带 Chroma 集合内容指纹（条数 + 正文/metadata 摘要 + BM25 参数）；缓存有效时启动直接加载，指纹变化或文件损坏时自动重建，入库/重置后主动失效。
 
+### 知识库热更新
+
+`retrieval/hot_ingest.py` 周期性扫描 `data/knowledge/` 并增量同步到 Chroma（新增/修改入库、删除按 `file_name` 清理、索引缺块自愈；摄取失败不删旧 chunk 且不推进快照，下轮重试）：
+
+- 随 `python -m webapp.app` / `python webapp/app.py` 启动守护线程，启动时立即扫描一次，之后默认每 30 分钟一次；WSGI 部署需自行调用 `from retrieval.hot_ingest import start_hot_ingest; start_hot_ingest()`；
+- 快照写在 `data/state/ingest_snapshot.json`，每次同步后向 `data/state/kb_metadata.jsonl` 追加一行知识库版本记录（逐文件 sha256 + chunk 数 + 指纹）；
+- 变更后失效 BM25 缓存并重置混合检索器单例，下一轮检索自动重建；
+- 可选在 `config/rag.yaml` 配置 `hot_ingest.enabled`（默认 true）、`hot_ingest.interval_seconds`（默认 1800），以及 `snapshot_path` / `metadata_path` 覆盖路径。
+
 ## 检索接口
 
 ```python
@@ -70,7 +79,7 @@ result = search_knowledge("云顶 X2 价格", domain="model")
 - `args` 为对象且 `answer` 为空时，调用 `ops/` 注册表中对应 executor；executor 自己校验参数并返回 `OpReply` / `OpError` / `NotMine`；
 - 可重试 `OpError` 会把错误作为 observation 回填进 OpsLoop 内存消息，让模型在预算内修正 args 后重试；`OpReply` 的文本作为工具结果回填，模型据 observation 产出最终 answer；若最后一轮仍输出 args、没有余量产出 answer，代码不会执行 executor，直接按 `max_attempts` 固定拒答（attempt_log 记 `last_turn_args`，不会把原始工具 observation 直接当用户答案）；
 - `answer` 非空且 `args` 为空时，写入 `ctx.direct_answer` 并 Handoff 给 `generation`；两者同时存在/同时为空按非法格式反馈重试；
-- `GenerationStage` 不调用 LLM，只应用 `reply_policy` prefix 后用 for 循环按块 yield（`Finish(stream=...)`），由 `Workflow.iter_run` 逐块输出、全部消费后落 assistant 会话。trace 记录 `route.ops`（op/args/outcome/next/executor facts）、`ops_loop` 事实块（attempt_log/stop_reason/state/refuse_reason）、`ops_loop.decision` 节点、`route.generation`（source/chars/chunks/prefix_kind）、`generate` 节点和 `stage.generate` span（含 `stream_completed`）。
+- `GenerationStage` 不调用 LLM，只应用 `reply_policy` prefix 后按块节流 yield（`Finish(stream=...)`；默认 `chunk_size=4`、`chunk_delay_ms=25`，可通过构造参数调整或设 `chunk_delay_ms=0` 关闭），由 `Workflow.iter_run` 逐块输出、全部消费后落 assistant 会话。trace 记录 `route.ops`（op/args/outcome/next/executor facts）、`ops_loop` 事实块（attempt_log/stop_reason/state/refuse_reason）、`ops_loop.decision` 节点、`route.generation`（source/chars/chunks/prefix_kind）、`generate` 节点和 `stage.generate` span（含 `stream_completed`）。
 主 AgentLoop 与 OpsLoop 的 provider 故障 / aborted / 尝试耗尽 / 非法输出统一返回固定拒答 `REFUSE_REPLY`，不接旧危险词算法兜底；trace 分别写 `agent_loop` / `ops_loop` 的 `refuse_reason`、`route.fallback{kind,reason,stop_reason,attempts}`，通过 `set_outcome("refuse", tag="fallback_refuse")` 落 `branch=refuse`，并在报告里打印 `refuse: reason=...` / `ops_refuse: reason=...`。
 
 原始 LLM 请求/响应单独落盘到 `data/logs/llm_raw.jsonl`（JSONL，可在 `config/agent.yaml -> llm_raw_log` 配置，或用 `AGENTLOOP_LLM_RAW_LOG` 覆盖路径）：每次调用记录 `stage/session_id/turn_index/model/request.messages/request.params/response.text/response.reasoning/response.finish_reason/response.usage/error/ms`，不记录 API Key；mock transport 默认不写。
@@ -118,15 +127,15 @@ D:\clean_robot_agent\clean_robot_agentloop\.venv\Scripts\python.exe D:\clean_rob
 
 - 默认端口 `5050`（`PORT` 可覆盖）；默认使用真实 `LoopProvider`（只读取配置指定的 `robot_key`，不存在时不回退到其他 key 变量；支持项目根目录 `.env` 配置，且不覆盖已有环境变量），本地调试可设 `AGENTLOOP_PROVIDER=mock` 使用 mock LLM。
   - `.env` 示例：`robot_key=你的key`（`.env` 已在 `.gitignore` 中忽略）。
-- 前端 `webapp/templates/index.html` 与 `webapp/static/vendor/`（FontAwesome、marked.min.js）从外层项目 1:1 复制；`/` 注入 `feedback_reasons` 后 `render_template`。
+- 前端 `webapp/templates/index.html` 基于外层项目复制改造：移除知识库管理按钮/抽屉及上传、清空、状态相关逻辑，保留聊天、历史会话、停止/重答与反馈条；`webapp/static/vendor/`（FontAwesome、marked.min.js）保留本地依赖；`/` 注入 `feedback_reasons` 后 `render_template`。
 - 已接接口：
-  - `GET /`：原聊天页（含历史会话、知识库抽屉和反馈条样式）；
+  - `GET /`：聊天页（含历史会话抽屉和反馈条）；
   - `GET /api/health`、`GET /api/config`（返回 `mode / mode_label / model / collection_name`）；
   - `POST /api/chat/stream`：JSON `{query, session_id?, retry?}`，SSE 输出 `data: "delta"` / `event: meta` / `data: [DONE]`（停止为 `data: [STOPPED]`，错误为 `event: error`）；会话级锁被占用返回 409 `status=busy`；`retry=true` 且上一轮 user 与当前 query 相同时按外层语义先回滚上一轮再重答；
   - `POST /api/chat/stop`：设置停止标志；
   - `POST /api/feedback`：反馈校验与 Trace feedback sidecar 写入（原因枚举与前端一致）；
   - `GET /api/sessions`、`GET /api/sessions/<sid>/messages`、`DELETE /api/sessions/<sid>`。
-- 暂未接入：`/api/ingest`、`/api/reset`、`/api/stats`（页面保留对应抽屉，不影响对话；后续按需接内层入库）。
+- 暂未接入：`/api/ingest`、`/api/reset`、`/api/stats`（页面入口已移除，知识入库走命令行 `python -m retrieval.ingest`）。
 
 ## Trace 报告
 

@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from context import store as session_store
 from context.turn_context import ReplyPolicy, TurnContext
@@ -61,7 +62,7 @@ class GenerationStageTests(unittest.TestCase):
         ctx.direct_answer = {"text": "您好，这是结果。", "citations": []}
         ctx.reply_policy = ReplyPolicy.emotion("别着急～")
         trace_store.begin_turn(self.sid, "q")
-        outcome = GenerationStage(chunk_size=3)(ctx)
+        outcome = GenerationStage(chunk_size=3, chunk_delay_ms=0)(ctx)
         pieces = list(outcome.stream)
         trace_store.end_turn(reply="".join(pieces))
 
@@ -77,6 +78,14 @@ class GenerationStageTests(unittest.TestCase):
         node = next(n for n in row["path"] if n["node"] == "generate")
         self.assertEqual(node["status"], "ok")
         self.assertEqual(node["out"]["chunks"], 5)
+
+    def test_chunks_are_paced_between_yields(self):
+        stage = GenerationStage(chunk_size=2, chunk_delay_ms=15)
+        with mock.patch("stages.generation.time.sleep") as sleep:
+            pieces = list(stage._iter_chunks("abcdef"))
+        self.assertEqual(pieces, ["ab", "cd", "ef"])
+        self.assertEqual([call.args for call in sleep.call_args_list],
+                         [(0.015,), (0.015,)])
 
     def _ops_loop_responses(self, args, answer):
         return [

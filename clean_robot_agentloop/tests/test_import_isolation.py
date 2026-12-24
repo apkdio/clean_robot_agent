@@ -32,6 +32,7 @@ class ImportIsolationTests(unittest.TestCase):
     def test_local_modules_resolve_inside_project(self):
         names = ("common.config", "common.embedding", "provider", "provider.types",
                  "trace", "retrieval", "retrieval.hybrid_retriever",
+                 "retrieval.hot_ingest",
                  "context", "stages", "validation", "ops", "service",
                  "service.chat_service", "service.find_models",
                  "webapp", "webapp.app")

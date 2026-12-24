@@ -19,9 +19,8 @@
     /* ── Chat panel (left / full-width) ── */
     .chat-panel {
       flex: 1; display: flex; flex-direction: column; min-width: 0;
-      background: #fff; transition: margin-right .3s ease;
+      background: #fff;
     }
-    .chat-panel.drawer-open { margin-right: 0; }
 
     .chat-header {
       padding: 14px 24px; border-bottom: 1px solid #ebeef5;
@@ -33,17 +32,12 @@
       font-size: 11px; background: #ecf5ff; color: #409eff; padding: 2px 8px;
       border-radius: 10px;
     }
-    .chat-header .kb-btn {
+    .chat-header .icon-btn {
       width: 34px; height: 34px; border-radius: 8px; border: 1px solid #dcdfe6;
       background: #fff; cursor: pointer; font-size: 16px; display: flex;
       align-items: center; justify-content: center; transition: .2s;
     }
-    .chat-header .kb-btn:hover { background: #ecf5ff; border-color: #409eff; }
-    .chat-header .kb-btn span { font-size: 11px; margin-left: 4px; }
-    .chat-header .chunk-dot {
-      width: 8px; height: 8px; border-radius: 50%; background: #67c23a;
-      display: inline-block; margin-right: 4px;
-    }
+    .chat-header .icon-btn:hover { background: #ecf5ff; border-color: #409eff; }
 
     .chat-messages {
       flex: 1; overflow-y: auto; padding: 20px 24px;
@@ -197,68 +191,7 @@
       font-size: 11px; color: #909399; margin-top: 5px; display: flex; justify-content: space-between;
     }
 
-    /* Cards inside drawer */
-    .card {
-      background: #fff; border-radius: 10px; padding: 16px;
-      box-shadow: 0 1px 3px rgba(0,0,0,.05);
-    }
-    .dropzone {
-      border: 2px dashed #c0c4cc; border-radius: 8px; padding: 22px 14px;
-      text-align: center; cursor: pointer; transition: .2s;
-    }
-    .dropzone:hover, .dropzone.dragover { border-color: #409eff; background: #ecf5ff; }
-    .dropzone .dz-icon { font-size: 28px; }
-    .dropzone .dz-text { color: #606266; font-size: 13px; }
-    .dropzone .dz-hint { color: #c0c4cc; font-size: 11px; margin-top: 4px; }
-    .dropzone input[type=file] { display: none; }
-
-    .file-list { margin-top: 10px; }
-    .file-item {
-      display: flex; align-items: center; gap: 6px; padding: 6px 8px;
-      border-radius: 6px; background: #f9fafc; margin-bottom: 4px; font-size: 12px;
-    }
-    .file-item .fname { flex: 1; word-break: break-all; }
-    .file-item .fstatus { font-size: 11px; font-weight: 600; white-space: nowrap; }
-    .fstatus.pending  { color: #e6a23c; }
-    .fstatus.ok       { color: #67c23a; }
-    .fstatus.error    { color: #f56c6c; }
-    .fstatus.processing { color: #409eff; }
-    .fdetail { color: #909399; font-size: 11px; margin-top: 2px; }
-
-    .btn {
-      border: none; border-radius: 8px; padding: 7px 16px; font-size: 13px;
-      cursor: pointer; transition: .2s; font-weight: 500;
-    }
-    .btn-primary { background: #409eff; color: #fff; }
-    .btn-primary:hover { background: #66b1ff; }
-    .btn-primary:disabled { background: #a0cfff; cursor: not-allowed; }
-    .btn-danger { background: #f56c6c; color: #fff; }
-    .btn-danger:hover { background: #f89898; }
-    .btn-block { width: 100%; margin-top: 8px; }
-    .actions-row { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
-
-    .stat-row { display: flex; gap: 8px; }
-    .stat-item { flex: 1; background: #f9fafc; border-radius: 8px; padding: 10px; text-align: center; }
-    .stat-item .num { font-size: 22px; font-weight: 700; color: #409eff; }
-    .stat-item .label { font-size: 11px; color: #909399; margin-top: 2px; }
-
-    .log-box {
-      background: #1e1e1e; color: #d4d4d4; border-radius: 8px; padding: 10px;
-      font-family: "Cascadia Code", Consolas, monospace; font-size: 11px;
-      max-height: 220px; overflow-y: auto; line-height: 1.6;
-    }
     .log-line { white-space: pre-wrap; word-break: break-all; }
-    .log-line.ok { color: #67c23a; }
-    .log-line.error { color: #f56c6c; }
-
-    .collapse-toggle {
-      cursor: pointer; display: flex; align-items: center; gap: 4px;
-      font-size: 13px; font-weight: 600; margin-bottom: 0; user-select: none;
-    }
-    .collapse-toggle .arrow { transition: .2s; font-size: 11px; }
-    .collapse-toggle.open .arrow { transform: rotate(90deg); }
-    .collapse-body { margin-top: 10px; }
-    .collapse-body.hidden { display: none; }
   </style>
 </head>
 <body>
@@ -270,11 +203,8 @@
       <span class="logo"><i class="fa-solid fa-robot"></i></span>
       <span class="title">扫地机器人智能助手</span>
       <span class="badge" id="modeBadge">加载中…</span>
-      <button class="kb-btn" id="newChatBtn" title="新建对话"><i class="fa-solid fa-plus"></i></button>
-      <button class="kb-btn" id="sessionToggle" title="历史对话"><i class="fa-solid fa-clock-rotate-left"></i></button>
-      <button class="kb-btn" id="drawerToggle" title="知识库管理">
-        <span class="chunk-dot" id="headerDot" style="background:#e6a23c"></span><i class="fa-solid fa-database"></i>
-      </button>
+      <button class="icon-btn" id="newChatBtn" title="新建对话"><i class="fa-solid fa-plus"></i></button>
+      <button class="icon-btn" id="sessionToggle" title="历史对话"><i class="fa-solid fa-clock-rotate-left"></i></button>
     </div>
 
     <div class="chat-messages" id="chatMessages">
@@ -292,67 +222,6 @@
     <div class="chat-input-area">
       <textarea id="chatInput" rows="1" placeholder="输入你的问题…" onkeydown="handleKey(event)"></textarea>
       <button id="sendBtn" onclick="handleSendBtn()" title="发送">➤</button>
-    </div>
-  </div>
-
-  <!-- ====================  DRAWER: KB Management  ====================  -->
-  <div class="drawer-overlay" id="drawerOverlay" onclick="closeDrawer()"></div>
-  <div class="drawer" id="drawer">
-    <div class="drawer-header">
-      <h3><i class="fa-solid fa-database"></i> 知识库管理</h3>
-      <button class="drawer-close" onclick="closeDrawer()"><i class="fa-solid fa-xmark"></i></button>
-    </div>
-    <div class="drawer-body">
-
-      <!-- Stats -->
-      <div class="card">
-        <div class="collapse-toggle" onclick="toggleSection('statsBody', this)">
-          <span class="arrow">▶</span> 知识库状态
-        </div>
-        <div class="collapse-body" id="statsBody">
-          <div class="stat-row">
-            <div class="stat-item"><div class="num" id="statChunks">—</div><div class="label">向量分块</div></div>
-            <div class="stat-item"><div class="num" id="statCollection">—</div><div class="label">集合名称</div></div>
-          </div>
-          <button class="btn btn-primary btn-block" onclick="refreshStats()">刷新状态</button>
-        </div>
-      </div>
-
-      <!-- Upload -->
-      <div class="card">
-        <div class="collapse-toggle open" onclick="toggleSection('uploadBody', this)">
-          <span class="arrow">▶</span> 上传文档
-        </div>
-        <div class="collapse-body" id="uploadBody">
-          <div class="dropzone" id="dropzone">
-            <div class="dz-icon"><i class="fa-solid fa-file-lines"></i></div>
-            <div class="dz-text">拖拽文件到此处或点击选择</div>
-            <div class="dz-hint">.txt .md .pdf .csv .docx .pptx .xlsx</div>
-            <!-- accept 与后端入库白名单保持一致（rag.yaml supported_exts）：
-                 多列的扩展名后端一律 400，用户选中也是白选 -->
-            <input type="file" id="fileInput" multiple
-                   accept=".txt,.md,.pdf,.csv,.docx,.pptx,.xlsx" />
-          </div>
-          <div class="file-list" id="fileList"></div>
-          <div class="actions-row">
-            <button class="btn btn-primary" id="uploadBtn" disabled>上传</button>
-            <button class="btn btn-danger" id="resetBtn">清空</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Log -->
-      <div class="card" style="flex:1; min-height:0; display:flex; flex-direction:column;">
-        <div class="collapse-toggle" onclick="toggleSection('logBody', this)">
-          <span class="arrow">▶</span> 处理日志
-        </div>
-        <div class="collapse-body" id="logBody" style="flex:1; min-height:0;">
-          <div class="log-box" id="logBox">
-            <div class="log-line">就绪。</div>
-          </div>
-        </div>
-      </div>
-
     </div>
   </div>
 
@@ -386,17 +255,6 @@
   // ── Session ID ──
   // 页面加载时用 UUID 生成一次（刷新即新会话）；切换对话时更新
   let sessionId = genUUID();
-
-  // ── Drawer ──
-  const drawer = document.getElementById('drawer');
-  const overlay = document.getElementById('drawerOverlay');
-  function openDrawer()  { drawer.classList.add('open'); overlay.classList.add('show'); }
-  function closeDrawer() { drawer.classList.remove('open'); overlay.classList.remove('show'); }
-  document.getElementById('drawerToggle').addEventListener('click', () => {
-    drawer.classList.contains('open') ? closeDrawer() : openDrawer();
-  });
-  // ESC to close
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
 
   // ── Sessions ──
   const sessionDrawer = document.getElementById('sessionDrawer');
@@ -538,110 +396,6 @@
       });
     } catch (e) { /* 忽略加载失败 */ }
   }
-
-  // ── Collapsible ──
-  function toggleSection(id, toggle) {
-    const body = document.getElementById(id);
-    const isHidden = body.classList.toggle('hidden');
-    toggle.classList.toggle('open', !isHidden);
-  }
-
-  // ── KB Upload ──
-  const dropzone = document.getElementById('dropzone');
-  const fileInput = document.getElementById('fileInput');
-  const fileList = document.getElementById('fileList');
-  const uploadBtn = document.getElementById('uploadBtn');
-  const resetBtn = document.getElementById('resetBtn');
-  const logBox = document.getElementById('logBox');
-  let pendingFiles = [];
-
-  dropzone.addEventListener('click', () => fileInput.click());
-  dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('dragover'); });
-  dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
-  dropzone.addEventListener('drop', e => {
-    e.preventDefault(); dropzone.classList.remove('dragover');
-    handleFiles(e.dataTransfer.files);
-  });
-  fileInput.addEventListener('change', e => handleFiles(e.target.files));
-
-  function handleFiles(files) {
-    for (const f of files) pendingFiles.push({ file: f, status: 'pending', detail: '' });
-    renderFileList();
-    uploadBtn.disabled = pendingFiles.length === 0;
-    openDrawer();
-  }
-  function renderFileList() {
-    fileList.innerHTML = pendingFiles.map(item => {
-      const f = item.file, s = (f.size/1024).toFixed(1);
-      return `<div class="file-item">
-        <span class="fname">${h(f.name)}</span>
-        <span class="fstatus ${item.status}">${st(item.status)}</span>
-        ${item.detail ? `<div class="fdetail">${h(item.detail)}</div>` : ''}
-      </div>`;
-    }).join('');
-  }
-  function st(s) { return { pending:'待上传', processing:'处理中', ok:'成功', error:'失败' }[s]||s; }
-  function h(s) { const d=document.createElement('div'); d.textContent=s; return d.innerHTML; }
-  function klog(msg, type='info') {
-    const line=document.createElement('div'); line.className='log-line '+type;
-    const t=new Date().toLocaleTimeString(); line.textContent=`[${t}] ${msg}`;
-    logBox.appendChild(line); logBox.scrollTop=logBox.scrollHeight;
-  }
-
-  uploadBtn.addEventListener('click', async () => {
-    uploadBtn.disabled = true; resetBtn.disabled = true;
-    for (const item of pendingFiles) {
-      if (item.status === 'ok') continue;
-      item.status = 'processing'; renderFileList();
-      const fd = new FormData(); fd.append('file', item.file);
-      klog(`上传 ${item.file.name}…`);
-      try {
-        const r = await fetch('/api/ingest', { method:'POST', body:fd });
-        const d = await r.json();
-        if (d.status === 'ok') {
-          item.status='ok'; item.detail=`${d.chunks} chunks · ${d.elapsed}s`;
-          klog(`✅ ${d.file} → ${d.chunks} chunks`, 'ok');
-        } else {
-          item.status='error'; item.detail=d.message||'';
-          klog(`❌ ${item.file.name}: ${d.message}`, 'error');
-        }
-      } catch(err) {
-        item.status='error'; item.detail=String(err);
-        klog(`❌ ${item.file.name}: ${err}`, 'error');
-      }
-      renderFileList();
-    }
-    await loadStats();
-    uploadBtn.disabled = false; resetBtn.disabled = false;
-    pendingFiles = pendingFiles.filter(f => f.status !== 'ok');
-    renderFileList();
-  });
-
-  resetBtn.addEventListener('click', async () => {
-    if (!confirm('确定清空知识库？不可撤销。')) return;
-    klog('清空中…');
-    try {
-      const r = await fetch('/api/reset', { method:'POST' });
-      const d = await r.json();
-      if (!r.ok) { klog(`❌ ${d.message || r.status}`, 'error'); return; }
-      klog(`✅ 已清除 ${d.deleted} chunks`, 'ok');
-      await loadStats();
-    } catch(err) { klog(`❌ ${err}`, 'error'); }
-  });
-
-  async function loadStats() {
-    try {
-      const r = await fetch('/api/stats');
-      const d = await r.json();
-      document.getElementById('statChunks').textContent = d.chunk_count ?? '—';
-      document.getElementById('statCollection').textContent = d.collection_name ?? '—';
-      const color = (d.chunk_count||0) > 0 ? '#67c23a' : '#e6a23c';
-      document.getElementById('statChunks').style.color = color;
-      document.getElementById('headerDot').style.background = color;
-    } catch(err) { klog(`状态获取失败: ${err}`, 'error'); }
-  }
-
-  function refreshStats() { loadStats(); klog('状态已刷新', 'ok'); }
 
   // ── Chat ──
   const chatMessages = document.getElementById('chatMessages');
@@ -939,6 +693,8 @@
     marked.setOptions({ breaks: true, gfm: true });
   }
 
+  function h(s) { const d=document.createElement('div'); d.textContent=s; return d.innerHTML; }
+
   function md(text) {
     if (typeof marked === 'undefined') {
       // 回退：无 marked 时按行转义输出
@@ -967,7 +723,6 @@
   }
 
   // Init
-  loadStats();
   loadConfig();
 
   async function loadConfig() {
