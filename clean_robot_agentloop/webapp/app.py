@@ -23,8 +23,9 @@ from service import chat_service as _chat_service_module
 from service import feedback_service
 from service.chat_service import (
     ChatRequest,
-    acquire_turn_lock,
+    acquire_turn_lock_lease,
     clear_stop,
+    refresh_turn_lock,
     release_turn_lock,
     set_stop,
     stream_turn,
@@ -141,22 +142,38 @@ def create_app(*, provider=None, ask_stream_func=None, mode=None) -> Flask:
         except ValueError as exc:
             return jsonify({"status": "error", "message": str(exc)}), 400
 
-        if not acquire_turn_lock(session_id):
+        lease_token = acquire_turn_lock_lease(session_id)
+        if lease_token is None:
             return jsonify({"status": "busy", "message": "正在回答中，请稍候"}), 409
         clear_stop(session_id)
         logger.info("[Stream] query=%r session=%s", query[:60], session_id)
 
+        cleaned = {"done": False}
+
+        def release_once():
+            if cleaned["done"]:
+                return
+            cleaned["done"] = True
+            release_turn_lock(session_id, token=lease_token)
+            clear_stop(session_id)
+
         def generate():
-            events = stream_turn(
-                chat_request,
-                ask_stream_func=app.config.get("ASK_STREAM_FUNC"),
-                provider=app.config.get("PROVIDER"),
-            )
+            sent_error = False
+            sent_done = False
+            events = None
             try:
+                refresh_turn_lock(session_id, lease_token)
+                events = stream_turn(
+                    chat_request,
+                    ask_stream_func=app.config.get("ASK_STREAM_FUNC"),
+                    provider=app.config.get("PROVIDER"),
+                )
                 for event in events:
+                    refresh_turn_lock(session_id, lease_token)
                     if event.kind == "delta":
                         yield "data: %s\n\n" % json.dumps(event.text, ensure_ascii=False)
                     elif event.kind == "error":
+                        sent_error = True
                         yield "event: error\ndata: %s\n\n" % json.dumps(
                             event.text, ensure_ascii=False)
                     elif event.kind == "stopped":
@@ -165,17 +182,35 @@ def create_app(*, provider=None, ask_stream_func=None, mode=None) -> Flask:
                         yield "event: meta\ndata: %s\n\n" % json.dumps(
                             event.meta, ensure_ascii=False)
                     elif event.kind == "done":
+                        sent_done = True
                         yield "data: [DONE]\n\n"
+            except Exception as exc:  # noqa: BLE001
+                logger.error("[Stream] generator failed: %s", exc)
+                if not sent_error:
+                    yield ("event: error\ndata: %s\n\n"
+                           % json.dumps("生成失败，请重试", ensure_ascii=False))
+                if not sent_done:
+                    yield "data: [DONE]\n\n"
             finally:
-                events.close()
-                release_turn_lock(session_id)
-                clear_stop(session_id)
+                close = getattr(events, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:  # noqa: BLE001
+                        pass
+                release_once()
 
-        return Response(
-            stream_with_context(generate()),
-            mimetype="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-        )
+        try:
+            response = Response(
+                stream_with_context(generate()),
+                mimetype="text/event-stream",
+                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            )
+        except Exception:
+            release_once()
+            raise
+        response.call_on_close(release_once)
+        return response
 
     @app.route("/api/sessions", methods=["GET"])
     def sessions():

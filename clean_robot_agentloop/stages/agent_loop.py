@@ -19,7 +19,7 @@ from provider.loop_provider import LoopProvider, parse_json_object
 from provider.messages import assistant_message, user_message
 from provider.types import LoopContext, LoopOutcome, LoopSpec
 from provider.validation import validate_schema
-from stages.contracts import Continue, Handoff, StageOutcome
+from stages.contracts import Continue, Handoff, StageOutcome, TurnStopped
 from trace import store as trace_store
 
 logger = get_logger("stages.agent_loop")
@@ -98,6 +98,7 @@ class AgentLoopStage:
         loop.messages = list(stage_ctx.messages)
         trace_store.set_context(stage_ctx.summary)
         provider_spec = stage_ctx.provider_spec(self.spec)
+        stop_check = getattr(ctx, "stop_check", None)
 
         accepted_decision: dict | None = None
         accepted_validation: ValidationResult | None = None
@@ -109,12 +110,13 @@ class AgentLoopStage:
 
         for attempt in range(1, self.max_attempts + 1):
             outcome = self.provider.run(
-                provider_spec, loop.messages, loop_context=loop)
+                provider_spec, loop.messages, loop_context=loop,
+                stop_check=stop_check)
             raw_text = outcome.text or ""
             if outcome.model:
                 last_model = outcome.model
 
-            if outcome.aborted:
+            if outcome.aborted or (callable(stop_check) and stop_check()):
                 last_errors = ["aborted"]
                 stop_reason = "aborted"
                 self._record_attempt(loop, attempt, False, last_errors,
@@ -123,7 +125,15 @@ class AgentLoopStage:
                                                last_errors)
                 logger.warning("[AgentLoop] attempt=%d/%d aborted",
                                attempt, self.max_attempts)
-                break
+                ctx.validation = {
+                    "ok": False,
+                    "state": "invalid",
+                    "errors": ["aborted"],
+                }
+                loop.stop_reason = "aborted"
+                loop.aborted = True
+                self._trace_aborted(loop, last_model, self.max_attempts)
+                raise TurnStopped()
 
             if not outcome.ok:
                 code = outcome.error or "provider_error"
@@ -288,6 +298,23 @@ class AgentLoopStage:
         trace_store.node(
             "agent_loop.decision", kind="decision", status="ok",
             out={"state": state, "attempts": len(loop.attempts)})
+
+    @staticmethod
+    def _trace_aborted(loop: LoopContext, model: str, max_attempts: int) -> None:
+        trace_store.agent_loop({
+            "provider": "loop",
+            "model": model,
+            "stage": "agent_loop",
+            "max_attempts": max_attempts,
+            "attempts": len(loop.attempts),
+            "attempt_log": list(loop.attempts),
+            "stop_reason": "aborted",
+            "state": "invalid",
+            "errors": [],
+        })
+        trace_store.node(
+            "agent_loop.decision", kind="decision", status="degraded",
+            out={"state": "aborted", "attempts": len(loop.attempts)})
 
     @staticmethod
     def _refuse_reason(stop_reason: str, last_status: str,

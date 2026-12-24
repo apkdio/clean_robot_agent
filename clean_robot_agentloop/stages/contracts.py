@@ -5,6 +5,10 @@ from dataclasses import dataclass
 from typing import Iterator
 
 
+class TurnStopped(Exception):
+    """用户已请求停止本轮，用于从 Stage/Provider 边界快速退出。"""
+
+
 @dataclass(frozen=True)
 class Handoff:
     target: str

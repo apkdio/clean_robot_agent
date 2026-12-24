@@ -10,6 +10,7 @@ from context.turn_context import TurnContext
 from provider.loop_provider import LoopProvider
 from provider.mock_client import build_mock_provider
 from stages.agent_loop import AgentLoopStage
+from stages.contracts import TurnStopped
 from stages.generation import GenerationStage
 from stages.guards import InjectGuard, RecordUserGuard, _append_message
 from stages.ops_loop import OpsLoopStage
@@ -22,6 +23,7 @@ class WorkflowResult:
     session_id: str
     turn_index: int | None
     text: str
+    aborted: bool = False
 
 
 def default_stages(*, message_sink=None, provider: Any = None,
@@ -46,12 +48,13 @@ class Workflow:
 
     def __init__(self, stages: tuple[StageSpec, ...] | list[StageSpec] | None = None,
                  *, message_sink=None, provider: Any = None,
-                 ops_registry: Any = None):
+                 ops_registry: Any = None, stop_check=None):
         self.message_sink = message_sink if message_sink is not None else session_store
         self.stages = (tuple(stages) if stages is not None
                        else default_stages(message_sink=self.message_sink,
                                            provider=provider,
                                            ops_registry=ops_registry))
+        self.stop_check = stop_check
 
     def _cleanup(self, session_id: str) -> None:
         cleanup = getattr(self.message_sink, "cleanup_interrupted_turn", None)
@@ -64,13 +67,15 @@ class Workflow:
 
     def run(self, session_id: str, query: str, *, turn_index: int | None = None,
             persist_assistant: bool = True,
-            retry: bool = False) -> WorkflowResult:
+            retry: bool = False, stop_check=None) -> WorkflowResult:
         self._cleanup(session_id)
         trace_store.begin_turn(session_id, query, turn_index=turn_index,
                                retry=True if retry else None)
         anchor = trace_store.current_turn()
+        active_stop = stop_check if stop_check is not None else self.stop_check
         ctx = TurnContext.from_query(session_id, query,
-                                     turn_index=anchor.get("turn_index"))
+                                     turn_index=anchor.get("turn_index"),
+                                     stop_check=active_stop)
         pieces: list[str] = []
         aborted = True
         try:
@@ -79,6 +84,10 @@ class Workflow:
                 for piece in stage_iter:
                     if piece:
                         pieces.append(piece)
+            except TurnStopped:
+                return WorkflowResult(session_id=session_id,
+                                      turn_index=ctx.turn_index,
+                                      text="", aborted=True)
             finally:
                 close = getattr(stage_iter, "close", None)
                 if callable(close):
@@ -97,22 +106,27 @@ class Workflow:
 
     def iter_run(self, session_id: str, query: str, *, turn_index: int | None = None,
                  persist_assistant: bool = True,
-                 retry: bool = False) -> Iterator[str]:
+                 retry: bool = False, stop_check=None) -> Iterator[str]:
         self._cleanup(session_id)
         trace_store.begin_turn(session_id, query, turn_index=turn_index,
                                retry=True if retry else None)
         anchor = trace_store.current_turn()
+        active_stop = stop_check if stop_check is not None else self.stop_check
         ctx = TurnContext.from_query(session_id, query,
-                                     turn_index=anchor.get("turn_index"))
+                                     turn_index=anchor.get("turn_index"),
+                                     stop_check=active_stop)
         pieces: list[str] = []
         aborted = True
         stage_iter = None
         try:
             stage_iter = StageRunner(self.stages).iter_run(ctx)
-            for piece in stage_iter:
-                if piece:
-                    pieces.append(piece)
-                    yield piece
+            try:
+                for piece in stage_iter:
+                    if piece:
+                        pieces.append(piece)
+                        yield piece
+            except TurnStopped:
+                return
             if persist_assistant:
                 self._append_assistant(session_id, "".join(pieces))
             aborted = False
@@ -126,32 +140,34 @@ class Workflow:
 
 
 def build_workflow(*, message_sink=None, provider: Any = None,
-                   ops_registry: Any = None) -> Workflow:
+                   ops_registry: Any = None, stop_check=None) -> Workflow:
     return Workflow(default_stages(message_sink=message_sink, provider=provider,
                                    ops_registry=ops_registry),
-                    message_sink=message_sink)
+                    message_sink=message_sink, stop_check=stop_check)
 
 
 def run_turn(session_id: str, query: str, *, message_sink=None,
              provider: Any = None, ops_registry: Any = None,
              turn_index: int | None = None,
              persist_assistant: bool = True,
-             retry: bool = False) -> WorkflowResult:
+             retry: bool = False, stop_check=None) -> WorkflowResult:
     return build_workflow(message_sink=message_sink, provider=provider,
                           ops_registry=ops_registry).run(
         session_id, query, turn_index=turn_index,
-        persist_assistant=persist_assistant, retry=retry)
+        persist_assistant=persist_assistant, retry=retry,
+        stop_check=stop_check)
 
 
 def iter_run_turn(session_id: str, query: str, *, message_sink=None,
                   provider: Any = None, ops_registry: Any = None,
                   turn_index: int | None = None,
                   persist_assistant: bool = True,
-                  retry: bool = False) -> Iterator[str]:
+                  retry: bool = False, stop_check=None) -> Iterator[str]:
     return build_workflow(message_sink=message_sink, provider=provider,
                           ops_registry=ops_registry).iter_run(
         session_id, query, turn_index=turn_index,
-        persist_assistant=persist_assistant, retry=retry)
+        persist_assistant=persist_assistant, retry=retry,
+        stop_check=stop_check)
 
 
 def main(argv=None) -> int:

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 from common.word_dict import EMOTION_PREFIX
 from context.decision import DecisionValidator, ValidationResult, validate_main_decision
@@ -56,12 +56,16 @@ class TurnContext:
     handoff: Any = None
     state_summary: dict = field(default_factory=dict)
     stage_facts: dict = field(default_factory=dict)
+    stop_check: Callable[[], bool] | None = field(
+        default=None, repr=False, compare=False)
 
     @classmethod
     def from_query(cls, session_id: str, query: str,
-                   turn_index: int | None = None) -> "TurnContext":
+                   turn_index: int | None = None, *,
+                   stop_check: Callable[[], bool] | None = None) -> "TurnContext":
         return cls(session_id=session_id, turn_index=turn_index,
-                   raw_query=query or "", effective_query=query or "")
+                   raw_query=query or "", effective_query=query or "",
+                   stop_check=stop_check)
 
     @property
     def query_text(self) -> str:

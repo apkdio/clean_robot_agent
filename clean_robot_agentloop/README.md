@@ -80,7 +80,8 @@ result = search_knowledge("云顶 X2 价格", domain="model")
 - 可重试 `OpError` 会把错误作为 observation 回填进 OpsLoop 内存消息，让模型在预算内修正 args 后重试；`OpReply` 的文本作为工具结果回填，模型据 observation 产出最终 answer；若最后一轮仍输出 args、没有余量产出 answer，代码不会执行 executor，直接按 `max_attempts` 固定拒答（attempt_log 记 `last_turn_args`，不会把原始工具 observation 直接当用户答案）；
 - `answer` 非空且 `args` 为空时，写入 `ctx.direct_answer` 并 Handoff 给 `generation`；两者同时存在/同时为空按非法格式反馈重试；
 - `GenerationStage` 不调用 LLM，只应用 `reply_policy` prefix 后按块节流 yield（`Finish(stream=...)`；默认 `chunk_size=4`、`chunk_delay_ms=25`，可通过构造参数调整或设 `chunk_delay_ms=0` 关闭），由 `Workflow.iter_run` 逐块输出、全部消费后落 assistant 会话。trace 记录 `route.ops`（op/args/outcome/next/executor facts）、`ops_loop` 事实块（attempt_log/stop_reason/state/refuse_reason）、`ops_loop.decision` 节点、`route.generation`（source/chars/chunks/prefix_kind）、`generate` 节点和 `stage.generate` span（含 `stream_completed`）。
-主 AgentLoop 与 OpsLoop 的 provider 故障 / aborted / 尝试耗尽 / 非法输出统一返回固定拒答 `REFUSE_REPLY`，不接旧危险词算法兜底；trace 分别写 `agent_loop` / `ops_loop` 的 `refuse_reason`、`route.fallback{kind,reason,stop_reason,attempts}`，通过 `set_outcome("refuse", tag="fallback_refuse")` 落 `branch=refuse`，并在报告里打印 `refuse: reason=...` / `ops_refuse: reason=...`。
+主 AgentLoop 与 OpsLoop 的 provider 故障 / 尝试耗尽 / 非法输出统一返回固定拒答 `REFUSE_REPLY`，不接旧危险词算法兜底；trace 分别写 `agent_loop` / `ops_loop` 的 `refuse_reason`、`route.fallback{kind,reason,stop_reason,attempts}`，通过 `set_outcome("refuse", tag="fallback_refuse")` 落 `branch=refuse`，并在报告里打印 `refuse: reason=...` / `ops_refuse: reason=...`。
+用户停止通过 `TurnContext.stop_check` 贯通 `chat_service -> workflow.iter_run -> StageRunner/TurnContext -> Stage -> LoopProvider`：在 attempt 前、provider 调用后、executor 前后和 Generation 分块间隔检查；命中后以 `TurnStopped` 退出，不落拒答/assistant，Workflow 收尾写 `aborted=true`，`chat_service` 回滚并输出 `[STOPPED]`。
 
 原始 LLM 请求/响应单独落盘到 `data/logs/llm_raw.jsonl`（JSONL，可在 `config/agent.yaml -> llm_raw_log` 配置，或用 `AGENTLOOP_LLM_RAW_LOG` 覆盖路径）：每次调用记录 `stage/session_id/turn_index/model/request.messages/request.params/response.text/response.reasoning/response.finish_reason/response.usage/error/ms`，且 `request.messages` 中每条消息在 `role` 后附带 `loop_stage`（`agent_loop` / `ops_loop`）便于区分阶段；不记录 API Key，mock transport 默认不写。
 JSON 解析使用增强版 `parse_json_object`：支持纯 JSON、Markdown 代码块、前后解释文本、多个对象以及对象尾逗号；同时将默认 `max_tokens` 提升到 2048，避免 reasoning 模型把输出预算耗在 reasoning_tokens 上导致 content 为空。
@@ -103,7 +104,7 @@ Trace 闭集已按 Loop 版本收敛（见 `trace/schema.py`）：
 ```
 
 Python 入口：`workflow.run_turn(session_id, query)`（流式用 `workflow.iter_run_turn`）。
-最外层会话入口在 `service/chat_service.py`：`ChatRequest(query, session_id, retry=False)` → `stream_turn(...)` 产出 `TurnEvent(delta/error/stopped/meta/done)`；负责会话锁 `acquire_turn_lock/release_turn_lock`、停止标志 `set_stop/clear_stop`、流式 chunk 透传、异常/停止回滚、孤儿 user 清理、assistant 落盘（Workflow 以 `persist_assistant=False` 避免重复写）、首轮标题与 trace meta（branch/anchor）。在无独立标题模型时标题默认取 query 前 20 字。
+最外层会话入口在 `service/chat_service.py`：`ChatRequest(query, session_id, retry=False)` → `stream_turn(...)` 产出 `TurnEvent(delta/error/stopped/meta/done)`；负责会话锁 `acquire_turn_lock_lease/refresh_turn_lock/release_turn_lock`（token 校验 + 租约过期回收）、停止标志 `set_stop/is_stopped/clear_stop`（按 turn 生命周期清理，不设固定 TTL）、流式 chunk 透传、异常/停止回滚（含 `_finish_turn` 异常转 error+done）、孤儿 user 清理、assistant 落盘（Workflow 以 `persist_assistant=False` 避免重复写）、首轮标题与 trace meta（branch/anchor）。在无独立标题模型时标题默认取 query 前 20 字。
 会话 meta（`title / last_models`）与会话文件放在同一日期目录下的 `<session>_<ts>.meta.json`。
 
 会话消息按轮落盘到 `data/context/<YYYYMMDD>/<session_id>_<YYYYMMDD_HHMM>.jsonl`（每行一条 JSON，角色为 `user` / `assistant` / `tool`），meta 文件为同目录 `<session_id>_<YYYYMMDD_HHMM>.meta.json`（title / last_models），
@@ -127,11 +128,11 @@ D:\clean_robot_agent\clean_robot_agentloop\.venv\Scripts\python.exe D:\clean_rob
 
 - 默认端口 `5050`（`PORT` 可覆盖）；默认使用真实 `LoopProvider`（只读取配置指定的 `robot_key`，不存在时不回退到其他 key 变量；支持项目根目录 `.env` 配置，且不覆盖已有环境变量），本地调试可设 `AGENTLOOP_PROVIDER=mock` 使用 mock LLM。
   - `.env` 示例：`robot_key=你的key`（`.env` 已在 `.gitignore` 中忽略）。
-- 前端 `webapp/templates/index.html` 基于外层项目复制改造：移除知识库管理按钮/抽屉及上传、清空、状态相关逻辑，保留聊天、历史会话、停止/重答与反馈条；`webapp/static/vendor/`（FontAwesome、marked.min.js）保留本地依赖；`/` 注入 `feedback_reasons` 后 `render_template`。
+- 前端 `webapp/templates/index.html` 基于外层项目复制改造：移除知识库管理按钮/抽屉及上传、清空、状态相关逻辑，保留聊天、历史会话、停止/重答与反馈条；欢迎区通过 `display` 显隐而不是删除节点；只有收到 `meta` 且正常结束才挂反馈条，错误帧/非 2xx/连接失败恢复重答按钮且不挂反馈条；`webapp/static/vendor/`（FontAwesome、marked.min.js）保留本地依赖；`/` 注入 `feedback_reasons` 后 `render_template`。
 - 已接接口：
   - `GET /`：聊天页（含历史会话抽屉和反馈条）；
   - `GET /api/health`、`GET /api/config`（返回 `mode / mode_label / model / collection_name`）；
-  - `POST /api/chat/stream`：JSON `{query, session_id?, retry?}`，SSE 输出 `data: "delta"` / `event: meta` / `data: [DONE]`（停止为 `data: [STOPPED]`，错误为 `event: error`）；会话级锁被占用返回 409 `status=busy`；`retry=true` 且上一轮 user 与当前 query 相同时按外层语义先回滚上一轮再重答；
+  - `POST /api/chat/stream`：JSON `{query, session_id?, retry?}`，SSE 输出 `data: "delta"` / `event: meta` / `data: [DONE]`（停止为 `data: [STOPPED]`，错误为 `event: error` 后接 `[DONE]`）；会话级锁被占用返回 409 `status=busy`；`retry=true` 且上一轮 user 与当前 query 相同时按外层语义先回滚上一轮再重答；流响应通过 `Response.call_on_close` + 生成器 `finally` 幂等释放锁和停止标志（覆盖生成器未启动/断连/响应构造异常）；
   - `POST /api/chat/stop`：设置停止标志；
   - `POST /api/feedback`：反馈校验与 Trace feedback sidecar 写入（原因枚举与前端一致）；
   - `GET /api/sessions`、`GET /api/sessions/<sid>/messages`、`DELETE /api/sessions/<sid>`。

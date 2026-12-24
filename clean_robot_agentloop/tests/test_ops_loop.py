@@ -9,7 +9,7 @@ from ops import ExecutorRegistry, OpError, OpReply
 from provider.loop_provider import LoopProvider
 from provider.mock_client import MockLLMClient
 from provider.transport import ProviderError
-from stages.contracts import Continue
+from stages.contracts import Continue, TurnStopped
 from stages.ops_loop import OpsLoopStage
 from trace import read, report
 from trace import store as trace_store
@@ -55,6 +55,27 @@ class OpsLoopStageTests(unittest.TestCase):
         ctx = TurnContext.from_query(self.sid, query)
         ctx.ops = {"name": op_name}
         return ctx
+
+    def test_stop_check_aborts_without_provider_call(self):
+        client = MockLLMClient(responses=[_json({
+            "answer": "不应执行", "args": None,
+        })])
+        stage = OpsLoopStage(provider=_provider_from_client(client),
+                             registry=ExecutorRegistry({
+                                 "service_point": lambda ctx, args: OpReply(text="x"),
+                             }))
+        trace_store.begin_turn(self.sid, "上海有售后网点吗")
+        ctx = self._ctx()
+        ctx.stop_check = lambda: True
+        with self.assertRaises(TurnStopped):
+            stage(ctx)
+        trace_store.end_turn(reply="", aborted=True)
+        self.assertEqual(client.calls, [])
+        row = self._latest()
+        self.assertEqual(row["ops_loop"]["stop_reason"], "aborted")
+        self.assertEqual(row["ops_loop"]["state"], "invalid")
+        self.assertEqual(row["ops_loop"]["attempt_log"][0]["status"], "aborted")
+        self.assertTrue(row["aborted"])
 
     def test_lazy_loads_selected_service_prompt_and_schema(self):
         client = MockLLMClient(responses=[_json({

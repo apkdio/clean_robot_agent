@@ -235,6 +235,13 @@ class LoopProvider:
                                 calls=calls, steps=steps, usage=usage,
                                 ok=False, error=code, degraded=True)
         _sum_usage(usage, resp.usage)
+        if stop_check is not None and stop_check():
+            self._call_record(calls, spec, model, status="aborted",
+                              ms=now_ms(call_started), usage=resp.usage,
+                              loop_context=loop_context)
+            return self._finish(started, spec, model, loop_context,
+                                calls=calls, steps=steps, usage=usage,
+                                ok=False, aborted=True, stop_reason="aborted")
         self._call_record(calls, spec, model, status="ok",
                           ms=now_ms(call_started), usage=resp.usage,
                           loop_context=loop_context)
@@ -283,11 +290,19 @@ class LoopProvider:
                                     ok=False, error=code, degraded=True,
                                     stop_reason="tool_error")
             _sum_usage(usage, resp.usage)
+            if stop_check is not None and stop_check():
+                self._call_record(calls, spec, model, status="aborted",
+                                  ms=now_ms(call_started), usage=resp.usage,
+                                  loop_context=loop_context)
+                return self._finish(started, spec, model, loop_context,
+                                    calls=calls, steps=steps, usage=usage,
+                                    ok=False, aborted=True,
+                                    stop_reason="aborted")
             if resp.tool_calls:
                 native = self._execute_native_tool_calls(
                     started, spec, model, resp, messages, tools, steps, calls,
                     usage, loop_context, call_started, max_obs, max_tool_calls,
-                    tool_calls, turn,
+                    tool_calls, turn, stop_check,
                 )
                 if native is not None:
                     return native
@@ -346,6 +361,14 @@ class LoopProvider:
                                         stop_reason="tool_error",
                                         validation={"ok": False, "state": "invalid",
                                                     "errors": arg_errors})
+                if stop_check is not None and stop_check():
+                    self._call_record(calls, spec, model, status="aborted",
+                                      ms=now_ms(call_started), usage=resp.usage,
+                                      loop_context=loop_context)
+                    return self._finish(started, spec, model, loop_context,
+                                        calls=calls, steps=steps, usage=usage,
+                                        ok=False, aborted=True,
+                                        stop_reason="aborted")
                 t0 = time.perf_counter()
                 try:
                     result = tool.handler(args)
@@ -425,7 +448,7 @@ class LoopProvider:
     def _execute_native_tool_calls(self, started, spec, model, resp, messages,
                                    tools, steps, calls, usage, loop_context,
                                    call_started, max_obs, max_tool_calls,
-                                   tool_calls_before, turn):
+                                   tool_calls_before, turn, stop_check=None):
         """处理 OpenAI 原生 tool_calls；返回非 None 表示本轮已终止。"""
         normalized_calls = []
         for index, call in enumerate(resp.tool_calls, 1):
@@ -472,6 +495,10 @@ class LoopProvider:
                     stop_reason="tool_error",
                     validation={"ok": False, "state": "invalid",
                                 "errors": arg_errors})
+            if stop_check is not None and stop_check():
+                return self._finish(
+                    started, spec, model, loop_context, calls=calls, steps=steps,
+                    usage=usage, ok=False, aborted=True, stop_reason="aborted")
             t0 = time.perf_counter()
             try:
                 result = tool.handler(args)
@@ -530,6 +557,13 @@ class LoopProvider:
                                   loop_context=loop_context, error=code)
                 return self._finish(started, spec, model, loop_context, calls=calls,
                                     ok=False, error=code, degraded=True)
+            if stop_check is not None and stop_check():
+                self._call_record(calls, spec, model, status="aborted",
+                                  ms=now_ms(call_started), usage=resp.usage,
+                                  loop_context=loop_context)
+                return self._finish(started, spec, model, loop_context, calls=calls,
+                                    ok=False, aborted=True, stop_reason="aborted",
+                                    usage=usage)
             pieces.append(resp.text or "")
             _sum_usage(usage, resp.usage)
             if on_chunk:

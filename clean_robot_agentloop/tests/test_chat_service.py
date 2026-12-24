@@ -2,8 +2,11 @@ import os
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 from context import store as session_store
+from provider.loop_provider import LoopProvider
+from provider.mock_client import MockLLMClient
 from service import chat_service as cs
 from trace import read
 from trace import store as trace_store
@@ -45,16 +48,15 @@ class ChatServiceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             cs.TurnEvent("meta", meta=None)
 
-    def test_stop_flags_ttl_clear_and_probe(self):
+    def test_stop_flags_clear_and_probe(self):
         cs.clear_stop(self.sid)
         self.assertFalse(cs.is_stopped(self.sid))
         cs.set_stop(self.sid)
         self.assertTrue(cs.is_stopped(self.sid))
-        cs._stop_flags[self.sid] = time.time() - 1
-        self.assertFalse(cs.is_stopped(self.sid))
-        self.assertNotIn(self.sid, cs._stop_flags)
-        probe = cs.make_stop_probe(self.sid, min_interval=0)
-        cs.set_stop(self.sid)
+        # 停止状态不按固定 TTL 过期，由 turn 生命周期显式清理。
+        cs._stop_flags[self.sid] = time.monotonic() - 10**6
+        self.assertTrue(cs.is_stopped(self.sid))
+        probe = cs.make_stop_probe(self.sid)
         self.assertTrue(probe())
         cs.clear_stop(self.sid)
         self.assertFalse(cs.is_stopped(self.sid))
@@ -64,6 +66,23 @@ class ChatServiceTests(unittest.TestCase):
         self.assertTrue(cs.acquire_turn_lock(self.sid))
         self.assertFalse(cs.acquire_turn_lock(self.sid))
         cs.release_turn_lock(self.sid)
+        self.assertTrue(cs.acquire_turn_lock(self.sid))
+        cs.release_turn_lock(self.sid)
+
+    def test_turn_lock_lease_and_token_ownership(self):
+        cs.release_turn_lock(self.sid)
+        token = cs.acquire_turn_lock_lease(self.sid)
+        self.assertIsNotNone(token)
+        self.assertIsNone(cs.acquire_turn_lock_lease(self.sid))
+        cs.release_turn_lock(self.sid, token="wrong-token")
+        self.assertIsNone(cs.acquire_turn_lock_lease(self.sid))
+        cs.release_turn_lock(self.sid, token=token)
+        expired = cs.acquire_turn_lock_lease(self.sid, ttl_seconds=-1)
+        self.assertIsNotNone(expired)
+        new_token = cs.acquire_turn_lock_lease(self.sid)
+        self.assertIsNotNone(new_token)
+        self.assertNotEqual(expired, new_token)
+        cs.release_turn_lock(self.sid, token=new_token)
         self.assertTrue(cs.acquire_turn_lock(self.sid))
         cs.release_turn_lock(self.sid)
 
@@ -98,6 +117,20 @@ class ChatServiceTests(unittest.TestCase):
         self.assertEqual([e.kind for e in events], ["error", "done"])
         self.assertEqual(events[0].text, "生成失败，请重试")
         self.assertEqual(session_store.get_recent(self.sid, n=10), [])
+
+    def test_finish_turn_error_emits_error_done_and_rolls_back(self):
+        def fake_ask(request, **_kwargs):
+            session_store.append_message(request.session_id, "user", request.query)
+            yield "你好"
+
+        with mock.patch.object(cs, "_finish_turn",
+                               side_effect=RuntimeError("finish boom")):
+            events = list(cs.stream_turn(
+                cs.ChatRequest("推荐一款", self.sid), ask_stream_func=fake_ask))
+        self.assertEqual([e.kind for e in events], ["delta", "error", "done"])
+        self.assertEqual(events[1].text, "生成失败，请重试")
+        self.assertEqual(session_store.get_recent(self.sid, n=10), [])
+        self.assertFalse(cs.is_stopped(self.sid))
 
     def test_stop_rolls_back_and_clears_flag(self):
         def fake_ask(request, **_kwargs):
@@ -169,6 +202,27 @@ class ChatServiceTests(unittest.TestCase):
         self.assertEqual(session_store.get_recent(self.sid, n=10), [])
         latest = read.latest_turn(self.sid)
         self.assertTrue(latest["aborted"])
+        self.assertFalse(cs.is_stopped(self.sid))
+
+    def test_stop_during_model_call_aborts_via_stage_provider(self):
+        base = MockLLMClient()
+
+        def responder(messages, kwargs):
+            cs.set_stop(self.sid)
+            return base._default_responder(messages, kwargs)
+
+        transport = MockLLMClient(responder=responder)
+        provider = LoopProvider(transport=transport,
+                                config={"model": "mock-model", "max_turns": 1})
+        events = list(cs.stream_turn(
+            cs.ChatRequest("你好", self.sid), provider=provider))
+        self.assertEqual([e.kind for e in events], ["stopped"])
+        self.assertEqual(len(transport.calls), 1)
+        self.assertEqual(session_store.get_recent(self.sid, n=10), [])
+        latest = read.latest_turn(self.sid)
+        self.assertTrue(latest["aborted"])
+        row = read.read_turn(self.sid, latest["date"], latest["turn_index"])
+        self.assertEqual(row["agent_loop"]["stop_reason"], "aborted")
         self.assertFalse(cs.is_stopped(self.sid))
 
 
