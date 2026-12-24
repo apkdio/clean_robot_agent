@@ -115,10 +115,10 @@ class WorkflowTests(unittest.TestCase):
             yield "C"
 
         def stage(ctx):
-            trace_store.note_behavior("retrieve_answer")
+            trace_store.set_outcome("answer", tag="retrieve_answer")
             return Finish(prefix="A", stream=stream())
 
-        stages = [StageSpec("mock_llm", "stage.mock_llm", stage)]
+        stages = [StageSpec("ops_loop", "stage.ops_loop", stage)]
         pieces = list(Workflow(stages).iter_run("wf-stream", "q"))
         self.assertEqual(pieces, ["A", "B", "C"])
         rows = session_store.get_recent("wf-stream")
@@ -126,7 +126,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(rows[0]["content"], "ABC")
         row = self._latest("wf-stream")
         self.assertFalse(row["aborted"])
-        node = next(n for n in row["path"] if n["node"] == "stage.mock_llm")
+        node = next(n for n in row["path"] if n["node"] == "stage.ops_loop")
         self.assertEqual(node["status"], "hit")
         self.assertTrue(node["out"]["stream_completed"])
         self.assertEqual(row["answer"]["chars"], 3)
@@ -137,7 +137,7 @@ class WorkflowTests(unittest.TestCase):
 
         stages = [StageSpec("record_user", "stage.record_user",
                             RecordUserGuard(session_store)),
-                  StageSpec("mock_llm", "stage.mock_llm", broken)]
+                  StageSpec("ops_loop", "stage.ops_loop", broken)]
         with self.assertRaises(RuntimeError):
             Workflow(stages).run("wf-error", "q")
         self.assertEqual(session_store.get_recent("wf-error"), [])
@@ -155,7 +155,7 @@ class WorkflowTests(unittest.TestCase):
 
         stages = [StageSpec("record_user", "stage.record_user",
                             RecordUserGuard(session_store)),
-                  StageSpec("mock_llm", "stage.mock_llm", broken)]
+                  StageSpec("ops_loop", "stage.ops_loop", broken)]
         with self.assertRaises(RuntimeError):
             Workflow(stages).run("wf-keep", "第二轮")
         after = session_store.get_recent("wf-keep")
@@ -171,7 +171,7 @@ class WorkflowTests(unittest.TestCase):
 
         stages = [StageSpec("record_user", "stage.record_user",
                             RecordUserGuard(session_store)),
-                  StageSpec("mock_llm", "stage.mock_llm", stage)]
+                  StageSpec("ops_loop", "stage.ops_loop", stage)]
         gen = Workflow(stages).iter_run("wf-abort", "中途停止")
         self.assertEqual(next(gen), "first")
         gen.close()
@@ -194,7 +194,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(second.turn_index, 2)
 
     def test_custom_stage_continue_with_prefix(self):
-        stages = [StageSpec("mock_llm", "stage.mock_llm",
+        stages = [StageSpec("ops_loop", "stage.ops_loop",
                             lambda ctx: Continue(prefix="前缀"))]
         result = Workflow(stages).run("wf-prefix", "q")
         self.assertEqual(result.text, "前缀")

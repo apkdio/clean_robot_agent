@@ -65,16 +65,8 @@ def render_turn(turn: dict) -> str:
             lines.append("  #%s %s errors=%s" % (
                 item.get("attempt"), item.get("status"),
                 ",".join(str(e) for e in (item.get("errors") or []))))
-    if turn.get("retrieval_loop"):
-        rl = turn["retrieval_loop"]
-        lines.append("retrieval_loop: search_turns=%s/%s stop=%s usable=%s" % (
-            rl.get("search_turns"), rl.get("max_search_turns"),
-            rl.get("stop_reason"), rl.get("usable_chunks")))
-        for step in rl.get("steps") or []:
-            lines.append("  %s %s %s domain=%s full_kb=%s reason=%s" % (
-                step.get("i"), step.get("action"), step.get("query") or "",
-                step.get("domain") or "-", step.get("full_kb", "-"),
-                step.get("reason")))
+    if turn.get("retrieval"):
+        lines.append("retrieval: %s" % _compact(turn["retrieval"]))
     if turn.get("answer"):
         lines.append("answer: %s" % _compact(turn["answer"]))
     path = turn.get("path") or []

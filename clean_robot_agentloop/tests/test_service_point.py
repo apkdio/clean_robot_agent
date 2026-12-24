@@ -6,7 +6,6 @@ import unittest
 from context import store as session_store
 from context.turn_context import TurnContext
 from ops import OpError, OpReply
-from ops import ExecutorRegistry
 from provider.loop_provider import LoopProvider
 from provider.mock_client import MockLLMClient
 from service import load_service_prompts, service_prompt_block
@@ -15,8 +14,6 @@ from service.service_point import (
     load_prompt,
     execute_service_point,
 )
-from stages.contracts import Continue
-from stages.ops_dispatch import OpsDispatchStage
 from trace import read
 from trace import store as trace_store
 from workflow import run_turn
@@ -121,40 +118,6 @@ class ServicePointDispatchTests(unittest.TestCase):
             else:
                 os.environ[key] = old
         self._tmp.cleanup()
-
-    def test_dispatch_standard_city_reply(self):
-        ctx = TurnContext.from_query("sp-dispatch", "上海有售后网点吗")
-        ctx.ops = {"name": "service_point", "args": {"city": "上海"}}
-        stage = OpsDispatchStage(ExecutorRegistry({
-            "service_point": execute_service_point,
-        }))
-        trace_store.begin_turn("sp-dispatch", "上海有售后网点吗")
-        outcome = stage(ctx)
-        trace_store.end_turn(reply="")
-        self.assertIsInstance(outcome, Continue)
-        self.assertEqual(outcome.handoff.target, "generation")
-        self.assertIn("为您找到上海的 3 个服务网点", ctx.direct_answer["text"])
-        row = read.read_turn("sp-dispatch",
-                             read.latest_turn("sp-dispatch")["date"], 1)
-        self.assertEqual(row["route"]["ops"]["outcome"], "reply")
-        self.assertEqual(row["route"]["ops"]["next"], "generation")
-
-    def test_dispatch_invalid_city_surfaces_error_to_generation(self):
-        ctx = TurnContext.from_query("sp-bad", "火星有网点吗")
-        ctx.ops = {"name": "service_point", "args": {"city": "火星"}}
-        stage = OpsDispatchStage(ExecutorRegistry({
-            "service_point": execute_service_point,
-        }))
-        trace_store.begin_turn("sp-bad", "火星有网点吗")
-        outcome = stage(ctx)
-        trace_store.end_turn(reply="")
-        self.assertIsInstance(outcome, Continue)
-        self.assertIn("火星", ctx.direct_answer["text"])
-        row = read.read_turn("sp-bad",
-                             read.latest_turn("sp-bad")["date"], 1)
-        self.assertEqual(row["route"]["ops"]["outcome"], "error")
-        self.assertEqual(row["route"]["ops"]["code"], "city_not_found")
-        self.assertEqual(row["branch"], "clarify")
 
     def test_workflow_real_registry_standard_and_invalid_city(self):
         cases = (

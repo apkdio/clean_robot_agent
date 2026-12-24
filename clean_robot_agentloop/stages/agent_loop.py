@@ -194,7 +194,7 @@ class AgentLoopStage:
         trace_store.route("fallback", kind="refuse", reason=refuse_reason,
                           stop_reason=stop_reason,
                           attempts=len(loop.attempts))
-        trace_store.note_behavior("fallback_refuse", {
+        trace_store.set_outcome("refuse", tag="fallback_refuse", detail={
             "reason": refuse_reason,
             "stop_reason": stop_reason,
         })
@@ -332,19 +332,19 @@ class AgentLoopStage:
     def _route_accepted(self, ctx: TurnContext, state: str) -> StageOutcome:
         if state == "safety_stop":
             trace_store.route("safety", hit=True, source="llm")
-            trace_store.note_behavior("stop_use_safety")
+            trace_store.set_outcome("safety_alert", tag="stop_use_safety")
             return self._handoff_generation(
                 ctx, SAFETY_STOP_REPLY.format(hotline=AFTERSALES_HOTLINE))
 
         if state == "chitchat":
             answer = ctx.direct_answer if isinstance(ctx.direct_answer, dict) else {}
-            trace_store.note_behavior("chitchat")
+            trace_store.set_outcome("chitchat", tag="chitchat")
             return self._handoff_generation(
                 ctx, str(answer.get("text") or ""),
                 answer.get("citations") if isinstance(answer.get("citations"), list) else [])
 
         if state == "refuse":
-            trace_store.note_behavior("refuse_offtopic")
+            trace_store.set_outcome("refuse", tag="refuse_offtopic")
             return self._handoff_generation(ctx, REFUSE_REPLY)
 
         if state in ("knowledge_search", "execute_ops"):

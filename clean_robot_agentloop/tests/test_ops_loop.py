@@ -77,6 +77,10 @@ class OpsLoopStageTests(unittest.TestCase):
         self.assertEqual(row["ops_loop"]["op"], "service_point")
         self.assertEqual(row["ops_loop"]["attempts"], 1)
         self.assertEqual(row["ops_loop"]["state"], "answer")
+        self.assertEqual(row["branch"], "clarify")
+        self.assertEqual(row["tag"], "ask_clarify")
+        self.assertEqual(row["tags"], ["ask_clarify"])
+        self.assertEqual(row["detail"]["kind"], "direct_answer")
         self.assertIn("ops_loop: op=service_point attempts=1/3 stop=sufficient",
                       report.render_turn(row))
 
@@ -230,6 +234,8 @@ class OpsLoopStageTests(unittest.TestCase):
         row = self._latest()
         self.assertEqual([a["status"] for a in row["ops_loop"]["attempt_log"]],
                          ["invalid_state", "invalid_state", "answer"])
+        self.assertEqual(row["branch"], "clarify")
+        self.assertEqual(row["tag"], "ask_clarify")
         self.assertIn("answer_args_conflict",
                       str(row["ops_loop"]["attempt_log"]))
 

@@ -1,4 +1,4 @@
-"""确定的入口守卫与旧链路前置门适配。"""
+"""确定性的入口守卫：注入拦截与用户消息记录。"""
 from __future__ import annotations
 
 from typing import Any
@@ -7,7 +7,6 @@ from common.logging import get_logger
 from common.word_dict import BLOCK_INJECT_REPLY, INJECT_RE
 from context.turn_context import TurnContext
 from stages.contracts import Continue, Finish, StageOutcome
-from stages.legacy import LegacyGateAdapter, NullLegacyGateAdapter
 from trace import store as trace_store
 
 logger = get_logger("stages.guards")
@@ -27,7 +26,7 @@ def _append_message(message_sink: Any, session_id: str, role: str, content: str,
 
 
 class InjectGuard:
-    """代码注入守卫：命中直接拒绝，不进入模型。"""
+    """代码注入守卫：命中直接返回注入拒答，不进入模型。"""
 
     def __init__(self, message_sink: Any = None, reply: str = BLOCK_INJECT_REPLY):
         self.message_sink = message_sink
@@ -41,7 +40,7 @@ class InjectGuard:
             return Continue()
         _append_message(self.message_sink, ctx.session_id, "user", ctx.raw_query,
                         blocked="inject", trace=trace_store.turn_anchor())
-        trace_store.note_behavior("block_inject")
+        trace_store.set_outcome("block_inject", tag="block_inject")
         logger.warning("[Guard] injection blocked: %s", text[:60])
         return Finish(text=self.reply)
 
@@ -56,36 +55,3 @@ class RecordUserGuard:
         _append_message(self.message_sink, ctx.session_id, "user", ctx.raw_query,
                         trace=trace_store.turn_anchor())
         return Continue(acted=self.message_sink is not None)
-
-
-class PendingClarifyGuard:
-    """待澄清状态前置：具体分派交给旧链路适配器。"""
-
-    def __init__(self, adapter: LegacyGateAdapter | None = None):
-        self.adapter = adapter or NullLegacyGateAdapter()
-
-    def __call__(self, ctx: TurnContext) -> StageOutcome:
-        outcome = self.adapter.pending_clarify(ctx)
-        return outcome if outcome is not None else Continue()
-
-
-class ActiveSopGuard:
-    """活跃 SOP 前置：具体状态机交给旧链路适配器。"""
-
-    def __init__(self, adapter: LegacyGateAdapter | None = None):
-        self.adapter = adapter or NullLegacyGateAdapter()
-
-    def __call__(self, ctx: TurnContext) -> StageOutcome:
-        outcome = self.adapter.active_sop(ctx)
-        return outcome if outcome is not None else Continue()
-
-
-class SopRetryGuard:
-    """重答重开 SOP 前置：具体重开语义交给旧链路适配器。"""
-
-    def __init__(self, adapter: LegacyGateAdapter | None = None):
-        self.adapter = adapter or NullLegacyGateAdapter()
-
-    def __call__(self, ctx: TurnContext) -> StageOutcome:
-        outcome = self.adapter.sop_retry(ctx)
-        return outcome if outcome is not None else Continue()
