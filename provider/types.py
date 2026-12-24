@@ -164,6 +164,7 @@ class LLMResponse:
     model: str = ""
     raw: Any = None
     tool_calls: list = field(default_factory=list)
+    reasoning: str = ""
 
 
 @dataclass

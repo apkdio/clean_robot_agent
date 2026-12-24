@@ -263,8 +263,8 @@ def llm_call(record: dict) -> None:
                "max_turns", "max_search_turns", "search_turns", "tools",
                "stream", "degraded", "error", "usage")
     clean = {k: fact_utils.trim(v) for k, v in (record or {}).items() if k in allowed}
-    if "call" not in clean:
-        clean["call"] = len(turn["llm_calls"]) + 1
+    # 同一轮里各 Stage 的调用统一按顺序编号，避免 agent_loop / ops_loop 都出现 call=1。
+    clean["call"] = len(turn["llm_calls"]) + 1
     turn["llm_calls"].append(clean)
     sidecar.event("llm_call", **{k: v for k, v in clean.items() if k != "usage"})
 

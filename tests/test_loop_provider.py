@@ -65,6 +65,16 @@ class LoopProviderTests(unittest.TestCase):
         obj = parse_json_object('```json\n{"domain":"robot","ops":null}\n```')
         self.assertEqual(obj["domain"], "robot")
         self.assertIsNone(parse_json_object("not json"))
+        self.assertIsNone(parse_json_object(""))
+        prose = parse_json_object(
+            '思考过程 {"draft":1} 最终输出如下： '
+            '{"answer":"ok","args":null} 以上。')
+        self.assertEqual(prose["answer"], "ok")
+        trailing = parse_json_object('{"answer":"ok","args":null,}')
+        self.assertEqual(trailing["answer"], "ok")
+        fenced_prose = parse_json_object(
+            '说明\n```json\n{"answer":"fenced", "args":null}\n```\n')
+        self.assertEqual(fenced_prose["answer"], "fenced")
 
     def test_single_turn_returns_raw_text_without_validation(self):
         transport = FakeTransport(["not json at all"])

@@ -7,7 +7,7 @@ loop:
   api_key_env: robot_key
   model: nvidia/nemotron-3.5-super-vl:free
   temperature: 0.0
-  max_tokens: 1024
+  max_tokens: 2048
   timeout_ms: 30000
   max_turns: 1
   max_search_turns: 3
@@ -17,6 +17,10 @@ loop:
 
 trace:
   dir: data/traces
+
+llm_raw_log:
+  enabled: true
+  path: data/logs/llm_raw.jsonl
 
 context:
   max_history_msgs: 8

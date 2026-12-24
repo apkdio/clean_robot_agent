@@ -145,6 +145,11 @@ class OpsLoopStage:
                 status = "invalid_json"
                 errors = ["invalid_json"]
             else:
+                # 真实模型偶尔省略 {answer,args} 包装，直接输出 args 对象；
+                # 非空裸对象按 args 处理，由 executor 自己校验参数。
+                if ("answer" not in parsed and "args" not in parsed
+                        and parsed):
+                    parsed = {"answer": None, "args": parsed}
                 schema_errors = validate_schema(parsed, self.schema)
                 if schema_errors:
                     status = "invalid_schema"

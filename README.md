@@ -73,6 +73,9 @@ result = search_knowledge("云顶 X2 价格", domain="model")
 - `GenerationStage` 不调用 LLM，只应用 `reply_policy` prefix 后用 for 循环按块 yield（`Finish(stream=...)`），由 `Workflow.iter_run` 逐块输出、全部消费后落 assistant 会话。trace 记录 `route.ops`（op/args/outcome/next/executor facts）、`ops_loop` 事实块（attempt_log/stop_reason/state/refuse_reason）、`ops_loop.decision` 节点、`route.generation`（source/chars/chunks/prefix_kind）、`generate` 节点和 `stage.generate` span（含 `stream_completed`）。
 主 AgentLoop 与 OpsLoop 的 provider 故障 / aborted / 尝试耗尽 / 非法输出统一返回固定拒答 `REFUSE_REPLY`，不接旧危险词算法兜底；trace 分别写 `agent_loop` / `ops_loop` 的 `refuse_reason`、`route.fallback{kind,reason,stop_reason,attempts}`，通过 `set_outcome("refuse", tag="fallback_refuse")` 落 `branch=refuse`，并在报告里打印 `refuse: reason=...` / `ops_refuse: reason=...`。
 
+原始 LLM 请求/响应单独落盘到 `data/logs/llm_raw.jsonl`（JSONL，可在 `config/agent.yaml -> llm_raw_log` 配置，或用 `AGENTLOOP_LLM_RAW_LOG` 覆盖路径）：每次调用记录 `stage/session_id/turn_index/model/request.messages/request.params/response.text/response.reasoning/response.finish_reason/response.usage/error/ms`，不记录 API Key；mock transport 默认不写。
+JSON 解析使用增强版 `parse_json_object`：支持纯 JSON、Markdown 代码块、前后解释文本、多个对象以及对象尾逗号；同时将默认 `max_tokens` 提升到 2048，避免 reasoning 模型把输出预算耗在 reasoning_tokens 上导致 content 为空。
+
 Trace 闭集已按 Loop 版本收敛（见 `trace/schema.py`）：
 - `branch` 是最终出口闭集：`block_inject / safety_alert / chitchat / refuse / clarify / structured / answer`，由 Stage 显式 `set_outcome` 写入；`tag/tags` 只记过程行为，不再反推 branch；
 - OpsLoop 无工具调用、模型直接输出 answer 时按 `clarify` 处理（`tag=ask_clarify`，`detail.kind=direct_answer`）；

@@ -1,11 +1,14 @@
 """唯一模型会话 Provider：单轮决策、工具循环和流式生成。"""
 from __future__ import annotations
 
+import copy
 import json
+import re
 import time
 from typing import Any, Callable
 
 from common.config import get_loop_config
+from common.llm_log import write_llm_exchange
 from common.logging import get_logger
 from provider.messages import (
     assistant_message,
@@ -30,18 +33,107 @@ from provider.validation import validate_schema
 
 logger = get_logger("provider.loop")
 
+def _remove_trailing_commas(text: str) -> str:
+    """去掉 JSON 中对象/数组末尾的逗号（忽略字符串内部）。"""
+    out: list[str] = []
+    in_string = False
+    escape = False
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if in_string:
+            out.append(ch)
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == ",":
+            j = i + 1
+            while j < len(text) and text[j] in " \t\r\n":
+                j += 1
+            if j < len(text) and text[j] in "}]":
+                i += 1
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _scan_json_objects(text: str) -> dict | None:
+    decoder = json.JSONDecoder()
+    best = None  # (span, start, obj)
+    for start, ch in enumerate(text):
+        if ch != "{":
+            continue
+        try:
+            obj, end = decoder.raw_decode(text[start:])
+        except (ValueError, TypeError):
+            continue
+        if isinstance(obj, dict):
+            candidate = (int(end), start, obj)
+            # 优先取覆盖范围最大的对象；同跨度时取更靠后的（通常是最终答案）。
+            if best is None or end > best[0] or (end == best[0] and start >= best[1]):
+                best = candidate
+    return best[2] if best else None
+
+
 def parse_json_object(text: str) -> dict | None:
-    """从模型输出中取第一个 JSON 对象；解析失败返回 None。"""
+    """从模型输出中稳健提取 JSON 对象。
+
+    支持纯 JSON、Markdown 代码块、前后解释文本、多个对象以及对象尾逗号；
+    解析失败返回 None。
+    """
     if not isinstance(text, str):
         return None
-    start = text.find("{")
-    if start < 0:
+    cleaned = text.strip().lstrip("\ufeff")
+    if not cleaned:
         return None
     try:
-        obj, _ = json.JSONDecoder().raw_decode(text[start:])
+        obj = json.loads(cleaned)
+        if isinstance(obj, dict):
+            return obj
     except (ValueError, TypeError):
-        return None
-    return obj if isinstance(obj, dict) else None
+        pass
+
+    fenced = re.findall(r"```(?:json)?\s*(.*?)```", cleaned,
+                        flags=re.IGNORECASE | re.DOTALL)
+    for block in fenced:
+        block = block.strip()
+        if not block:
+            continue
+        try:
+            obj = json.loads(block)
+            if isinstance(obj, dict):
+                return obj
+        except (ValueError, TypeError):
+            obj = _scan_json_objects(block)
+            if obj is not None:
+                return obj
+
+    obj = _scan_json_objects(cleaned)
+    if obj is not None:
+        return obj
+    fixed = _remove_trailing_commas(cleaned)
+    if fixed != cleaned:
+        try:
+            obj = json.loads(fixed)
+            if isinstance(obj, dict):
+                return obj
+        except (ValueError, TypeError):
+            pass
+        obj = _scan_json_objects(fixed)
+        if obj is not None:
+            return obj
+    return None
 
 
 def _prepare_messages(spec: LoopSpec, messages: list[dict] | None) -> list[dict]:
@@ -112,7 +204,8 @@ class LoopProvider:
                                 ok=False, aborted=True, stop_reason="aborted")
         call_started = time.perf_counter()
         try:
-            resp = self._complete(spec, model, messages)
+            resp = self._complete(spec, model, messages,
+                                  loop_context=loop_context)
         except Exception as exc:  # noqa: BLE001
             code = getattr(exc, "code", "provider_error")
             self._call_record(calls, spec, model, status="error",
@@ -158,7 +251,8 @@ class LoopProvider:
                                     ok=False, aborted=True, stop_reason="aborted")
             call_started = time.perf_counter()
             try:
-                resp = self._complete(spec, model, messages)
+                resp = self._complete(spec, model, messages,
+                                      loop_context=loop_context)
             except Exception as exc:  # noqa: BLE001
                 code = getattr(exc, "code", "provider_error")
                 self._call_record(calls, spec, model, status="error",
@@ -407,7 +501,8 @@ class LoopProvider:
         if stream_fn is None:
             call_started = time.perf_counter()
             try:
-                resp = self._complete(spec, model, messages)
+                resp = self._complete(spec, model, messages,
+                                      loop_context=loop_context)
             except Exception as exc:  # noqa: BLE001
                 code = getattr(exc, "code", "provider_error")
                 self._call_record(calls, spec, model, status="error",
@@ -426,21 +521,36 @@ class LoopProvider:
                                 ok=True, text=resp.text or "", stop_reason="sufficient",
                                 usage=usage)
         stream_started = time.perf_counter()
+        stream_params = {
+            "temperature": (spec.temperature if spec.temperature is not None
+                            else self.config.temperature),
+            "max_tokens": (spec.max_tokens if spec.max_tokens is not None
+                           else self.config.max_tokens),
+            "timeout_ms": (spec.timeout_ms if spec.timeout_ms is not None
+                           else self.config.timeout_ms),
+            "response_format": spec.response_format,
+            "stream": True,
+        }
+        stream_request = copy.deepcopy(messages)
+        last_finish = None
         try:
             for chunk in stream_fn(
                 messages, model=model,
-                temperature=(spec.temperature if spec.temperature is not None
-                             else self.config.temperature),
-                max_tokens=(spec.max_tokens if spec.max_tokens is not None
-                            else self.config.max_tokens),
-                timeout_ms=(spec.timeout_ms if spec.timeout_ms is not None
-                            else self.config.timeout_ms),
-                response_format=spec.response_format,
+                **{k: v for k, v in stream_params.items() if k != "stream"},
             ):
+                if getattr(chunk, "finish_reason", None):
+                    last_finish = chunk.finish_reason
                 if stop_check is not None and stop_check():
                     self._call_record(calls, spec, model, status="aborted",
                                       ms=now_ms(stream_started), usage=usage,
                                       loop_context=loop_context)
+                    self._log_raw_exchange(
+                        spec, model, loop_context, stream_request, stream_params,
+                        None, {
+                            "text": "".join(pieces), "reasoning": "",
+                            "finish_reason": last_finish, "usage": usage,
+                            "tool_calls": [],
+                        }, "aborted", now_ms(stream_started))
                     return self._finish(started, spec, model, loop_context, calls=calls,
                                         ok=False, aborted=True, stop_reason="aborted",
                                         text="".join(pieces), usage=usage)
@@ -455,10 +565,22 @@ class LoopProvider:
             self._call_record(calls, spec, model, status="error",
                               ms=now_ms(stream_started), usage=usage,
                               loop_context=loop_context, error=code)
+            self._log_raw_exchange(
+                spec, model, loop_context, stream_request, stream_params,
+                None, {
+                    "text": "".join(pieces), "reasoning": "",
+                    "finish_reason": last_finish, "usage": usage,
+                    "tool_calls": [],
+                }, code, now_ms(stream_started))
             return self._finish(started, spec, model, loop_context, calls=calls,
                                 ok=False, error=code, degraded=True,
                                 text="".join(pieces), usage=usage)
         text = "".join(pieces)
+        self._log_raw_exchange(
+            spec, model, loop_context, stream_request, stream_params, None, {
+                "text": text, "reasoning": "", "finish_reason": last_finish,
+                "usage": usage, "tool_calls": [],
+            }, None, now_ms(stream_started))
         self._call_record(calls, spec, model, status="ok",
                           ms=now_ms(stream_started), usage=usage,
                           loop_context=loop_context)
@@ -476,18 +598,64 @@ class LoopProvider:
         steps.append(step)
         self._emit("step", step)
 
-    def _complete(self, spec: LoopSpec, model: str, messages: list[dict]) -> LLMResponse:
-        return self.transport.complete(
-            messages, model=model,
-            temperature=(spec.temperature if spec.temperature is not None
-                         else self.config.temperature),
-            max_tokens=(spec.max_tokens if spec.max_tokens is not None
-                        else self.config.max_tokens),
-            timeout_ms=(spec.timeout_ms if spec.timeout_ms is not None
-                        else self.config.timeout_ms),
-            response_format=spec.response_format,
-            tools=([t.openai_schema() for t in spec.tools] if spec.tools else None),
-        )
+    def _complete(self, spec: LoopSpec, model: str, messages: list[dict],
+                  *, loop_context: LoopContext | None = None) -> LLMResponse:
+        params = {
+            "temperature": (spec.temperature if spec.temperature is not None
+                            else self.config.temperature),
+            "max_tokens": (spec.max_tokens if spec.max_tokens is not None
+                           else self.config.max_tokens),
+            "timeout_ms": (spec.timeout_ms if spec.timeout_ms is not None
+                           else self.config.timeout_ms),
+            "response_format": spec.response_format,
+        }
+        tool_schemas = ([t.openai_schema() for t in spec.tools]
+                        if spec.tools else None)
+        request_snapshot = copy.deepcopy(messages)
+        started = time.perf_counter()
+        try:
+            resp = self.transport.complete(
+                messages, model=model, tools=tool_schemas, **params)
+        except Exception as exc:  # noqa: BLE001
+            code = getattr(exc, "code", "provider_error")
+            self._log_raw_exchange(
+                spec, model, loop_context, request_snapshot, params,
+                tool_schemas, None, code, now_ms(started))
+            raise
+        self._log_raw_exchange(
+            spec, model, loop_context, request_snapshot, params,
+            tool_schemas, {
+                "text": resp.text or "",
+                "reasoning": getattr(resp, "reasoning", "") or "",
+                "finish_reason": resp.finish_reason,
+                "usage": resp.usage,
+                "tool_calls": resp.tool_calls,
+            }, None, now_ms(started))
+        return resp
+
+    def _log_raw_exchange(self, spec: LoopSpec, model: str,
+                          loop_context: LoopContext | None,
+                          messages: list, params: dict,
+                          tools: list | None, response: Any,
+                          error: str | None, ms: int) -> None:
+        write_llm_exchange({
+            "session_id": (getattr(loop_context, "session_id", "")
+                           if loop_context is not None else ""),
+            "turn_index": (getattr(loop_context, "turn_index", None)
+                           if loop_context is not None else None),
+            "loop_id": (getattr(loop_context, "loop_id", "")
+                        if loop_context is not None else ""),
+            "stage": spec.stage or "unknown",
+            "model": model,
+            "request": {
+                "messages": messages,
+                "params": params,
+                "tools": tools or [],
+            },
+            "response": response,
+            "error": error,
+            "ms": int(ms),
+        }, transport=self.transport)
 
     def _call_record(self, calls: list[dict], spec: LoopSpec, model: str, *,
                      status: str, ms: int, usage: dict | None = None,
