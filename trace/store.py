@@ -462,6 +462,22 @@ def turn_anchor() -> dict:
             "turn_index": turn.get("turn_index")}
 
 
+def last_turn_meta(session_id: str = "") -> dict:
+    """同一线程最近结束的一轮 trace 摘要，避免按 query 文本反查锚点。"""
+    turn = getattr(_local, "event_turn", None) or getattr(_local, "turn", None)
+    if not turn:
+        return {}
+    if session_id and turn.get("session_id") != session_id:
+        return {}
+    anchor = None
+    if turn.get("turn_index") is not None:
+        anchor = {
+            "date": turn.get("_day") or (turn.get("ts") or "")[:10],
+            "turn_index": turn.get("turn_index"),
+        }
+    return {"branch": turn.get("branch") or "", "anchor": anchor}
+
+
 def _finalize(turn: dict, reply: str) -> None:
     branch = turn.get("branch")
     if branch is not None and branch not in BRANCHES:
@@ -474,8 +490,10 @@ def _finalize(turn: dict, reply: str) -> None:
             ans["model"] = None
         if reply:
             ans["chars"] = len(reply)
+            ans["delivered_chars"] = len(reply)
         else:
             ans.setdefault("chars", 0)
+            ans.setdefault("delivered_chars", 0)
         turn["answer"] = ans
 
 

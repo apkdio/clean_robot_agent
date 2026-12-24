@@ -53,7 +53,6 @@ class TurnContext:
     citations: list[str] = field(default_factory=list)
     selected_chunks: list[dict] = field(default_factory=list)
     direct_answer: dict | None = None
-    handoff: Any = None
     state_summary: dict = field(default_factory=dict)
     stage_facts: dict = field(default_factory=dict)
     stop_check: Callable[[], bool] | None = field(
@@ -148,9 +147,6 @@ class TurnContext:
         self.evidence = list(data.get("evidence") or [])
         self.citations = list(data.get("citations") or [])
         self.selected_chunks = list(data.get("selected_chunks") or [])
-
-    def project_handoff(self, handoff: Any) -> None:
-        self.handoff = handoff
 
     def apply_prefix(self, text: str) -> str:
         return self.reply_policy.apply(text)

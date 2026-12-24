@@ -117,11 +117,13 @@ class HotIngestTests(unittest.TestCase):
                     mock.patch.object(hi, "load_snapshot", return_value={}), \
                     mock.patch.object(hi, "chunks_by_file", return_value={}), \
                     mock.patch.object(hi, "invalidate_runtime_caches") as invalidate, \
-                    mock.patch.object(hi, "save_snapshot") as save:
+                    mock.patch.object(hi, "save_snapshot") as save, \
+                    mock.patch.object(hi, "append_kb_metadata") as append_meta:
                 changed = hi.run_once(tmp)
         self.assertFalse(changed)
         invalidate.assert_called_once()
         save.assert_called_once_with({})
+        append_meta.assert_called_once_with({}, force=True)
 
     def test_invalidate_runtime_caches_resets_retriever_and_bm25(self):
         with mock.patch("retrieval.sparse_retriever.invalidate_cache") as inv, \

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from common.config import get_loop_config
 from common.logging import get_logger
 from common.prompts import load_prompt, render_text
 from common.word_dict import AFTERSALES_HOTLINE, REFUSE_REPLY, SAFETY_STOP_REPLY
@@ -59,7 +60,7 @@ class AgentLoopStage:
                  builder: ContextBuilder | None = None,
                  validator: DecisionValidator | None = None,
                  history_source: Any = None,
-                 max_attempts: int = DEFAULT_MAX_ATTEMPTS,
+                 max_attempts: int | None = None,
                  schema: dict | None = None,
                  system_prompt: str | None = None):
         self.provider = provider if provider is not None else LoopProvider()
@@ -69,6 +70,9 @@ class AgentLoopStage:
         bootstrap_services(self.validator.allowed_ops)
         self.history_source = (history_source if history_source is not None
                                else session_store)
+        if max_attempts is None:
+            max_attempts = get_loop_config().get(
+                "agent_max_attempts", DEFAULT_MAX_ATTEMPTS)
         self.max_attempts = max(1, int(max_attempts))
         self.schema = (schema if schema is not None
                        else build_main_decision_schema(self.validator.allowed_ops))
@@ -149,7 +153,7 @@ class AgentLoopStage:
                                attempt, self.max_attempts, code)
                 break
 
-            parsed = parse_json_object(raw_text)
+            parsed = parse_json_object(raw_text, self.schema)
             trial_state = None
             details: list[str] = []
             if not isinstance(parsed, dict):

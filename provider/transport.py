@@ -116,13 +116,43 @@ class OpenRouterTransport:
 
     def __init__(self, *, api_key: str | None = None, base_url: str = "",
                  api_key_env: str = "robot_key", model: str = "",
-                 client_factory: Callable | None = None):
+                 client_factory: Callable | None = None,
+                 max_retries: int | None = None,
+                 retry_base_delay: float | None = None):
         self.api_key = api_key
         self.base_url = _normalize_base_url(base_url or "https://openrouter.ai/api/v1")
         self.api_key_env = api_key_env
         self.model = model
         self._client_factory = client_factory
         self._client_cache: dict[float, Any] = {}
+        if max_retries is None:
+            max_retries = int(os.environ.get("AGENTLOOP_PROVIDER_MAX_RETRIES", "2"))
+        if retry_base_delay is None:
+            retry_base_delay = float(os.environ.get("AGENTLOOP_PROVIDER_RETRY_DELAY", "1.0"))
+        self.max_retries = max(0, int(max_retries))
+        self.retry_base_delay = max(0.0, float(retry_base_delay))
+
+    def _retryable(self, exc: BaseException) -> str | None:
+        code = _classify_error(exc)
+        if code in ("provider_rate_limit", "provider_timeout", "provider_network"):
+            return code
+        return None
+
+    def _call_with_retry(self, fn, *, label: str):
+        attempt = 0
+        while True:
+            try:
+                return fn()
+            except Exception as exc:  # noqa: BLE001
+                code = self._retryable(exc)
+                if code is None or attempt >= self.max_retries:
+                    raise
+                delay = self.retry_base_delay * (2 ** attempt)
+                logger.warning("[Provider] %s %s, retry %d/%d after %.2fs",
+                               label, code, attempt + 1, self.max_retries, delay)
+                if delay > 0:
+                    time.sleep(delay)
+                attempt += 1
 
     def _resolve_api_key(self) -> str | None:
         if self.api_key:
@@ -171,7 +201,9 @@ class OpenRouterTransport:
             kwargs["tool_choice"] = "auto"
         started = time.perf_counter()
         try:
-            resp = client.chat.completions.create(**kwargs)
+            resp = self._call_with_retry(
+                lambda: client.chat.completions.create(**kwargs),
+                label="complete")
         except Exception as exc:
             code = _classify_error(exc)
             if code == "provider_auth":
@@ -216,7 +248,9 @@ class OpenRouterTransport:
         if response_format:
             kwargs["response_format"] = response_format
         try:
-            stream = client.chat.completions.create(**kwargs)
+            stream = self._call_with_retry(
+                lambda: client.chat.completions.create(**kwargs),
+                label="stream")
             for chunk in stream:
                 choice = (getattr(chunk, "choices", None) or [None])[0]
                 delta = getattr(choice, "delta", None) if choice else None

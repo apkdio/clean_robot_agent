@@ -174,14 +174,17 @@ def _finish_turn(session_id: str, query: str, answer: str,
         logger.warning("[ChatService] set title failed: %s", exc)
     meta: dict[str, Any] = {"branch": "", "anchor": None}
     try:
-        turn = trace_read.find_turn(session_id, query) or {}
-        meta = {
-            "branch": turn.get("branch") or "",
-            "anchor": {
-                "date": turn.get("date"),
-                "turn_index": turn.get("turn_index"),
-            } if turn else None,
-        }
+        from trace import store as trace_store
+        meta = trace_store.last_turn_meta(session_id) or meta
+        if not meta.get("anchor"):
+            turn = trace_read.find_turn(session_id, query) or {}
+            meta = {
+                "branch": turn.get("branch") or "",
+                "anchor": {
+                    "date": turn.get("date"),
+                    "turn_index": turn.get("turn_index"),
+                } if turn else None,
+            }
     except Exception as exc:  # noqa: BLE001
         logger.warning("[ChatService] build meta failed: %s", exc)
     return meta

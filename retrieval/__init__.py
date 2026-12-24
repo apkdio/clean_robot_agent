@@ -13,7 +13,6 @@ from retrieval.hybrid_retriever import (
     get_hybrid_retriever,
     reset_hybrid_retriever,
 )
-from retrieval.pipeline import search_filter_record
 from retrieval.search_tool import SearchResult, SearchTool
 from retrieval.service import (
     SearchKnowledgeResult,
@@ -31,6 +30,6 @@ __all__ = [
     "deterministic_filter", "filter_candidates", "format_search_observation",
     "search_observation_payload",
     "get_hybrid_retriever", "normalize_relevance_verdicts",
-    "reset_hybrid_retriever", "search_filter_record", "search_knowledge",
+    "reset_hybrid_retriever", "search_knowledge",
     "split_document_text", "split_numbered_entries", "split_text",
 ]

@@ -33,6 +33,7 @@ class GenerationStage:
             source="prepared_text",
             stream=True,
             chars=len(full_text),
+            planned_chars=len(full_text),
             chunks=chunks,
             prefix_kind=ctx.reply_policy.prefix_kind,
         )
@@ -40,6 +41,8 @@ class GenerationStage:
             source="prepared_text",
             stream=True,
             chars=len(full_text),
+            planned_chars=len(full_text),
+            delivered_chars=0,
             chunks=chunks,
         )
         trace_store.node(
