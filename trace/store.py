@@ -12,7 +12,13 @@ from common.logging import get_logger
 from trace import facts as fact_utils
 from trace import paths, sidecar
 from trace.schema import (
-    BEHAVIOR_BY_TAG,
+    AGENT_LOOP_STATES,
+    BEHAVIOR_TAGS,
+    BRANCHES,
+    OPS_LOOP_ATTEMPT_STATUSES,
+    OPS_LOOP_STATES,
+    OPS_LOOP_STOP_REASONS,
+    ROUTE_OPS_OUTCOMES,
     TRACE_NODE_KINDS,
     TRACE_NODE_LABELS,
     TRACE_NODE_STATUSES,
@@ -85,16 +91,12 @@ def begin_turn(session_id: str, query: str, retry: bool | None = None,
         "branch": None,
         "path": [],
         "retrieval": {},
-        "sop": {},
-        "sop_gate": {},
         "answer": {},
-        "model_price": {},
         "understanding": {},
         "context": {},
         "llm_calls": [],
         "agent_loop": {},
         "ops_loop": {},
-        "retrieval_loop": {},
         "span_seq": 0,
         "span_stack": [],
         "_day": day,
@@ -213,8 +215,12 @@ def route_ops(data: dict) -> None:
     turn = _require_turn()
     if not turn:
         return
-    turn["route"]["ops"] = fact_utils.trim(data or {})
-    sidecar.event("route_ops", facts=fact_utils.to_facts(data or {}))
+    payload = dict(data or {})
+    outcome = payload.get("outcome")
+    if outcome is not None and outcome not in ROUTE_OPS_OUTCOMES:
+        raise ValueError("未登记的 route.ops.outcome：%s" % outcome)
+    turn["route"]["ops"] = fact_utils.trim(payload)
+    sidecar.event("route_ops", facts=fact_utils.to_facts(payload))
 
 
 def context(**facts) -> None:
@@ -267,24 +273,31 @@ def agent_loop(data: dict) -> None:
     turn = _require_turn()
     if not turn:
         return
-    turn["agent_loop"] = fact_utils.trim(data or {})
-    sidecar.event("agent_loop", **fact_utils.to_facts(data or {}))
+    payload = dict(data or {})
+    state = payload.get("state")
+    if state is not None and state not in AGENT_LOOP_STATES:
+        raise ValueError("未登记的 agent_loop.state：%s" % state)
+    turn["agent_loop"] = fact_utils.trim(payload)
+    sidecar.event("agent_loop", **fact_utils.to_facts(payload))
 
 
 def ops_loop(data: dict) -> None:
     turn = _require_turn()
     if not turn:
         return
-    turn["ops_loop"] = fact_utils.trim(data or {})
-    sidecar.event("ops_loop", **fact_utils.to_facts(data or {}))
-
-
-def retrieval_loop(data: dict) -> None:
-    turn = _require_turn()
-    if not turn:
-        return
-    turn["retrieval_loop"] = fact_utils.trim(data or {})
-    sidecar.event("retrieval_loop", **fact_utils.to_facts(data or {}))
+    payload = dict(data or {})
+    state = payload.get("state")
+    if state is not None and state not in OPS_LOOP_STATES:
+        raise ValueError("未登记的 ops_loop.state：%s" % state)
+    stop_reason = payload.get("stop_reason")
+    if stop_reason is not None and stop_reason not in OPS_LOOP_STOP_REASONS:
+        raise ValueError("未登记的 ops_loop.stop_reason：%s" % stop_reason)
+    for item in payload.get("attempt_log") or []:
+        status = item.get("status") if isinstance(item, dict) else None
+        if status is not None and status not in OPS_LOOP_ATTEMPT_STATUSES:
+            raise ValueError("未登记的 ops_loop attempt.status：%s" % status)
+    turn["ops_loop"] = fact_utils.trim(payload)
+    sidecar.event("ops_loop", **fact_utils.to_facts(payload))
 
 
 def answer(**facts) -> None:
@@ -303,23 +316,44 @@ def set_answer(data: dict) -> None:
     sidecar.event("answer", facts=turn["answer"])
 
 
-def model_price(**facts) -> None:
-    turn = _require_turn()
-    if not turn:
-        return
-    turn["model_price"] = fact_utils.trim(facts or {})
-    sidecar.event("model_price", facts=fact_utils.to_facts(facts or {}))
-
-
 def note_behavior(tag: str, detail: dict | None = None) -> None:
+    """记录过程行为事件；只写 tags/tag，不推导最终 branch。"""
     turn = _require_turn()
     if not turn:
         return
+    if tag not in BEHAVIOR_TAGS:
+        raise ValueError("未登记的 behavior tag：%s" % tag)
     turn["tag"] = tag
     turn["tags"].append(tag)
     if detail:
         turn["detail"].update(fact_utils.to_facts(detail))
     sidecar.event("behavior", tag=tag, facts=fact_utils.to_facts(detail or {}))
+
+
+def set_branch(branch: str) -> None:
+    """显式设置一轮的最终出口；必须属于 BRANCHES 闭集。"""
+    turn = _require_turn()
+    if not turn:
+        return
+    if branch not in BRANCHES:
+        raise ValueError("未登记的 branch：%s" % branch)
+    turn["branch"] = branch
+    sidecar.event("branch", branch=branch)
+
+
+def set_outcome(branch: str, *, tag: str | None = None,
+                detail: dict | None = None) -> None:
+    """设置最终出口，并可选记录主行为 tag 与事实。"""
+    if branch not in BRANCHES:
+        raise ValueError("未登记的 branch：%s" % branch)
+    set_branch(branch)
+    if tag is not None:
+        note_behavior(tag, detail)
+    elif detail:
+        turn = _require_turn()
+        if turn:
+            turn["detail"].update(fact_utils.to_facts(detail))
+            sidecar.event("behavior", tag=None, facts=fact_utils.to_facts(detail))
 
 
 def note_error(error: BaseException | str) -> None:
@@ -405,32 +439,6 @@ def chunks(candidates: list, *, step: int = 1, phase: str = "retrieval",
                          tool=tool, candidates=candidates, full_kb=full_kb)
 
 
-def verify(checked: list | None = None, missing: list | None = None,
-           action: str = "log", exempt: list | None = None,
-           skipped: list | None = None, unchecked: list | None = None) -> None:
-    turn = _require_turn()
-    if not turn:
-        return
-    data = {
-        "checked": list(checked or []),
-        "missing": list(missing or []),
-        "exempt": list(exempt or []),
-        "action": action,
-    }
-    if skipped:
-        data["skipped"] = list(skipped)
-    if unchecked:
-        data["unchecked"] = list(unchecked)
-    turn["answer"]["verify"] = data
-    status = "degraded" if skipped else ("miss" if missing else "ok")
-    node("answer.verify", status=status, out={
-        "checked": len(data["checked"]),
-        "missing_n": len(data["missing"]),
-        "missing": "/".join(data["missing"])[:120] or "-",
-        "action": action,
-    })
-
-
 def events_of(session_id: str, day: str = "") -> list[dict]:
     return sidecar.events_of(session_id, day=day)
 
@@ -450,13 +458,13 @@ def turn_anchor() -> dict:
 
 
 def _finalize(turn: dict, reply: str) -> None:
-    tag = turn.get("tag")
-    if tag and not turn.get("branch"):
-        turn["branch"] = BEHAVIOR_BY_TAG.get(tag)
+    branch = turn.get("branch")
+    if branch is not None and branch not in BRANCHES:
+        raise ValueError("未登记的 branch：%s" % branch)
     ans = turn.get("answer") or {}
-    if turn.get("branch"):
+    if branch:
         if not ans.get("kind"):
-            ans["kind"] = turn["branch"]
+            ans["kind"] = branch
         if ans.get("model") is None:
             ans["model"] = None
         if reply:
@@ -505,8 +513,6 @@ def step(name: str, **fields) -> None:
         agent_loop(fields)
     elif name == "ops_loop":
         ops_loop(fields)
-    elif name == "retrieval_loop":
-        retrieval_loop(fields)
     elif name == "answer":
         answer(**fields)
     elif name == "ops":

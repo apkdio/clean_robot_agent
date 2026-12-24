@@ -17,6 +17,7 @@ from provider.validation import validate_schema
 from service import get_service_spec
 from stages.contracts import Continue, Handoff, StageOutcome
 from trace import store as trace_store
+from trace.schema import BEHAVIOR_BY_TAG
 
 logger = get_logger("stages.ops_loop")
 
@@ -349,11 +350,21 @@ class OpsLoopStage:
         })
         ctx.direct_answer = {"text": answer_text or "", "citations": []}
         if last_behavior:
-            trace_store.note_behavior(last_behavior, last_behavior_detail)
+            branch = BEHAVIOR_BY_TAG.get(last_behavior)
+            if branch is None:
+                raise ValueError("未登记的 executor behavior：%s" % last_behavior)
+            trace_store.set_outcome(branch, tag=last_behavior,
+                                    detail=last_behavior_detail)
         elif had_retryable_error:
-            trace_store.note_behavior("ask_clarify", {
+            trace_store.set_outcome("clarify", tag="ask_clarify", detail={
                 "ops": op_name,
                 "code": (last_error_code(attempt_log) or ""),
+            })
+        else:
+            # 未调用工具、模型直接产出 answer：按 OpsLoop 语义归为向用户澄清/追问。
+            trace_store.set_outcome("clarify", tag="ask_clarify", detail={
+                "ops": op_name,
+                "kind": "direct_answer",
             })
         route = {
             "source": "llm",
@@ -417,7 +428,7 @@ class OpsLoopStage:
         trace_store.route("fallback", kind="refuse", reason=refuse_reason,
                           stop_reason=stop_reason,
                           attempts=len(log) or 1)
-        trace_store.note_behavior("fallback_refuse", {
+        trace_store.set_outcome("refuse", tag="fallback_refuse", detail={
             "reason": refuse_reason,
             "stop_reason": stop_reason,
         })

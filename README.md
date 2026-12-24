@@ -70,7 +70,12 @@ result = search_knowledge("云顶 X2 价格", domain="model")
 - 可重试 `OpError` 会把错误作为 observation 回填进 OpsLoop 内存消息，让模型在预算内修正 args 后重试；`OpReply` 的文本作为工具结果回填，模型据 observation 产出最终 answer；若最后一轮仍在调用工具、没有余量产出 answer，则固定拒答并记录 `max_attempts`（不会把原始工具 observation 直接当用户答案）；
 - `answer` 非空且 `args` 为空时，写入 `ctx.direct_answer` 并 Handoff 给 `generation`；两者同时存在/同时为空按非法格式反馈重试；
 - `GenerationStage` 不调用 LLM，只应用 `reply_policy` prefix 后用 for 循环按块 yield（`Finish(stream=...)`），由 `Workflow.iter_run` 逐块输出、全部消费后落 assistant 会话。trace 记录 `route.ops`（op/args/outcome/next/executor facts）、`ops_loop` 事实块（attempt_log/stop_reason/state/refuse_reason）、`ops_loop.decision` 节点、`route.generation`（source/chars/chunks/prefix_kind）、`generate` 节点和 `stage.generate` span（含 `stream_completed`）。
-主 AgentLoop 与 OpsLoop 的 provider 故障 / aborted / 尝试耗尽 / 非法输出统一返回固定拒答 `REFUSE_REPLY`，不接旧危险词算法兜底；trace 分别写 `agent_loop` / `ops_loop` 的 `refuse_reason`、`route.fallback{kind,reason,stop_reason,attempts}`、行为 tag `fallback_refuse` → `branch=refuse`，并在报告里打印 `refuse: reason=...` / `ops_refuse: reason=...`。
+主 AgentLoop 与 OpsLoop 的 provider 故障 / aborted / 尝试耗尽 / 非法输出统一返回固定拒答 `REFUSE_REPLY`，不接旧危险词算法兜底；trace 分别写 `agent_loop` / `ops_loop` 的 `refuse_reason`、`route.fallback{kind,reason,stop_reason,attempts}`，通过 `set_outcome("refuse", tag="fallback_refuse")` 落 `branch=refuse`，并在报告里打印 `refuse: reason=...` / `ops_refuse: reason=...`。
+
+Trace 闭集已按 Loop 版本收敛（见 `trace/schema.py`）：
+- `branch` 是最终出口闭集：`block_inject / safety_alert / chitchat / refuse / clarify / structured / answer`，由 Stage 显式 `set_outcome` 写入；`tag/tags` 只记过程行为，不再反推 branch；
+- OpsLoop 无工具调用、模型直接输出 answer 时按 `clarify` 处理（`tag=ask_clarify`，`detail.kind=direct_answer`）；
+- `ops_loop.state / attempt_log[].status / stop_reason`、`route.ops.outcome` 均在写入时做闭集校验；旧 SOP/ops_dispatch/安全兼容 Stage 与旧 trace 节点已移除。
 各服务的 schema / prompt / 校验函数 / executor 放在 `service/<service>/`（当前已有 `service/find_models/{schema.py,prompt.md,validator.py,executor.py}`、`service/knowledge_search/{schema.py,prompt.md,executor.py}`、`service/service_point/{schema.py,prompt.md,executor.py}`）。全局 `ops/` 注册表当前默认注册了 `service_point`、`find_models`、`knowledge_search` executor；
 - `find_models` 使用独立型号目录 `data/find_models/models.json`（16 款型号，由知识文档整理），支持预算、发布年份/日期范围、型号、系列、`params` 规格条件、特点标签、相对上一轮 `scope` 和排序/limit，并返回结构化 observation 给模型。
 - `knowledge_search` 封装混合检索 `retrieval.service.search_knowledge`（即 search 接口）：每次模型输出 `{answer:null, args:{query,domain}}` 发起一次检索，executor 用 `ctx.effective_query`（改写后/结合上下文的问题）作为 `question` 基线，返回带 `cid/file/score/text` 的 observation、`full_kb` 和 `score_kind`，并写入 `retrieval.search` 节点和 chunks 旁路；模型根据返回片段判断是否足以支撑原始问题：足够则输出 `answer`，不足则改写 query/domain 再检索（最多 3 轮），仍不足则诚实说明未查到。
