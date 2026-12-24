@@ -1,0 +1,56 @@
+clean_robot_agentloop/tests/test_webapp.py
+  s_d8da3deee92e99::t_f396bb468facef 53-58
+clean_robot_agentloop/tests/test_import_isolation.py
+  s_d8da3deee92e99::t_01fbaa6b4edfaf 35
+clean_robot_agentloop/tests/test_generation.py
+  s_d8da3deee92e99::t_3305441ece9f35 65
+  s_d8da3deee92e99::t_b75d0bc23e38c9 5
+  s_d8da3deee92e99::t_abed55b2494745 82-89
+clean_robot_agentloop/stages/generation.py
+  s_d8da3deee92e99::t_ae234e4e18bd4e 16,18,20
+  s_d8da3deee92e99::t_c9c7c34c8ec70a 5
+  s_d8da3deee92e99::t_9660a29d76e601 53,55-56
+clean_robot_agentloop/README.md
+  s_d8da3deee92e99::t_87a45df416dd3a 130,132
+  s_d8da3deee92e99::t_c99e487b6357b8 51-59
+  s_d8da3deee92e99::t_45cea9123aa882 138
+  s_d8da3deee92e99::t_5a43401b93aa67 19
+  s_d8da3deee92e99::t_c9a74c04150031 18
+  s_d8da3deee92e99::t_20dbfc57ccdc8d 82
+clean_robot_agentloop/tests/test_hot_ingest.py
+  s_d8da3deee92e99::t_c1b95b643d44ca 1-93,97-138
+  s_d8da3deee92e99::t_749ae49a48df0f 94-96
+clean_robot_agentloop/webapp/templates/index.html
+  s_d8da3deee92e99::t_ca3c9f9137f0b5 696-697
+  s_d8da3deee92e99::t_a7316a6befee59 206-207
+  s_d8da3deee92e99::t_ee7efcb4610794 35,40
+  s_d8da3deee92e99::t_84cc1bd0d2d902 22
+clean_robot_agentloop/webapp/app.py
+  s_d8da3deee92e99::t_296f1beea349ba 219-223
+clean_robot_agentloop/retrieval/ingest.py
+  s_d8da3deee92e99::t_ce09d5e0e5cc6f 20-24
+clean_robot_agentloop/retrieval/hot_ingest.py
+  s_d8da3deee92e99::t_8687c2c4b1a525 1-396,400-436
+  s_d8da3deee92e99::t_018486fbce981d 397-399
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "9cc92acacfb6592a709d029df81c9ea4e8a6c35d",
+  "prompts": {},
+  "humans": {
+    "h_952a84a89de961": {
+      "author": "apkdio <wanqw@trip.com>"
+    }
+  },
+  "sessions": {
+    "s_d8da3deee92e99": {
+      "agent_id": {
+        "tool": "chengxiaobang",
+        "id": "s_aitmef2wkuv6",
+        "model": "DeepSeek-V4.1-Flash"
+      },
+      "human_author": "apkdio <wanqw@trip.com>"
+    }
+  }
+}
