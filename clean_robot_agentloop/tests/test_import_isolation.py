@@ -6,8 +6,8 @@ import unittest
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-# 子项目现在也有自己的 service/ 包；外层模块路径由 test_no_loaded_first_party_module_from_outer_root 兜底。
-FORBIDDEN_TOP = {"mapper", "gateway", "utils", "webapp", "function_tools"}
+# 子项目现在也有自己的 service/ 与 webapp/ 包；外层模块路径由 test_no_loaded_first_party_module_from_outer_root 兜底。
+FORBIDDEN_TOP = {"mapper", "gateway", "utils", "function_tools"}
 
 
 class ImportIsolationTests(unittest.TestCase):
@@ -33,7 +33,8 @@ class ImportIsolationTests(unittest.TestCase):
         names = ("common.config", "common.embedding", "provider", "provider.types",
                  "trace", "retrieval", "retrieval.hybrid_retriever",
                  "context", "stages", "validation", "ops", "service",
-                 "service.find_models")
+                 "service.chat_service", "service.find_models",
+                 "webapp", "webapp.app")
         for name in names:
             module = importlib.import_module(name)
             file_path = Path(getattr(module, "__file__", "")).resolve()

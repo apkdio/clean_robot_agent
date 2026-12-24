@@ -1,0 +1,226 @@
+import json
+import os
+import tempfile
+import unittest
+
+from context import store as session_store
+from provider.mock_client import build_mock_provider
+from service import chat_service as cs
+from trace import store as trace_store
+from webapp.app import create_app
+
+
+class WebappTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self._old_trace = os.environ.get("AGENTLOOP_TRACE_DIR")
+        self._old_ctx = os.environ.get("AGENTLOOP_CONTEXT_DIR")
+        os.environ["AGENTLOOP_TRACE_DIR"] = os.path.join(self._tmp.name, "traces")
+        os.environ["AGENTLOOP_CONTEXT_DIR"] = os.path.join(self._tmp.name, "context")
+        self.sid = "web-test-session"
+        cs.clear_stop(self.sid)
+        cs.release_turn_lock(self.sid)
+
+    def tearDown(self):
+        trace_store.end_turn()
+        cs.clear_stop(self.sid)
+        cs.release_turn_lock(self.sid)
+        for key, old in (("AGENTLOOP_TRACE_DIR", self._old_trace),
+                         ("AGENTLOOP_CONTEXT_DIR", self._old_ctx)):
+            if old is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old
+        self._tmp.cleanup()
+
+    def _app(self, **kwargs):
+        kwargs.setdefault("provider", build_mock_provider())
+        app = create_app(**kwargs)
+        app.config["TESTING"] = True
+        return app
+
+    def _client(self, **kwargs):
+        return self._app(**kwargs).test_client()
+
+    def test_index_health_and_config(self):
+        client = self._client()
+        r = client.get("/")
+        self.assertEqual(r.status_code, 200)
+        html = r.get_data(as_text=True)
+        self.assertIn("<html", html.lower())
+        self.assertIn("扫地机器人智能助手", html)
+        self.assertIn("没找到/召回错", html)
+        static = client.get("/static/vendor/marked.min.js")
+        self.assertEqual(static.status_code, 200)
+        static.close()
+        r = client.get("/api/health")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual((r.get_json() or {}).get("status"), "ok")
+        r = client.get("/api/config")
+        self.assertEqual(r.status_code, 200)
+        body = r.get_json() or {}
+        self.assertEqual(body.get("status"), "ok")
+        self.assertIn("mode", body)
+        self.assertIn("mode_label", body)
+        self.assertIn("model", body)
+
+    def test_sessions_list_messages_and_delete(self):
+        session_store.append_message(self.sid, "user", "你好")
+        session_store.append_message(self.sid, "assistant", "你好呀")
+        session_store.set_session_title(self.sid, "问候")
+        client = self._client()
+        r = client.get("/api/sessions")
+        self.assertEqual(r.status_code, 200)
+        sessions = (r.get_json() or {}).get("sessions") or []
+        row = next((s for s in sessions if s.get("session_id") == self.sid), None)
+        self.assertIsNotNone(row)
+        self.assertEqual(row["title"], "问候")
+        self.assertEqual(row["messages"], 2)
+
+        r = client.get("/api/sessions/%s/messages" % self.sid)
+        self.assertEqual(r.status_code, 200)
+        msgs = (r.get_json() or {}).get("messages") or []
+        self.assertEqual([m.get("role") for m in msgs], ["user", "assistant"])
+
+        self.assertEqual(client.get("/api/sessions/bad%20sid/messages").status_code, 400)
+        self.assertEqual(client.delete("/api/sessions/bad%20sid").status_code, 400)
+        r = client.delete("/api/sessions/%s" % self.sid)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual((r.get_json() or {}).get("deleted"), True)
+        self.assertEqual(session_store.get_recent(self.sid), [])
+
+    def test_stream_validation_and_busy_lock(self):
+        client = self._client()
+        self.assertEqual(client.post("/api/chat/stream", json={}).status_code, 400)
+        self.assertEqual(client.post("/api/chat/stream",
+                                     json={"query": "  "}).status_code, 400)
+        self.assertTrue(cs.acquire_turn_lock(self.sid))
+        try:
+            r = client.post("/api/chat/stream",
+                            json={"query": "测试", "session_id": self.sid})
+            self.assertEqual(r.status_code, 409)
+            self.assertEqual((r.get_json() or {}).get("status"), "busy")
+        finally:
+            cs.release_turn_lock(self.sid)
+
+    def test_stream_normal_sse_and_session(self):
+        client = self._client()
+        r = client.post("/api/chat/stream",
+                        json={"query": "你好", "session_id": self.sid})
+        self.assertEqual(r.status_code, 200)
+        body = r.get_data(as_text=True)
+        self.assertIn("data:", body)
+        self.assertIn("event: meta", body)
+        self.assertIn("data: [DONE]", body)
+        rows = session_store.get_recent(self.sid, n=10)
+        self.assertEqual([x.get("role") for x in rows], ["user", "assistant"])
+        self.assertIn("模拟主决策回答", rows[1].get("content") or "")
+        self.assertEqual(session_store.get_session_title(self.sid), "你好")
+        self.assertFalse(cs.is_stopped(self.sid))
+        self.assertTrue(cs.acquire_turn_lock(self.sid))
+        cs.release_turn_lock(self.sid)
+
+    def test_stop_endpoint_sets_and_stream_error_rolls_back(self):
+        client = self._client()
+        r = client.post("/api/chat/stop", json={"session_id": self.sid})
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(cs.is_stopped(self.sid))
+        cs.clear_stop(self.sid)
+
+        def boom(request, **_kwargs):
+            session_store.append_message(request.session_id, "user", request.query)
+            raise RuntimeError("boom")
+            yield  # pragma: no cover
+
+        client = self._client(ask_stream_func=boom)
+        r = client.post("/api/chat/stream",
+                        json={"query": "边刷多久换一次", "session_id": self.sid})
+        self.assertEqual(r.status_code, 200)
+        body = r.get_data(as_text=True)
+        self.assertIn("event: error", body)
+        self.assertIn("data: [DONE]", body)
+        self.assertEqual(session_store.get_recent(self.sid, n=10), [])
+        self.assertFalse(cs.is_stopped(self.sid))
+
+    def test_feedback_submit_validation_and_update(self):
+        from trace import read as trace_read
+        client = self._client()
+        r = client.post("/api/chat/stream",
+                        json={"query": "你好", "session_id": self.sid})
+        self.assertEqual(r.status_code, 200)
+        r.get_data(as_text=True)
+        latest = trace_read.latest_turn(self.sid)
+        self.assertTrue(latest.get("date"))
+        anchor = {"date": latest["date"], "turn_index": latest["turn_index"]}
+
+        payload = {
+            "session_id": self.sid, "query": "你好", "rating": "useful",
+            **anchor,
+        }
+        r = client.post("/api/feedback", json=payload)
+        self.assertEqual(r.status_code, 200)
+        body = r.get_json() or {}
+        self.assertEqual((body.get("status"), body.get("updated")), ("ok", False))
+        self.assertEqual((body.get("date"), body.get("turn_index")),
+                         (anchor["date"], anchor["turn_index"]))
+
+        r = client.post("/api/feedback", json=payload)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual((r.get_json() or {}).get("updated"), True)
+
+        bad = dict(payload, rating="useless", reason="not_in_enum")
+        self.assertEqual(client.post("/api/feedback", json=bad).status_code, 400)
+        bad_rating = dict(payload, rating="maybe")
+        self.assertEqual(client.post("/api/feedback", json=bad_rating).status_code, 400)
+        missing = {"session_id": self.sid, "query": "不存在的轮次",
+                   "rating": "useful"}
+        self.assertEqual(client.post("/api/feedback", json=missing).status_code, 404)
+
+    def test_stream_retry_rolls_back_previous_turn_and_marks_trace(self):
+        from trace import read as trace_read
+        client = self._client()
+        r = client.post("/api/chat/stream",
+                        json={"query": "你好", "session_id": self.sid})
+        self.assertEqual(r.status_code, 200)
+        r.get_data(as_text=True)
+        rows_before = session_store.get_recent(self.sid, n=10)
+        self.assertEqual([x.get("role") for x in rows_before],
+                         ["user", "assistant"])
+
+        r = client.post("/api/chat/stream",
+                        json={"query": "你好", "session_id": self.sid,
+                              "retry": True})
+        self.assertEqual(r.status_code, 200)
+        r.get_data(as_text=True)
+        rows = session_store.get_recent(self.sid, n=20)
+        self.assertEqual([x.get("role") for x in rows],
+                         ["user", "assistant"])
+        turns = trace_read.read_turns(self.sid)
+        self.assertEqual(len(turns), 2)
+        self.assertTrue(turns[-1].get("retry"))
+
+    def test_stream_disconnect_rolls_back_current_turn_only(self):
+        session_store.append_message(self.sid, "user", "上一轮问题")
+        session_store.append_message(self.sid, "assistant", "上一轮回答")
+
+        def fake_ask(request, **_kwargs):
+            session_store.append_message(request.session_id, "user", request.query)
+            yield "本轮开头"
+            yield "本轮继续"
+
+        client = self._client(ask_stream_func=fake_ask)
+        r = client.post("/api/chat/stream",
+                        json={"query": "本轮问题", "session_id": self.sid},
+                        buffered=False)
+        self.assertEqual(r.status_code, 200)
+        first = next(r.response)
+        self.assertIn(b"data:", first)
+        r.close()
+        roles = [(m.get("role"), m.get("content"))
+                 for m in session_store.get_recent(self.sid, n=100)]
+        self.assertEqual(roles, [("user", "上一轮问题"),
+                                 ("assistant", "上一轮回答")])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,7 +1,13 @@
 .venv/
 __pycache__/
 *.pyc
+.env
+.env.*
+!.env.example
 data/*
 !data/knowledge/
 !data/service_point/
 !data/find_models/
+config/agent.yaml
+config/rag.yaml
+config/chroma.yaml

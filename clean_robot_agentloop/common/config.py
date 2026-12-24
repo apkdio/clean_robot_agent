@@ -10,6 +10,44 @@ import yaml
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
+def load_env_file(path: Path | None = None) -> dict[str, str]:
+    """加载项目根目录 .env（仅补未设置的 os.environ 变量，不覆盖已有环境变量）。"""
+    env_path = Path(path) if path is not None else PROJECT_ROOT / ".env"
+    loaded: dict[str, str] = {}
+    if not env_path.is_file():
+        return loaded
+    try:
+        lines = env_path.read_text(encoding="utf-8-sig").splitlines()
+    except OSError:
+        return loaded
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        if key.startswith("export "):
+            key = key[len("export "):].strip()
+        value = value.strip()
+        if value[:1] in ("'", '"'):
+            quote = value[0]
+            end = value.find(quote, 1)
+            value = value[1:end] if end > 0 else value[1:]
+        else:
+            # 去掉未加引号值的行内注释（前面必须有空白，避免破坏 key 内容）。
+            for index, ch in enumerate(value):
+                if ch == "#" and index > 0 and value[index - 1].isspace():
+                    value = value[:index].rstrip()
+                    break
+        if key and key not in os.environ:
+            os.environ[key] = value
+            loaded[key] = value
+    return loaded
+
+
+load_env_file()
+
+
 def project_root() -> Path:
     return PROJECT_ROOT
 

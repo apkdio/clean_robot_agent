@@ -84,3 +84,16 @@ def validate_knowledge_domains(data_dir: str) -> list[str]:
     return problems
 
 
+# 反馈条原因枚举（与页面 feedback_reasons 对齐）。
+FEEDBACK_REASONS = [
+    {"key": "retrieval_miss", "label": "没找到/召回错", "layer": "检索侧（阈值、改写、域路由）"},
+    {"key": "kb_gap", "label": "知识库没有", "layer": "输入端 → 补知识库"},
+    {"key": "wrong_route", "label": "答非所问", "layer": "前置判断（意图、规则）"},
+    {"key": "wrong_content", "label": "答错了", "layer": "生成、校验"},
+    {"key": "incomplete", "label": "答得不全", "layer": "检索宽度、生成"},
+    {"key": "verbose_format", "label": "太啰嗦/格式乱", "layer": "生成 prompt"},
+    {"key": "other", "label": "其他", "layer": "待聚类（配合补充说明）"},
+]
+FEEDBACK_REASON_KEYS = tuple(item["key"] for item in FEEDBACK_REASONS)
+
+
