@@ -62,47 +62,66 @@ class Workflow:
         if text:
             _append_message(self.message_sink, session_id, "assistant", text)
 
-    def run(self, session_id: str, query: str, *, turn_index: int | None = None
-            ) -> WorkflowResult:
+    def run(self, session_id: str, query: str, *, turn_index: int | None = None,
+            persist_assistant: bool = True,
+            retry: bool = False) -> WorkflowResult:
         self._cleanup(session_id)
-        trace_store.begin_turn(session_id, query, turn_index=turn_index)
+        trace_store.begin_turn(session_id, query, turn_index=turn_index,
+                               retry=True if retry else None)
         anchor = trace_store.current_turn()
         ctx = TurnContext.from_query(session_id, query,
                                      turn_index=anchor.get("turn_index"))
         pieces: list[str] = []
         aborted = True
         try:
-            for piece in StageRunner(self.stages).iter_run(ctx):
-                if piece:
-                    pieces.append(piece)
+            stage_iter = StageRunner(self.stages).iter_run(ctx)
+            try:
+                for piece in stage_iter:
+                    if piece:
+                        pieces.append(piece)
+            finally:
+                close = getattr(stage_iter, "close", None)
+                if callable(close):
+                    close()
             text = "".join(pieces)
-            self._append_assistant(session_id, text)
+            if persist_assistant:
+                self._append_assistant(session_id, text)
             aborted = False
             return WorkflowResult(session_id=session_id,
                                   turn_index=ctx.turn_index,
                                   text=text)
         finally:
-            self._cleanup(session_id)
+            if aborted or persist_assistant:
+                self._cleanup(session_id)
             trace_store.end_turn(aborted=aborted, reply="".join(pieces))
 
-    def iter_run(self, session_id: str, query: str, *, turn_index: int | None = None
-                 ) -> Iterator[str]:
+    def iter_run(self, session_id: str, query: str, *, turn_index: int | None = None,
+                 persist_assistant: bool = True,
+                 retry: bool = False) -> Iterator[str]:
         self._cleanup(session_id)
-        trace_store.begin_turn(session_id, query, turn_index=turn_index)
+        trace_store.begin_turn(session_id, query, turn_index=turn_index,
+                               retry=True if retry else None)
         anchor = trace_store.current_turn()
         ctx = TurnContext.from_query(session_id, query,
                                      turn_index=anchor.get("turn_index"))
         pieces: list[str] = []
         aborted = True
+        stage_iter = None
         try:
-            for piece in StageRunner(self.stages).iter_run(ctx):
+            stage_iter = StageRunner(self.stages).iter_run(ctx)
+            for piece in stage_iter:
                 if piece:
                     pieces.append(piece)
                     yield piece
-            self._append_assistant(session_id, "".join(pieces))
+            if persist_assistant:
+                self._append_assistant(session_id, "".join(pieces))
             aborted = False
         finally:
-            self._cleanup(session_id)
+            close = getattr(stage_iter, "close", None)
+            if callable(close):
+                close()
+            if aborted or persist_assistant:
+                self._cleanup(session_id)
             trace_store.end_turn(aborted=aborted, reply="".join(pieces))
 
 
@@ -115,18 +134,24 @@ def build_workflow(*, message_sink=None, provider: Any = None,
 
 def run_turn(session_id: str, query: str, *, message_sink=None,
              provider: Any = None, ops_registry: Any = None,
-             turn_index: int | None = None) -> WorkflowResult:
+             turn_index: int | None = None,
+             persist_assistant: bool = True,
+             retry: bool = False) -> WorkflowResult:
     return build_workflow(message_sink=message_sink, provider=provider,
                           ops_registry=ops_registry).run(
-        session_id, query, turn_index=turn_index)
+        session_id, query, turn_index=turn_index,
+        persist_assistant=persist_assistant, retry=retry)
 
 
 def iter_run_turn(session_id: str, query: str, *, message_sink=None,
                   provider: Any = None, ops_registry: Any = None,
-                  turn_index: int | None = None) -> Iterator[str]:
+                  turn_index: int | None = None,
+                  persist_assistant: bool = True,
+                  retry: bool = False) -> Iterator[str]:
     return build_workflow(message_sink=message_sink, provider=provider,
                           ops_registry=ops_registry).iter_run(
-        session_id, query, turn_index=turn_index)
+        session_id, query, turn_index=turn_index,
+        persist_assistant=persist_assistant, retry=retry)
 
 
 def main(argv=None) -> int:

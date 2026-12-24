@@ -1,0 +1,219 @@
+"""独立项目的 Flask/SSE 服务：只做 HTTP 序列化，会话生命周期交给 chat_service。"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+# 内外层项目都有 service/ 与 webapp/ 包；确保从外层工作目录或 IDE 启动时
+# 仍优先解析本项目的 common/service/context/provider 等模块。
+_PROJECT_ROOT = str(Path(__file__).resolve().parents[1])
+if _PROJECT_ROOT in sys.path:
+    sys.path.remove(_PROJECT_ROOT)
+sys.path.insert(0, _PROJECT_ROOT)
+
+from flask import Flask, Response, jsonify, render_template, request, stream_with_context
+
+from common import config as _project_config
+from common.config import get_config, get_loop_config
+from common.logging import get_logger
+from context import store as session_store
+from service import chat_service as _chat_service_module
+from service import feedback_service
+from service.chat_service import (
+    ChatRequest,
+    acquire_turn_lock,
+    clear_stop,
+    release_turn_lock,
+    set_stop,
+    stream_turn,
+)
+from service.feedback_service import FeedbackRequest
+
+logger = get_logger("webapp")
+
+
+def _assert_project_module(module, name: str) -> Path:
+    path = Path(getattr(module, "__file__", "")).resolve()
+    if Path(_PROJECT_ROOT).resolve() not in path.parents:
+        raise RuntimeError(
+            "%s 解析到了项目外：%s（请使用内层解释器/工作目录启动）"
+            % (name, path))
+    return path
+
+
+_assert_project_module(_project_config, "common.config")
+_CHAT_SERVICE_PATH = _assert_project_module(
+    _chat_service_module, "service.chat_service")
+
+_INTERNAL_ERROR_MSG = "内部错误，请查看服务端日志"
+
+def _default_provider():
+    if os.environ.get("AGENTLOOP_PROVIDER", "real").strip().lower() == "mock":
+        from provider.mock_client import build_mock_provider
+        return build_mock_provider()
+    from provider.loop_provider import LoopProvider
+    return LoopProvider()
+
+
+def create_app(*, provider=None, ask_stream_func=None, mode=None) -> Flask:
+    app = Flask(__name__)
+    app.config["PROVIDER"] = provider if provider is not None else _default_provider()
+    app.config["ASK_STREAM_FUNC"] = ask_stream_func
+    app.config["PROVIDER_MODE"] = (
+        mode if mode is not None
+        else ("mock" if os.environ.get("AGENTLOOP_PROVIDER", "").strip().lower() == "mock"
+              else "real")
+    )
+    app.json.ensure_ascii = False
+    loop_cfg = get_loop_config()
+    api_key_env = str(loop_cfg.get("api_key_env") or "robot_key")
+    logger.info(
+        "[WebApp] root=%s config=%s chat_service=%s mode=%s key_env=%s key_present=%s",
+        _PROJECT_ROOT, _project_config.config_path("agent"),
+        _CHAT_SERVICE_PATH, app.config["PROVIDER_MODE"],
+        api_key_env, bool(os.environ.get(api_key_env)))
+
+    @app.route("/", methods=["GET"])
+    def index():
+        return render_template("index.html",
+                               feedback_reasons=feedback_service.reasons())
+
+    @app.route("/api/health", methods=["GET"])
+    def health():
+        return jsonify({"status": "ok"})
+
+    @app.route("/api/config", methods=["GET"])
+    def agent_config():
+        loop_cfg = get_loop_config()
+        chroma_cfg = get_config("chroma") or {}
+        mode = app.config.get("PROVIDER_MODE") or "real"
+        return jsonify({
+            "status": "ok",
+            "mode": mode,
+            "mode_label": "Mock 模式" if mode == "mock" else "AgentLoop 模式",
+            "model": loop_cfg.get("model", ""),
+            "collection_name": chroma_cfg.get("collection_name", ""),
+        })
+
+    @app.route("/api/feedback", methods=["POST"])
+    def feedback():
+        data = request.get_json(silent=True) or {}
+        try:
+            feedback_request = FeedbackRequest(
+                query=data.get("query") or "",
+                session_id=session_store.normalize_session_id(
+                    data.get("session_id", "")),
+                rating=data.get("rating") or "",
+                reason=data.get("reason") or "",
+                note=data.get("note") or "",
+                date=data.get("date") or None,
+                turn_index=data.get("turn_index"),
+            )
+        except ValueError as exc:
+            return jsonify({"status": "error", "message": str(exc)}), 400
+        result = feedback_service.submit(feedback_request)
+        status = result.payload()
+        code = {"ok": 200, "no_turn": 404}.get(result.status, 400)
+        return jsonify(status), code
+
+    @app.route("/api/chat/stop", methods=["POST"])
+    def chat_stop():
+        data = request.get_json(silent=True) or {}
+        session_id = session_store.normalize_session_id(data.get("session_id", ""))
+        set_stop(session_id)
+        logger.info("[Stream] stop requested, session=%s", session_id)
+        return jsonify({"status": "ok"})
+
+    @app.route("/api/chat/stream", methods=["POST"])
+    def chat_stream():
+        data = request.get_json(silent=True)
+        if not data or "query" not in data:
+            return jsonify({"status": "error", "message": "Missing 'query' in JSON body."}), 400
+        query = str(data.get("query") or "").strip()
+        if not query:
+            return jsonify({"status": "error", "message": "Empty query."}), 400
+        session_id = session_store.normalize_session_id(data.get("session_id", ""))
+        retry = bool(data.get("retry"))
+        try:
+            chat_request = ChatRequest(query=query, session_id=session_id, retry=retry)
+        except ValueError as exc:
+            return jsonify({"status": "error", "message": str(exc)}), 400
+
+        if not acquire_turn_lock(session_id):
+            return jsonify({"status": "busy", "message": "正在回答中，请稍候"}), 409
+        clear_stop(session_id)
+        logger.info("[Stream] query=%r session=%s", query[:60], session_id)
+
+        def generate():
+            events = stream_turn(
+                chat_request,
+                ask_stream_func=app.config.get("ASK_STREAM_FUNC"),
+                provider=app.config.get("PROVIDER"),
+            )
+            try:
+                for event in events:
+                    if event.kind == "delta":
+                        yield "data: %s\n\n" % json.dumps(event.text, ensure_ascii=False)
+                    elif event.kind == "error":
+                        yield "event: error\ndata: %s\n\n" % json.dumps(
+                            event.text, ensure_ascii=False)
+                    elif event.kind == "stopped":
+                        yield "data: [STOPPED]\n\n"
+                    elif event.kind == "meta":
+                        yield "event: meta\ndata: %s\n\n" % json.dumps(
+                            event.meta, ensure_ascii=False)
+                    elif event.kind == "done":
+                        yield "data: [DONE]\n\n"
+            finally:
+                events.close()
+                release_turn_lock(session_id)
+                clear_stop(session_id)
+
+        return Response(
+            stream_with_context(generate()),
+            mimetype="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.route("/api/sessions", methods=["GET"])
+    def sessions():
+        try:
+            return jsonify({"status": "ok", "sessions": session_store.list_sessions()})
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[Sessions] %s", exc)
+            return jsonify({"status": "error", "message": _INTERNAL_ERROR_MSG}), 500
+
+    @app.route("/api/sessions/<sid>/messages", methods=["GET"])
+    def session_messages(sid):
+        if not session_store.is_valid_session_id(sid):
+            return jsonify({"status": "error", "message": "Invalid session id."}), 400
+        try:
+            msgs = session_store.get_recent(sid, n=1000)
+            return jsonify({"status": "ok", "messages": msgs})
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[SessionMessages] %s", exc)
+            return jsonify({"status": "error", "message": _INTERNAL_ERROR_MSG}), 500
+
+    @app.route("/api/sessions/<sid>", methods=["DELETE"])
+    def remove_session(sid):
+        if not session_store.is_valid_session_id(sid):
+            return jsonify({"status": "error", "message": "Invalid session id."}), 400
+        try:
+            ok = session_store.delete_session(sid)
+            return jsonify({"status": "ok", "deleted": ok})
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[DeleteSession] %s", exc)
+            return jsonify({"status": "error", "message": _INTERNAL_ERROR_MSG}), 500
+
+    return app
+
+
+app = create_app()
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 5050))
+    logger.info("[WebApp] Starting on http://localhost:%s", port)
+    app.run(host="0.0.0.0", port=port, debug=False, threaded=True)

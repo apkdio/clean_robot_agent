@@ -18,6 +18,7 @@ clean_robot_agentloop/
 ├── service/         # 业务服务目录：各服务维护自己的 schema / prompt / executor（find_models、service_point），OpsLoop 按选中工具懒加载
 ├── retrieval/       # 入库、search 工具、filter、hybrid retriever、rerank、search_knowledge
 ├── trace/           # Trace v5 读写、events/chunks 旁路、report
+├── webapp/          # 独立 Flask/SSE 服务（chat stream/stop、sessions、config、health）
 ├── workflow.py      # 单轮 workflow 入口：trace 开闭 + StageRunner 编排
 └── tests/           # 单元测试
 ```
@@ -90,10 +91,39 @@ Trace 闭集已按 Loop 版本收敛（见 `trace/schema.py`）：
 ```
 
 Python 入口：`workflow.run_turn(session_id, query)`（流式用 `workflow.iter_run_turn`）。
+最外层会话入口在 `service/chat_service.py`：`ChatRequest(query, session_id, retry=False)` → `stream_turn(...)` 产出 `TurnEvent(delta/error/stopped/meta/done)`；负责会话锁 `acquire_turn_lock/release_turn_lock`、停止标志 `set_stop/clear_stop`、流式 chunk 透传、异常/停止回滚、孤儿 user 清理、assistant 落盘（Workflow 以 `persist_assistant=False` 避免重复写）、首轮标题与 trace meta（branch/anchor）。在无独立标题模型时标题默认取 query 前 20 字。
+会话 meta（`title / last_models`）与会话文件放在同一日期目录下的 `<session>_<ts>.meta.json`。
 
-会话消息按轮落盘到 `data/context/<YYYYMMDD>/<session_id>_<YYYYMMDD_HHMM>.jsonl`（每行一条 JSON，角色为 `user` / `assistant` / `tool`），
+会话消息按轮落盘到 `data/context/<YYYYMMDD>/<session_id>_<YYYYMMDD_HHMM>.jsonl`（每行一条 JSON，角色为 `user` / `assistant` / `tool`），meta 文件为同目录 `<session_id>_<YYYYMMDD_HHMM>.meta.json`（title / last_models），
 目录可用环境变量 `AGENTLOOP_CONTEXT_DIR` 覆盖。一轮以 assistant 回复结尾；异常、流中断或上次崩溃留下的未完成轮次会自动回滚，
 回滚后会话为空时自动删除整个会话文件。
+
+## 启动 Flask 服务
+
+```powershell
+cd D:\clean_robot_agent\clean_robot_agentloop
+.\.venv\Scripts\python.exe -m webapp.app
+```
+
+注意：外层 `D:\clean_robot_agent` 也有 `service/`、`webapp/` 同名包，**不要在外层根目录直接用 `-m webapp.app`**（会加载外层服务）。若必须从别的目录启动，可直接运行内层脚本：
+
+```powershell
+D:\clean_robot_agent\clean_robot_agentloop\.venv\Scripts\python.exe D:\clean_robot_agent\clean_robot_agentloop\webapp\app.py
+```
+
+`webapp/app.py` 启动时会先把内层项目根目录放到 `sys.path` 首位，使用内层 `service.chat_service`（带 `provider` 参数）。
+
+- 默认端口 `5050`（`PORT` 可覆盖）；默认使用真实 `LoopProvider`（只读取配置指定的 `robot_key`，不存在时不回退到其他 key 变量；支持项目根目录 `.env` 配置，且不覆盖已有环境变量），本地调试可设 `AGENTLOOP_PROVIDER=mock` 使用 mock LLM。
+  - `.env` 示例：`robot_key=你的key`（`.env` 已在 `.gitignore` 中忽略）。
+- 前端 `webapp/templates/index.html` 与 `webapp/static/vendor/`（FontAwesome、marked.min.js）从外层项目 1:1 复制；`/` 注入 `feedback_reasons` 后 `render_template`。
+- 已接接口：
+  - `GET /`：原聊天页（含历史会话、知识库抽屉和反馈条样式）；
+  - `GET /api/health`、`GET /api/config`（返回 `mode / mode_label / model / collection_name`）；
+  - `POST /api/chat/stream`：JSON `{query, session_id?, retry?}`，SSE 输出 `data: "delta"` / `event: meta` / `data: [DONE]`（停止为 `data: [STOPPED]`，错误为 `event: error`）；会话级锁被占用返回 409 `status=busy`；`retry=true` 且上一轮 user 与当前 query 相同时按外层语义先回滚上一轮再重答；
+  - `POST /api/chat/stop`：设置停止标志；
+  - `POST /api/feedback`：反馈校验与 Trace feedback sidecar 写入（原因枚举与前端一致）；
+  - `GET /api/sessions`、`GET /api/sessions/<sid>/messages`、`DELETE /api/sessions/<sid>`。
+- 暂未接入：`/api/ingest`、`/api/reset`、`/api/stats`（页面保留对应抽屉，不影响对话；后续按需接内层入库）。
 
 ## Trace 报告
 

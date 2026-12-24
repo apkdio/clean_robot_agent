@@ -74,21 +74,30 @@ class OpenRouterTransport:
     def __init__(self, *, api_key: str | None = None, base_url: str = "",
                  api_key_env: str = "robot_key", model: str = "",
                  client_factory: Callable | None = None):
-        self.api_key = api_key or os.environ.get(api_key_env)
+        self.api_key = api_key
         self.base_url = _normalize_base_url(base_url or "https://openrouter.ai/api/v1")
         self.api_key_env = api_key_env
         self.model = model
         self._client_factory = client_factory
 
+    def _resolve_api_key(self) -> str | None:
+        if self.api_key:
+            return self.api_key
+        return os.environ.get(self.api_key_env)
+
     def _client(self, timeout_ms: int = 30000):
-        if not self.api_key:
-            raise ProviderConfigError("missing_api_key")
+        api_key = self._resolve_api_key()
+        if not api_key:
+            print(os.getenv("robot_key"))
+            raise ProviderConfigError(
+                "missing_api_key",
+                "未设置环境变量 %s（或在项目根目录 .env 中配置）" % self.api_key_env)
         timeout_s = max(0.001, timeout_ms / 1000.0)
         if self._client_factory is not None:
-            return self._client_factory(self.api_key, self.base_url, timeout_s)
+            return self._client_factory(api_key, self.base_url, timeout_s)
         from openai import OpenAI
 
-        return OpenAI(api_key=self.api_key, base_url=self.base_url, timeout=timeout_s)
+        return OpenAI(api_key=api_key, base_url=self.base_url, timeout=timeout_s)
 
     def complete(self, messages: list[dict], *, model: str = "",
                  temperature: float = 0.0, max_tokens: int = 1024,
@@ -116,6 +125,12 @@ class OpenRouterTransport:
             resp = client.chat.completions.create(**kwargs)
         except Exception as exc:
             code = _classify_error(exc)
+            if code == "provider_auth":
+                key = self._resolve_api_key() or ""
+                logger.warning(
+                    "[Provider] auth rejected: env=%s key_len=%d "
+                    "(check key value in this process/.env)",
+                    self.api_key_env, len(key))
             logger.warning("[Provider] complete failed: %s", code)
             raise ProviderError(code) from exc
         choice = (getattr(resp, "choices", None) or [None])[0]
@@ -162,6 +177,12 @@ class OpenRouterTransport:
                                       usage=usage, model=model_name)
         except Exception as exc:
             code = _classify_error(exc)
+            if code == "provider_auth":
+                key = self._resolve_api_key() or ""
+                logger.warning(
+                    "[Provider] auth rejected: env=%s key_len=%d "
+                    "(check key value in this process/.env)",
+                    self.api_key_env, len(key))
             logger.warning("[Provider] stream failed: %s", code)
             raise ProviderError(code) from exc
 
