@@ -213,10 +213,6 @@
         <p>可以问我使用、维护、故障排查、选购等问题</p>
         <p style="color:#c0c4cc;margin-top:8px;">示例：吸力下降怎么办 / 边刷多久换一次 / 拖地有水痕怎么解决</p>
       </div>
-      <div class="typing" id="typing">
-        <div class="avatar"><i class="fa-solid fa-robot"></i></div>
-        <div class="bubble"><span></span><span></span><span></span></div>
-      </div>
     </div>
 
     <div class="chat-input-area">
@@ -392,6 +388,7 @@
           appendMessage('user', lastUser);
           return;
         }
+        if (m.role !== 'assistant') return;
         const div = appendMessage('bot', m.content || '');
         // 历史消息同样可标；栏上带创建时的会话与锚点，切走后再点也不会打到别的会话/别的轮次上
         if (div && lastUser) div.after(makeFeedbackBar(lastUser, sid, lastAnchor));
@@ -403,7 +400,6 @@
   const chatMessages = document.getElementById('chatMessages');
   const chatInput = document.getElementById('chatInput');
   const sendBtn = document.getElementById('sendBtn');
-  const typing = document.getElementById('typing');
   const welcome = chatMessages.querySelector('.welcome');
   let isStreaming = false;   // 是否正在流式回答（阻止按钮 + enter 重复发送）
   let streamingSid = null;   // 当前流的会话：切会话后「停止」仍要打到发起它的那个会话
@@ -574,7 +570,7 @@
     const botDiv = document.createElement('div');
     botDiv.className = 'msg bot';
     botDiv.innerHTML = '<div class="avatar"><i class="fa-solid fa-robot"></i></div><div class="bubble"></div>';
-    chatMessages.insertBefore(botDiv, typing);
+    chatMessages.appendChild(botDiv);
     const bubble = botDiv.querySelector('.bubble');
     // 停止时整对移除要用的 user 气泡引用（刚 append 的那条）
     const userBubble = [...chatMessages.querySelectorAll('.msg.user')].pop() || null;
@@ -620,7 +616,7 @@
     div.className = `msg ${role}`;
     const av = role === 'user' ? '<i class="fa-solid fa-user"></i>' : '<i class="fa-solid fa-robot"></i>';
     div.innerHTML = `<div class="avatar">${av}</div><div class="bubble">${md(text)}</div>`;
-    chatMessages.insertBefore(div, typing);
+    chatMessages.appendChild(div);
     scrollBottom();
     div.addEventListener('click', () => { if (role === 'bot') chatInput.focus(); });
     return div;
@@ -690,11 +686,11 @@
       const d = await r.json();
       if (d.status === 'ok') {
         bar.innerHTML = `<span class="fb-done">${d.updated ? '已更新标注' : '已记录'}，谢谢反馈 ✓`
-                      + `（${d.date} 第 ${d.turn_index} 轮）</span>`
+                      + `（${h(String(d.date || ''))} 第 ${h(String(d.turn_index ?? ''))} 轮）</span>`
                       + '<span class="fb-submit fb-again">改</span>';
         bar.querySelector('.fb-again').addEventListener('click', () => reopenFeedbackBar(bar, sid, query, anchor));
       } else {
-        bar.innerHTML = `<span class="fb-fail">未记录：${d.message || '找不到对应轮次'}</span>`;
+        bar.innerHTML = `<span class="fb-fail">未记录：${h(d.message || '找不到对应轮次')}</span>`;
       }
     } catch (e) {
       bar.innerHTML = '<span class="fb-fail">提交失败，稍后再试</span>';

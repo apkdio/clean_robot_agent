@@ -99,7 +99,10 @@ class SparseRetriever:
 
     def index_documents(self, documents: List[object]) -> None:
         if not documents:
-            logger.warning("[Sparse] No documents to index.")
+            self.chunks = []
+            self.corpus_tokens = []
+            self.bm25_model = None
+            logger.info("[Sparse] Empty corpus, cleared BM25 index")
             return
         from rank_bm25 import BM25Okapi
 

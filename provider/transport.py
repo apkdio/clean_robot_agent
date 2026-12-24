@@ -46,6 +46,24 @@ def _normalize_base_url(base_url: str) -> str:
     return url
 
 
+def _content_text(content: Any) -> str:
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            if isinstance(item, dict):
+                text = item.get("text")
+            else:
+                text = getattr(item, "text", None)
+            if isinstance(text, str):
+                parts.append(text)
+        return "".join(parts)
+    return str(content)
+
+
 def _reasoning_of(message: Any) -> str:
     if message is None:
         return ""
@@ -104,6 +122,7 @@ class OpenRouterTransport:
         self.api_key_env = api_key_env
         self.model = model
         self._client_factory = client_factory
+        self._client_cache: dict[float, Any] = {}
 
     def _resolve_api_key(self) -> str | None:
         if self.api_key:
@@ -117,11 +136,17 @@ class OpenRouterTransport:
                 "missing_api_key",
                 "未设置环境变量 %s（或在项目根目录 .env 中配置）" % self.api_key_env)
         timeout_s = max(0.001, timeout_ms / 1000.0)
+        cached = self._client_cache.get(timeout_s)
+        if cached is not None:
+            return cached
         if self._client_factory is not None:
-            return self._client_factory(api_key, self.base_url, timeout_s)
-        from openai import OpenAI
+            client = self._client_factory(api_key, self.base_url, timeout_s)
+        else:
+            from openai import OpenAI
 
-        return OpenAI(api_key=api_key, base_url=self.base_url, timeout=timeout_s)
+            client = OpenAI(api_key=api_key, base_url=self.base_url, timeout=timeout_s)
+        self._client_cache[timeout_s] = client
+        return client
 
     def complete(self, messages: list[dict], *, model: str = "",
                  temperature: float = 0.0, max_tokens: int = 1024,
@@ -159,7 +184,7 @@ class OpenRouterTransport:
             raise ProviderError(code) from exc
         choice = (getattr(resp, "choices", None) or [None])[0]
         message = getattr(choice, "message", None)
-        text = getattr(message, "content", None) or ""
+        text = _content_text(getattr(message, "content", None))
         finish_reason = getattr(choice, "finish_reason", None)
         usage = _usage_of(getattr(resp, "usage", None))
         tool_calls = _tool_calls_of(message)
@@ -195,7 +220,7 @@ class OpenRouterTransport:
             for chunk in stream:
                 choice = (getattr(chunk, "choices", None) or [None])[0]
                 delta = getattr(choice, "delta", None) if choice else None
-                text = getattr(delta, "content", None) or "" if delta else ""
+                text = _content_text(getattr(delta, "content", None)) if delta else ""
                 finish = getattr(choice, "finish_reason", None) if choice else None
                 usage = _usage_of(getattr(chunk, "usage", None))
                 if text or finish or usage:
@@ -220,6 +245,8 @@ def _classify_error(exc: BaseException) -> str:
         return exc.code
     if isinstance(exc, TimeoutError) or "timeout" in name or "timeout" in text:
         return "provider_timeout"
+    if "429" in text or "rate limit" in text or "ratelimit" in name or "rate_limit" in text:
+        return "provider_rate_limit"
     if "auth" in name or "401" in text or "403" in text:
         return "provider_auth"
     if "connection" in name or "network" in name:

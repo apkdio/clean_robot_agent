@@ -37,15 +37,38 @@ def _detect_entries(text: str) -> list[tuple[str, str]]:
     return entries
 
 
-def split_numbered_entries(text: str, metadata: dict | None = None) -> list[Document]:
+def _leading_preamble(text: str) -> str:
+    lines = []
+    for line in (text or "").split("\n"):
+        stripped = line.strip()
+        if _ENTRY_RE.match(stripped):
+            break
+        if stripped and not _SECTION_RE.match(stripped):
+            lines.append(line.rstrip())
+    return "\n".join(lines).strip()
+
+
+def split_numbered_entries(text: str, metadata: dict | None = None, *,
+                           chunk_size: int = 600,
+                           chunk_overlap: int = 50) -> list[Document]:
     entries = _detect_entries(text)
     if not entries:
         return []
     base = dict(metadata or {})
+    size = max(1, int(chunk_size))
+    overlap = min(max(0, int(chunk_overlap)), size - 1)
+    preamble = _leading_preamble(text)
     docs: list[Document] = []
-    for section, entry_text in entries:
+    for index, (section, entry_text) in enumerate(entries):
         content = "%s\n%s" % (section, entry_text) if section else entry_text
-        docs.append(Document(page_content=content, metadata=dict(base)))
+        if index == 0 and preamble:
+            content = preamble + "\n" + content
+        if len(content) <= size:
+            docs.append(Document(page_content=content, metadata=dict(base)))
+            continue
+        for chunk in split_text(content, chunk_size=size,
+                                chunk_overlap=overlap):
+            docs.append(Document(page_content=chunk, metadata=dict(base)))
     return docs
 
 
@@ -105,13 +128,16 @@ def _split(text: str, separators: list[str], chunk_size: int,
 def split_text(text: str, *, chunk_size: int = 600, chunk_overlap: int = 50,
                separators: list[str] | None = None) -> list[str]:
     seps = list(separators) if separators is not None else list(_DEFAULT_SEPARATORS)
-    return _split(text, seps, max(1, int(chunk_size)), max(0, int(chunk_overlap)))
+    size = max(1, int(chunk_size))
+    overlap = min(max(0, int(chunk_overlap)), size - 1)
+    return _split(text, seps, size, overlap)
 
 
 def split_document_text(text: str, metadata: dict | None = None, *,
                         chunk_size: int = 600, chunk_overlap: int = 50,
                         separators: list[str] | None = None) -> list[Document]:
-    entries = split_numbered_entries(text, metadata)
+    entries = split_numbered_entries(
+        text, metadata, chunk_size=chunk_size, chunk_overlap=chunk_overlap)
     if entries:
         return entries
     base = dict(metadata or {})

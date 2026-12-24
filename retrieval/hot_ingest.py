@@ -404,7 +404,8 @@ def _run_once_locked(data_dir: str) -> bool:
                             change_detail(os.path.join(data_dir, rel)))
 
     results = apply_changes(data_dir, added, changed, removed)
-    invalidate_runtime_caches()
+    if any(results.get(k) for k in ("added", "changed", "removed")):
+        invalidate_runtime_caches()
 
     failed = set(results.get("failed") or [])
     if failed:

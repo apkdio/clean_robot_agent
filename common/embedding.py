@@ -39,8 +39,10 @@ class EmbeddingClient:
                 else:
                     from openai import OpenAI
 
+                    kwargs = dict(self._kwargs)
+                    kwargs.setdefault("timeout", 30.0)
                     self._client = OpenAI(api_key=self.api_key,
-                                          base_url=self.base_url)
+                                          base_url=self.base_url, **kwargs)
             return self._client
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
@@ -53,13 +55,20 @@ class EmbeddingClient:
                       key=lambda item: getattr(item, "index", 0))
         vectors = [list(getattr(item, "embedding", []) or []) for item in data]
         if len(vectors) != len(texts):
-            logger.warning("[Embed] expected %d vectors, got %d",
-                           len(texts), len(vectors))
+            raise ValueError(
+                "Embedding count mismatch: expected %d, got %d"
+                % (len(texts), len(vectors)))
         return vectors
 
     def embed_query(self, text: str) -> list[float]:
-        vectors = self.embed_documents([text])
-        return vectors[0] if vectors else []
+        resp = self._get_client().embeddings.create(
+            model=self.model, input=text)
+        data = sorted(getattr(resp, "data", None) or [],
+                      key=lambda item: getattr(item, "index", 0))
+        vectors = [list(getattr(item, "embedding", []) or []) for item in data]
+        if not vectors:
+            raise ValueError("Embedding response contained no vectors")
+        return vectors[0]
 
 
 def get_embedding_model(model: str | None = None, base_url: str | None = None,
@@ -68,6 +77,7 @@ def get_embedding_model(model: str | None = None, base_url: str | None = None,
     model = model or cfg.get("model") or _DEFAULT_EMBED_MODEL
     base_url = base_url or cfg.get("base_url") or _DEFAULT_BASE_URL
     api_key = api_key or cfg.get("api_key") or _DEFAULT_API_KEY
+    kwargs.setdefault("timeout", float(cfg.get("timeout_ms", 30000)) / 1000.0)
     key = (model, base_url, api_key, tuple(sorted((k, repr(v)) for k, v in kwargs.items())))
     with _lock:
         if key in _cache:

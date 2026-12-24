@@ -141,9 +141,13 @@ def release_turn_lock(session_id: str, token: str | None = None) -> None:
         _held_locks.pop(key, None)
 
 
-def _rollback_user(session_id: str) -> None:
+def _rollback_user(session_id: str, sink: Any = None) -> None:
+    target = sink if sink is not None else session_store
+    cleanup = getattr(target, "cleanup_interrupted_turn", None)
+    if not callable(cleanup):
+        return
     try:
-        session_store.cleanup_interrupted_turn(session_id)
+        cleanup(session_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[ChatService] rollback user failed: %s", exc)
 
@@ -153,14 +157,19 @@ def generate_session_title(query: str) -> str:
     return (str(query or "").strip()[:20] or "新会话")
 
 
-def _finish_turn(session_id: str, query: str, answer: str) -> dict:
+def _finish_turn(session_id: str, query: str, answer: str,
+                 sink: Any = None) -> dict:
     """正常收尾：assistant 落盘、首轮生成标题、返回 meta。"""
     from trace import read as trace_read
 
-    session_store.append_message(session_id, "assistant", answer)
+    target = sink if sink is not None else session_store
+    if hasattr(target, "append_message"):
+        target.append_message(session_id, "assistant", answer)
     try:
-        if not session_store.get_session_title(session_id):
-            session_store.set_session_title(session_id, generate_session_title(query))
+        get_title = getattr(target, "get_session_title", None)
+        set_title = getattr(target, "set_session_title", None)
+        if callable(get_title) and callable(set_title) and not get_title(session_id):
+            set_title(session_id, generate_session_title(query))
     except Exception as exc:  # noqa: BLE001
         logger.warning("[ChatService] set title failed: %s", exc)
     meta: dict[str, Any] = {"branch": "", "anchor": None}
@@ -190,16 +199,22 @@ def _default_ask_stream(request: ChatRequest, *,
     )
 
 
-def _rollback_retry_if_same_query(session_id: str, query: str) -> None:
+def _rollback_retry_if_same_query(session_id: str, query: str,
+                                  sink: Any = None) -> None:
     """保留外层「重新回答」语义：上一轮 user 与本次 query 相同时先回滚上一轮。"""
+    target = sink if sink is not None else session_store
+    get_recent = getattr(target, "get_recent", None)
+    rollback = getattr(target, "rollback_last_user_message", None)
+    if not callable(get_recent) or not callable(rollback):
+        return
     try:
-        rows = session_store.get_recent(session_id)
+        rows = get_recent(session_id)
     except Exception:  # noqa: BLE001
         return
     for row in reversed(rows or []):
         if row.get("role") == "user":
             if str(row.get("content") or "").strip() == str(query or "").strip():
-                session_store.rollback_last_user_message(session_id)
+                rollback(session_id)
             break
 
 
@@ -218,15 +233,16 @@ def stream_turn(request: ChatRequest, ask_stream_func=None, *,
                 ops_registry=ops_registry, **kwargs)
 
     sid = request.session_id
+    sink = message_sink if message_sink is not None else session_store
     probe = make_stop_probe(sid)
     parts: list[str] = []
     completed = False
     stopped = False
     stream = None
     try:
-        _rollback_user(sid)
+        _rollback_user(sid, sink)
         if request.retry:
-            _rollback_retry_if_same_query(sid, request.query)
+            _rollback_retry_if_same_query(sid, request.query, sink)
         try:
             stream = ask_stream_func(request, stop_check=probe)
             for chunk in stream:
@@ -239,7 +255,7 @@ def stream_turn(request: ChatRequest, ask_stream_func=None, *,
                 stopped = True
         except Exception as exc:  # noqa: BLE001
             logger.error("[ChatService] turn failed: %s", exc)
-            _rollback_user(sid)
+            _rollback_user(sid, sink)
             yield TurnEvent(kind="error", text="生成失败，请重试")
             yield TurnEvent(kind="done")
             completed = True
@@ -252,15 +268,15 @@ def stream_turn(request: ChatRequest, ask_stream_func=None, *,
                 except Exception:  # noqa: BLE001
                     pass
         if stopped:
-            _rollback_user(sid)
+            _rollback_user(sid, sink)
             yield TurnEvent(kind="stopped")
             completed = True
             return
         try:
-            meta = _finish_turn(sid, request.query, "".join(parts))
+            meta = _finish_turn(sid, request.query, "".join(parts), sink)
         except Exception as exc:  # noqa: BLE001
             logger.error("[ChatService] finish turn failed: %s", exc)
-            _rollback_user(sid)
+            _rollback_user(sid, sink)
             yield TurnEvent(kind="error", text="生成失败，请重试")
             yield TurnEvent(kind="done")
             completed = True
@@ -270,5 +286,5 @@ def stream_turn(request: ChatRequest, ask_stream_func=None, *,
         completed = True
     finally:
         if not completed:
-            _rollback_user(sid)
+            _rollback_user(sid, sink)
         clear_stop(sid)

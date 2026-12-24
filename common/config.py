@@ -1,13 +1,20 @@
 """读取独立项目的 YAML 配置，不依赖外层 clean_robot_agent。"""
 from __future__ import annotations
 
+import copy
 import os
+import threading
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from common.logging import get_logger
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+logger = get_logger("common.config")
+_CONFIG_CACHE: dict[str, tuple[int, int, dict]] = {}
+_CONFIG_LOCK = threading.RLock()
 
 
 def load_env_file(path: Path | None = None) -> dict[str, str]:
@@ -56,15 +63,37 @@ def config_path(name: str = "agent") -> Path:
     return PROJECT_ROOT / "config" / f"{name}.yaml"
 
 
+def reset_config_cache() -> None:
+    with _CONFIG_LOCK:
+        _CONFIG_CACHE.clear()
+
+
 def load_yaml(name: str = "agent") -> dict:
     path = config_path(name)
     if not path.is_file():
         return {}
     try:
-        with path.open("r", encoding="utf-8") as f:
-            data = yaml.safe_load(f) or {}
-        return data if isinstance(data, dict) else {}
-    except Exception:
+        stat = path.stat()
+        signature = (stat.st_mtime_ns, stat.st_size)
+        key = str(path)
+        with _CONFIG_LOCK:
+            cached = _CONFIG_CACHE.get(key)
+            if cached is not None and cached[:2] == signature:
+                return copy.deepcopy(cached[2])
+        try:
+            with path.open("r", encoding="utf-8") as f:
+                data = yaml.safe_load(f) or {}
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[Config] load %s failed: %s", path, exc)
+            return {}
+        if not isinstance(data, dict):
+            logger.error("[Config] %s is not a mapping, fallback to {}", path)
+            data = {}
+        with _CONFIG_LOCK:
+            _CONFIG_CACHE[key] = (signature[0], signature[1], copy.deepcopy(data))
+        return data
+    except OSError as exc:
+        logger.warning("[Config] stat/read %s failed: %s", path, exc)
         return {}
 
 

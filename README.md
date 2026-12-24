@@ -68,6 +68,19 @@ result = search_knowledge("云顶 X2 价格", domain="model")
 `result.full_kb` 标识本次检索最终是否覆盖全库（未限定 `domain`，或限定的 domain 首轮不达标后触发了撤域全库二次召回），`result.score_kind` 为 `rerank` 或 `dense`（精排降级）。
 
 检索与模型能力均在本项目内实现并通过 `tests/test_import_isolation.py` 隔离外层代码：LLM 使用 `provider/transport.py` 的 OpenAI 兼容传输（OpenRouter，`robot_key`）；embedding 使用 `common/embedding.py`（默认本地 Ollama `bge-m3`）；精排使用 `retrieval/reranker.py`（`BAAI/bge-reranker-v2-m3`，模型不可用时降级，加载失败后按冷却时间重试）；dense 使用 `chromadb` 本地持久化目录；sparse 使用本地 BM25 缓存。dense/sparse 单路检索异常时保留另一路结果并标记 `dense_degraded/sparse_degraded`，双路都失败才返回 `tool_error`。
+编号条目切分会保留非标题前言并拆分超长条目，`chunk_overlap` 会 clamp 到 `chunk_size - 1`；空语料会清空 BM25 索引。Provider 空响应返回 `empty_response`，content parts 会拼成文本，429 归类为 `provider_rate_limit`。
+
+## 配置
+
+首次初始化可复制模板（`.yaml` 本地配置在 `.gitignore` 中）：
+
+```powershell
+Copy-Item config\agent_template.yaml config\agent.yaml
+Copy-Item config\rag_template.yaml config\rag.yaml
+Copy-Item config\chroma_template.yaml config\chroma.yaml
+```
+
+`common/config.py` 按文件 `(mtime_ns, size)` 缓存 YAML 并返回副本，解析失败会记录 error 日志；修改文件后自动失效，也可调用 `reset_config_cache()`。
 
 ## 运行 workflow
 
@@ -78,7 +91,7 @@ result = search_knowledge("云顶 X2 价格", domain="model")
 `OpsLoopStage` 按 `ctx.ops.name` 懒加载 `service/<service>/` 的 prompt / args schema，模型返回 `{"answer": str|null, "args": object|null}`：
 - `args` 为对象且 `answer` 为空时，调用 `ops/` 注册表中对应 executor；executor 自己校验参数并返回 `OpReply` / `OpError` / `NotMine`；
 - 可重试 `OpError` 会把错误作为 observation 回填进 OpsLoop 内存消息，让模型在预算内修正 args 后重试；`OpReply` 的文本作为工具结果回填，模型据 observation 产出最终 answer；若最后一轮仍输出 args、没有余量产出 answer，代码不会执行 executor，直接按 `max_attempts` 固定拒答（attempt_log 记 `last_turn_args`，不会把原始工具 observation 直接当用户答案）；
-- `answer` 非空且 `args` 为空时，写入 `ctx.direct_answer` 并 Handoff 给 `generation`；两者同时存在/同时为空按非法格式反馈重试；
+- `answer` 非空且 `args` 为空时，写入 `ctx.direct_answer` 并 Handoff 给 `generation`；两者同时存在/同时为空按非法格式反馈重试；`max_turns` 计模型输出总轮数，最后一轮用于 answer，因此实际工具执行最多 `max_turns - 1` 轮；
 - `GenerationStage` 不调用 LLM，只应用 `reply_policy` prefix 后按块节流 yield（`Finish(stream=...)`；默认 `chunk_size=4`、`chunk_delay_ms=25`，可通过构造参数调整或设 `chunk_delay_ms=0` 关闭），由 `Workflow.iter_run` 逐块输出、全部消费后落 assistant 会话。trace 记录 `route.ops`（op/args/outcome/next/executor facts）、`ops_loop` 事实块（attempt_log/stop_reason/state/refuse_reason）、`ops_loop.decision` 节点、`route.generation`（source/chars/chunks/prefix_kind）、`generate` 节点和 `stage.generate` span（含 `stream_completed`）。
 OpsLoop 的工具结果会包在 `<<<UNTRUSTED_EXTERNAL_DATA>>>` / `<<<END_UNTRUSTED_EXTERNAL_DATA>>>` 中，按 `max_observation_chars`（默认 4000，可由 provider 配置或 `OpsLoopStage` 参数覆盖）做结构化截断：JSON observation 优先删减 `usable` 并收缩长字符串，保持合法 JSON 并标记 `observation_truncated`；`OpError.details` 只回填白名单字段。
 `ContextBuilder` 历史截断后会修复 assistant `tool_calls` 与 `tool` 消息配对，丢弃孤立 tool；OpsLoop 初始预算块不再写静态当前轮次，动态进度由每条新消息末尾的 `[轮次进度]` 提供；超预算时依次裁剪历史、最后 user 内容和 system 并标记 `truncated`。
@@ -130,7 +143,7 @@ D:\clean_robot_agent\clean_robot_agentloop\.venv\Scripts\python.exe D:\clean_rob
 
 - 默认端口 `5050`（`PORT` 可覆盖）；默认使用真实 `LoopProvider`（只读取配置指定的 `robot_key`，不存在时不回退到其他 key 变量；支持项目根目录 `.env` 配置，且不覆盖已有环境变量），本地调试可设 `AGENTLOOP_PROVIDER=mock` 使用 mock LLM。
   - `.env` 示例：`robot_key=你的key`（`.env` 已在 `.gitignore` 中忽略）。
-- 前端 `webapp/templates/index.html` 基于外层项目复制改造：移除知识库管理按钮/抽屉及上传、清空、状态相关逻辑，保留聊天、历史会话、停止/重答与反馈条；欢迎区通过 `display` 显隐而不是删除节点；只有收到 `meta` 且正常结束才挂反馈条，错误帧/非 2xx/连接失败恢复重答按钮且不挂反馈条；`webapp/static/vendor/`（FontAwesome、marked.min.js）保留本地依赖；`/` 注入 `feedback_reasons` 后 `render_template`。
+- 前端 `webapp/templates/index.html` 基于外层项目复制改造：移除知识库管理按钮/抽屉及上传、清空、状态相关逻辑，保留聊天、历史会话、停止/重答与反馈条；欢迎区通过 `display` 显隐而不是删除节点；只有收到 `meta` 且正常结束才挂反馈条，错误帧/非 2xx/连接失败恢复重答按钮且不挂反馈条；历史消息只渲染 user/assistant（跳过 tool 角色），已移除遗留 typing DOM；反馈条服务端字段做 HTML 转义；`webapp/static/vendor/`（FontAwesome、marked.min.js）保留本地依赖；`/` 注入 `feedback_reasons` 后 `render_template`。
 - 已接接口：
   - `GET /`：聊天页（含历史会话抽屉和反馈条）；
   - `GET /api/health`、`GET /api/config`（返回 `mode / mode_label / model / collection_name`）；

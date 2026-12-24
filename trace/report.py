@@ -34,25 +34,17 @@ def render_turn(turn: dict) -> str:
                 call.get("status"), call.get("ms"), call.get("model")))
     if turn.get("agent_loop"):
         al = turn["agent_loop"]
-        if "attempt_log" in al or "attempts" in al:
-            lines.append("agent_loop: attempts=%s/%s stop=%s state=%s" % (
-                al.get("attempts"), al.get("max_attempts"),
-                al.get("stop_reason"), al.get("state")))
-            if al.get("refuse_reason"):
-                lines.append("refuse: reason=%s fallback=%s" % (
-                    al.get("refuse_reason"), al.get("fallback")))
-            for item in al.get("attempt_log") or []:
-                lines.append("  #%s %s validation=%s errors=%s" % (
-                    item.get("attempt"), item.get("status"),
-                    item.get("decision_state"),
-                    ",".join(str(e) for e in (item.get("errors") or []))))
-        else:
-            lines.append("agent_loop: steps=%s stop=%s" % (
-                al.get("steps_used"), al.get("stop_reason")))
-            for step in al.get("steps") or []:
-                lines.append("  %s %s/%s validation=%s reason=%s" % (
-                    step.get("i"), step.get("action"), step.get("ops"),
-                    step.get("validation"), step.get("reason")))
+        lines.append("agent_loop: attempts=%s/%s stop=%s state=%s" % (
+            al.get("attempts"), al.get("max_attempts"),
+            al.get("stop_reason"), al.get("state")))
+        if al.get("refuse_reason"):
+            lines.append("refuse: reason=%s fallback=%s" % (
+                al.get("refuse_reason"), al.get("fallback")))
+        for item in al.get("attempt_log") or []:
+            lines.append("  #%s %s validation=%s errors=%s" % (
+                item.get("attempt"), item.get("status"),
+                item.get("decision_state"),
+                ",".join(str(e) for e in (item.get("errors") or []))))
     if turn.get("ops_loop"):
         ol = turn["ops_loop"]
         lines.append("ops_loop: op=%s attempts=%s/%s stop=%s state=%s" % (

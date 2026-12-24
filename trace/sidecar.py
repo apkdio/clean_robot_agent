@@ -40,6 +40,9 @@ def append_jsonl(path: str, record: dict, durable: bool = False) -> bool:
         return False
 
 
+_ENVELOPE_KEYS = ("v", "ts", "session_id", "turn_index", "event")
+
+
 def event(event_name: str, **facts) -> None:
     from trace import store
 
@@ -58,12 +61,14 @@ def event(event_name: str, **facts) -> None:
         }
         for key, value in (facts or {}).items():
             if isinstance(value, dict):
-                rec.update(value)
-            else:
+                for sub_key, sub_value in value.items():
+                    if sub_key not in _ENVELOPE_KEYS:
+                        rec[sub_key] = sub_value
+            elif key not in _ENVELOPE_KEYS:
                 rec[key] = value
         append_jsonl(path, rec)
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[Trace] sidecar event failed: %s", type(exc).__name__)
 
 
 def events_of(session_id: str, day: str = "") -> list[dict]:
@@ -154,10 +159,10 @@ def append_chunk_record(record: dict) -> str:
     return path
 
 
-def feedback_turn(ctx: dict, rating: str, reason: str = "", note: str = "") -> None:
+def feedback_turn(ctx: dict, rating: str, reason: str = "", note: str = "") -> bool:
     sid = (ctx or {}).get("session_id")
     if not sid or not (ctx or {}).get("date"):
-        return
+        return False
     rec = {
         "v": SIDE_VERSION,
         "ts": datetime.now().isoformat(timespec="seconds"),
@@ -169,11 +174,13 @@ def feedback_turn(ctx: dict, rating: str, reason: str = "", note: str = "") -> N
         "reason": reason or "",
         "note": note or "",
     }
-    append_jsonl(paths.path(sid, FEEDBACK_KIND, day=ctx.get("date"), create=True), rec)
+    return append_jsonl(
+        paths.path(sid, FEEDBACK_KIND, day=ctx.get("date"), create=True), rec)
 
 
 def feedback_of(session_id: str, date: str, turn_index: int) -> dict:
     path = paths.path(session_id, FEEDBACK_KIND, day=date)
+    found = {}
     try:
         with open(path, encoding="utf-8") as f:
             for line in f:
@@ -182,7 +189,7 @@ def feedback_of(session_id: str, date: str, turn_index: int) -> dict:
                 except ValueError:
                     continue
                 if rec.get("turn_index") == turn_index:
-                    return rec
+                    found = rec
     except OSError:
         pass
-    return {}
+    return found
