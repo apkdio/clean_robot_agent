@@ -257,10 +257,11 @@ class KnowledgeSearchOpsLoopTests(unittest.TestCase):
         self.assertEqual(seen[0]["step"], 1)
 
         system = client.calls[1]["messages"][0]["content"]
-        self.assertIn("knowledge_search 服务", system)
+        self.assertIn("服务名称", system)
+        self.assertIn("知识库检索（knowledge_search）", system)
         self.assertIn("混合检索 `search` 接口", system)
         self.assertIn("原始问题", system)
-        self.assertNotIn("service_point 服务", system)
+        self.assertNotIn("service_point", system)
 
         row = self._latest("ks-wf")
         nodes = {n["node"]: n["status"] for n in row["path"]}

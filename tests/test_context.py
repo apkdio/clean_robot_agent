@@ -53,8 +53,12 @@ class ContextBuilderTests(unittest.TestCase):
         self.assertEqual(phase.messages[1]["content"], "你好，请问有什么可以帮您")
         content = phase.messages[-1]["content"]
         positions = [content.index(h) for h in (
-            "## 当前 query", "## 阶段输入", "## 工具结果", "## 预算与停止条件")]
+            "## 当前 query", "## 阶段输入")]
         self.assertEqual(positions, sorted(positions))
+        self.assertNotIn("## 工具结果", content)
+        self.assertNotIn("## 预算与停止条件", content)
+        self.assertNotIn("剩余检索次数", content)
+        self.assertNotIn("可用工具：无", content)
         self.assertIn("原始 query：云顶 X2 多少钱", content)
         self.assertEqual(set(phase.summary), {
             "history_msgs", "est_tokens", "truncated", "tools"})
@@ -174,6 +178,28 @@ class ContextBuilderTests(unittest.TestCase):
             turn, LoopContext(session_id="s1", turn_index=1),
             _spec("agent_loop"), history=[])
         self.assertIn("（无额外业务输入）", main.messages[0]["content"])
+
+    def test_system_contract_preserves_deep_schema(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                "outer": {
+                    "type": "object",
+                    "properties": {
+                        "inner": {
+                            "type": "string",
+                            "enum": ["a", "b"],
+                        },
+                    },
+                },
+            },
+        }
+        phase = ContextBuilder().build(
+            _turn(), LoopContext(session_id="s1", turn_index=1),
+            _spec("agent_loop", schema=schema), history=[])
+        self.assertIn('"enum":["a","b"]', phase.system)
+        self.assertNotIn('"type":null', phase.system)
+        self.assertNotIn('"enum":null', phase.system)
 
     def test_ops_loop_budget_describes_selected_tool(self):
         turn = _turn("那有没有什么优惠政策呢")

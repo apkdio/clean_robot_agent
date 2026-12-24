@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from common.logging import get_logger
-from common.prompts import load_prompt
+from common.prompts import load_prompt, render_text
 from common.word_dict import AFTERSALES_HOTLINE, REFUSE_REPLY, SAFETY_STOP_REPLY
 from context import store as session_store
 from context.builder import ContextBuilder
@@ -12,6 +12,7 @@ from context.decision import (
     DecisionValidator,
     ValidationResult,
     build_main_decision_schema,
+    render_reason_enums,
 )
 from context.turn_context import TurnContext
 from provider.loop_provider import LoopProvider, parse_json_object
@@ -25,12 +26,22 @@ logger = get_logger("stages.agent_loop")
 
 DEFAULT_MAIN_SYSTEM_PROMPT = (
     "你是扫地机器人客服的主决策助手。读取最近对话与当前 query，输出一个 MainDecision JSON；"
-    "只输出 JSON 对象，不要解释或代码块。"
+    "只输出 JSON 对象，不要解释或代码块。\n\n"
+    "可用的 ops.name：\n$tool_menu\n\n"
+    "reason 枚举：\n$reason_enums"
 )
 
 
-def _default_system_prompt() -> str:
-    return load_prompt("main_decision", DEFAULT_MAIN_SYSTEM_PROMPT)
+def _default_system_prompt(allowed_ops=None) -> str:
+    template = load_prompt("main_decision", DEFAULT_MAIN_SYSTEM_PROMPT)
+    if allowed_ops is None:
+        return template
+    from service import render_tool_menu
+
+    return render_text("main_decision", template, {
+        "tool_menu": render_tool_menu(allowed_ops),
+        "reason_enums": render_reason_enums(),
+    })
 
 
 HANDOFF_TARGETS = {
@@ -62,7 +73,7 @@ class AgentLoopStage:
         self.spec = LoopSpec(
             stage="agent_loop",
             system=(system_prompt if system_prompt is not None
-                    else _default_system_prompt()),
+                    else _default_system_prompt(self.validator.allowed_ops)),
             schema=self.schema,
             max_turns=1,
             tools=[],

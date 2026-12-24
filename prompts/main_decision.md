@@ -34,10 +34,8 @@
 - 其余情况输出 good。只允许 good 或 bad。
 
 ### 5. ops（操作）
-domain=robot 且 safety.level=none 时，ops 必须且只能选择一个操作，answer 必须为 null。只输出选中的工具名 `ops.name`，不要输出 `args`；参数由后续 Ops Loop 加载对应工具规范后提取并校验。可用的 ops.name 只有三个：
-- knowledge_search：常规产品/选购/型号参数/价格/使用/维护/故障/售后知识问答。优先使用这个操作。
-- find_models：用户要求按预算、户型、养宠、需求筛选或推荐具体型号，或承接上一轮推荐继续追问更便宜/更新等条件时。
-- service_point：用户询问售后网点、维修网点、地址、到店/上门服务地点等信息时。
+domain=robot 且 safety.level=none 时，ops 必须且只能选择一个操作，answer 必须为 null。只输出选中的工具名 `ops.name`，不要输出 `args`；参数由后续 Ops Loop 加载对应工具规范后提取并校验。可用的 ops.name：
+$tool_menu
 
 澄清与追问不单独选择操作：Ops Loop 在参数不足或需要确认条件时，会直接输出 answer 向用户追问；SOP 已并入 knowledge_search / find_models / service_point 的工具执行循环。不要输出列表之外的操作名。
 
@@ -48,11 +46,7 @@ domain=robot 且 safety.level=none 时，ops 必须且只能选择一个操作�
 ### 7. confidence 与 reason
 - confidence 包含 domain、safety、ops 三个 0 到 1 之间的置信度；没有 ops 时 ops 可以输出 null。
 - reason 必须使用下面给定的枚举值，不要写自由文本：
-  - reason.domain：explicit_robot / context_robot / chitchat / offtopic / ambiguous / rule_fallback
-  - reason.safety：danger_signal / no_danger_signal / rule_fallback
-  - reason.rewrite：none / coreference / typo / normalization / context_completion
-  - reason.ops：llm_selected / rule_fallback / none
-  - reason.emotion：no_negative_signal / negative_signal
+$reason_enums
 - 结合历史才能看出是机器人问题时用 context_robot；当前 query 本身就明确是机器人问题时用 explicit_robot。
 
 ## 互斥约束（必须同时满足）
