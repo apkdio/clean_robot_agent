@@ -12,8 +12,12 @@ def load_prompt() -> str:
     return TOOL.render()
 
 
-# 导入 executor 触发 service_point 注册到 ops 注册表。
-from .executor import execute_service_point  # noqa: E402,F401
+def __getattr__(name):
+    if name == "execute_service_point":
+        from .executor import execute_service_point
+        return execute_service_point
+    raise AttributeError(name)
+
 
 __all__ = [
     "ARGS_SCHEMA",

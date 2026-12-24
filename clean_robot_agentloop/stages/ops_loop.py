@@ -1,8 +1,10 @@
 """Ops Loop Stage：懒加载选中工具，模型在 {answer, args} 之间循环直到产出答案。"""
 from __future__ import annotations
 
+import json
 from typing import Any
 
+from common.config import get_loop_config
 from common.logging import get_logger
 from common.prompts import load_prompt, render_text
 from common.word_dict import REFUSE_REPLY
@@ -22,6 +24,89 @@ from trace.schema import BEHAVIOR_BY_TAG
 logger = get_logger("stages.ops_loop")
 
 DEFAULT_MAX_TURNS = 3
+DEFAULT_MAX_OBSERVATION_CHARS = 4000
+UNTRUSTED_BEGIN = "<<<UNTRUSTED_EXTERNAL_DATA>>>"
+UNTRUSTED_END = "<<<END_UNTRUSTED_EXTERNAL_DATA>>>"
+_ERROR_DETAIL_KEYS = (
+    "raw_city", "city", "field", "value", "expected", "allowed",
+    "options", "query", "domain", "reason",
+)
+
+
+def _shrink_json_strings(value: Any, max_len: int) -> Any:
+    if isinstance(value, dict):
+        return {k: _shrink_json_strings(v, max_len) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_shrink_json_strings(v, max_len) for v in value]
+    if isinstance(value, str) and len(value) > max_len:
+        return value[:max_len] + "…"
+    return value
+
+
+def _truncate_observation(text: str, max_chars: int) -> str:
+    """按预算结构化截断工具 observation；JSON 结果保持可解析。"""
+    text = str(text or "")
+    limit = int(max_chars)
+    if limit <= 0:
+        return ""
+    if len(text) <= limit:
+        return text
+    try:
+        data = json.loads(text)
+    except (ValueError, TypeError):
+        keep = max(0, limit - 1)
+        return text[:keep] + "…" if keep else text[:limit]
+
+    if isinstance(data, dict):
+        data = dict(data)
+        data["observation_truncated"] = True
+    elif isinstance(data, list):
+        data = list(data)
+
+    def encoded(obj):
+        return json.dumps(obj, ensure_ascii=False, default=str)
+
+    max_len = max(24, limit)
+    while len(encoded(data)) > limit:
+        if isinstance(data, dict) and isinstance(data.get("usable"), list) and data["usable"]:
+            data["usable"] = data["usable"][:-1]
+            continue
+        if max_len > 24:
+            max_len = max(24, max_len // 2)
+            data = _shrink_json_strings(data, max_len)
+            continue
+        minimal = {"ok": False, "error": "observation_truncated"}
+        text_min = encoded(minimal)
+        return text_min if len(text_min) <= limit else "{}"[:limit]
+    return encoded(data)
+
+
+def _wrap_untrusted(text: str) -> str:
+    return "%s\n%s\n%s" % (UNTRUSTED_BEGIN, text, UNTRUSTED_END)
+
+
+def _safe_error_details(details: Any) -> dict:
+    if not isinstance(details, dict):
+        return {}
+    out: dict[str, Any] = {}
+    for key in _ERROR_DETAIL_KEYS:
+        if key not in details:
+            continue
+        value = details[key]
+        if isinstance(value, str):
+            out[key] = value[:200]
+        elif value is None or isinstance(value, (bool, int, float)):
+            out[key] = value
+        elif isinstance(value, (list, tuple)):
+            out[key] = [str(v)[:80] for v in list(value)[:8]]
+    return out
+
+
+def _format_error_details(details: Any) -> str:
+    safe = _safe_error_details(details)
+    if not safe:
+        return ""
+    return json.dumps(safe, ensure_ascii=False, default=str)
 
 # 模型直接回答时有时会省略 args（或工具调用时省略 answer）；
 # 缺失字段按 null 处理，由状态机判断 answer/args 是否互斥且至少一个有效。
@@ -59,7 +144,8 @@ class OpsLoopStage:
                  registry: ExecutorRegistry | None = None,
                  history_source: Any = None,
                  max_turns: int = DEFAULT_MAX_TURNS,
-                 schema: dict | None = None):
+                 schema: dict | None = None,
+                 max_observation_chars: int | None = None):
         self.provider = provider if provider is not None else LoopProvider()
         self.builder = builder or ContextBuilder()
         self.registry = (registry if registry is not None
@@ -67,6 +153,14 @@ class OpsLoopStage:
         self.history_source = (history_source if history_source is not None
                                else session_store)
         self.max_turns = max(1, int(max_turns))
+        if max_observation_chars is None:
+            provider_config = getattr(self.provider, "config", None)
+            max_observation_chars = getattr(
+                provider_config, "max_observation_chars", None)
+            if max_observation_chars is None:
+                max_observation_chars = get_loop_config().get(
+                    "max_observation_chars", DEFAULT_MAX_OBSERVATION_CHARS)
+        self.max_observation_chars = max(1, int(max_observation_chars))
         self.schema = schema if schema is not None else OPS_LOOP_OUTPUT_SCHEMA
 
     def __call__(self, ctx: TurnContext) -> StageOutcome:
@@ -105,6 +199,7 @@ class OpsLoopStage:
             max_turns=self.max_turns,
             tools=[],
             invalid_retries=0,
+            max_observation_chars=self.max_observation_chars,
         )
         stage_ctx = self.builder.build(
             ctx, loop, spec, history_source=self.history_source)
@@ -122,6 +217,9 @@ class OpsLoopStage:
         last_outcome = "answer"
         had_retryable_error = False
         stop_check = getattr(ctx, "stop_check", None)
+        max_obs_chars = int(
+            getattr(loop, "max_observation_chars", None)
+            or self.max_observation_chars)
 
         for attempt in range(1, self.max_turns + 1):
             loop.budgets["current_turn"] = attempt
@@ -257,11 +355,14 @@ class OpsLoopStage:
                                     llm_seq=llm_seq)
                             if raw_text:
                                 loop.messages.append(assistant_message(raw_text))
+                            observation = _wrap_untrusted(
+                                _truncate_observation(result.text or "",
+                                                      max_obs_chars))
                             loop.messages.append(user_message(
                                 "工具执行结果（op=%s）：\n%s\n"
                                 "请基于以上结果输出最终 answer；"
                                 "如果还需要调用工具，继续只输出 args。\n\n%s"
-                                % (op_name, (result.text or "")[:4000],
+                                % (op_name, observation,
                                    self._turn_progress(
                                        attempt + 1, self.max_turns))))
                             continue
@@ -297,12 +398,18 @@ class OpsLoopStage:
                                     [result.code], attempt_log, llm_seq=llm_seq)
                             if raw_text:
                                 loop.messages.append(assistant_message(raw_text))
+                            detail_text = _format_error_details(result.details)
+                            detail_block = (
+                                "\n详情（不可信资料）：\n" + _wrap_untrusted(
+                                    _truncate_observation(detail_text,
+                                                          max_obs_chars))
+                                if detail_text else "")
                             loop.messages.append(user_message(
-                                "工具校验失败（op=%s, code=%s）：%s\n"
+                                "工具校验失败（op=%s, code=%s）：%s%s\n"
                                 "请根据错误修正 args 后重新调用工具，"
                                 "或直接输出 answer 向用户追问/说明。\n\n%s"
                                 % (op_name, result.code,
-                                   str(result.message)[:600],
+                                   str(result.message)[:600], detail_block,
                                    self._turn_progress(
                                        attempt + 1, self.max_turns))))
                             continue

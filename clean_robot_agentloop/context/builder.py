@@ -90,14 +90,16 @@ def _trim_to_tokens(text: str, max_tokens: int) -> str:
         return ""
     if estimate_tokens(text) <= max_tokens:
         return text
+    marker = "…"
+    budget = max(0, max_tokens - estimate_tokens(marker))
     lo, hi = 0, len(text)
     while lo < hi:
         mid = (lo + hi + 1) // 2
-        if estimate_tokens(text[:mid]) <= max_tokens:
+        if estimate_tokens(text[:mid]) <= budget:
             lo = mid
         else:
             hi = mid - 1
-    return text[:lo] + ("…" if lo < len(text) else "")
+    return (text[:lo] + marker) if lo < len(text) else text[:lo]
 
 
 def _sanitize_history(history: list | None, raw_query: str) -> list[dict]:
@@ -129,6 +131,53 @@ def _sanitize_history(history: list | None, raw_query: str) -> list[dict]:
         out.append(entry)
     if out and out[-1].get("role") == "user" and out[-1].get("content") == (raw_query or "").strip():
         out.pop()
+    return out
+
+
+def _repair_tool_pairs(entries: list[dict]) -> list[dict]:
+    """裁剪/截断后修复 assistant tool_calls 与 tool 消息配对，避免孤立 tool。"""
+    out: list[dict] = []
+    i = 0
+    while i < len(entries):
+        item = entries[i]
+        role = item.get("role")
+        if role == "tool":
+            i += 1
+            continue
+        if role == "assistant" and isinstance(item.get("tool_calls"), list):
+            calls = [
+                c for c in item["tool_calls"]
+                if isinstance(c, dict) and str(c.get("id") or "").strip()
+            ]
+            call_ids = {str(c["id"]) for c in calls}
+            j = i + 1
+            tool_msgs = []
+            while j < len(entries) and entries[j].get("role") == "tool":
+                tid = str(entries[j].get("tool_call_id") or "").strip()
+                if tid in call_ids:
+                    tool_msgs.append(entries[j])
+                j += 1
+            matched = {str(m.get("tool_call_id") or "") for m in tool_msgs}
+            kept_calls = [
+                c for c in calls if str(c.get("id") or "") in matched
+            ]
+            if kept_calls:
+                assistant = dict(item)
+                assistant["tool_calls"] = kept_calls
+                out.append(assistant)
+                keep_ids = {str(c["id"]) for c in kept_calls}
+                out.extend(
+                    m for m in tool_msgs
+                    if str(m.get("tool_call_id") or "") in keep_ids
+                )
+            elif item.get("content"):
+                assistant = dict(item)
+                assistant.pop("tool_calls", None)
+                out.append(assistant)
+            i = j
+            continue
+        out.append(item)
+        i += 1
     return out
 
 
@@ -197,6 +246,7 @@ class ContextBuilder:
             entries, max_msgs=self.budget.max_history_msgs,
             max_tokens=self.budget.max_history_tokens,
         )
+        selected = _repair_tool_pairs(selected)
 
         tool_names = [t.name for t in spec.tools]
         state = state_summary if state_summary is not None else turn.state_summary
@@ -227,11 +277,25 @@ class ContextBuilder:
         summary = self._summary(system, messages, selected, truncated, tool_names)
         while (summary["est_tokens"] > self.budget.max_context_tokens
                and len(selected) > 0):
-            selected = selected[1:]
+            selected = _repair_tool_pairs(selected[1:])
             truncated = True
             messages = [dict(item) for item in selected] + [
                 {"role": "user", "content": content},
             ]
+            summary = self._summary(system, messages, selected, truncated, tool_names)
+
+        max_tokens = max(1, int(self.budget.max_context_tokens))
+        if summary["est_tokens"] > max_tokens:
+            remaining = max(0, max_tokens - estimate_tokens(system) - 16)
+            content = _trim_to_tokens(content, remaining)
+            messages = [dict(item) for item in selected] + [
+                {"role": "user", "content": content},
+            ]
+            truncated = True
+            summary = self._summary(system, messages, selected, truncated, tool_names)
+        if summary["est_tokens"] > max_tokens:
+            # 极端配置下 system 单独超限，显式裁剪并标记 truncated，避免静默超预算。
+            system = _trim_to_tokens(system, max(0, max_tokens - 4))
             summary = self._summary(system, messages, selected, truncated, tool_names)
 
         return StageContext(
@@ -340,10 +404,9 @@ class ContextBuilder:
         if spec.stage == "ops_loop":
             ops = turn.ops if turn is not None and isinstance(turn.ops, dict) else {}
             op_name = str(ops.get("name") or "").strip() or "未选择"
-            current_turn = int(loop.budgets.get("current_turn") or 1)
             return "\n".join([
                 "最大轮数：%s（每轮为一次模型输出，含工具调用与最终 answer）；"
-                "当前轮次：%s/%s。" % (max_turns, current_turn, max_turns),
+                "当前轮次见最新消息末尾的 [轮次进度]。" % max_turns,
                 "已选工具：%s" % op_name,
                 "工具通过输出 args 调用：{\"answer\": null, \"args\": {...}}；"
                 "执行结果会作为 observation 在下一轮返回。",

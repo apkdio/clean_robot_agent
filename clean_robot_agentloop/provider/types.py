@@ -130,6 +130,7 @@ class LoopContext:
     stage: str = ""
     budgets: dict = field(default_factory=dict)
     search_turns: int = 0
+    max_observation_chars: int | None = None
     steps: list[LoopStep] = field(default_factory=list)
     evidence: list = field(default_factory=list)
     citations: list = field(default_factory=list)
@@ -145,6 +146,7 @@ class LoopContext:
         """Stage 退出时清空运行态；身份/锚点保留给 finally 之后的日志定位。"""
         self.budgets.clear()
         self.search_turns = 0
+        self.max_observation_chars = None
         self.steps.clear()
         self.evidence.clear()
         self.citations.clear()

@@ -10,7 +10,6 @@ from .schema import (
     FIND_MODELS_TAG_LABELS,
 )
 from .tool import FindModelsTool
-from .validator import validate_find_models
 
 TOOL = FindModelsTool
 ARGS_SCHEMA = TOOL.args_schema
@@ -20,8 +19,15 @@ def load_prompt() -> str:
     return TOOL.render()
 
 
-# 导入 executor 触发 find_models 注册到 ops 注册表。
-from .executor import execute_find_models  # noqa: E402,F401
+def __getattr__(name):
+    if name == "execute_find_models":
+        from .executor import execute_find_models
+        return execute_find_models
+    if name == "validate_find_models":
+        from .validator import validate_find_models
+        return validate_find_models
+    raise AttributeError(name)
+
 
 __all__ = [
     "ARGS_SCHEMA",

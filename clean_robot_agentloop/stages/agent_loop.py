@@ -65,6 +65,8 @@ class AgentLoopStage:
         self.provider = provider if provider is not None else LoopProvider()
         self.builder = builder or ContextBuilder()
         self.validator = validator or DecisionValidator.from_config()
+        from service import bootstrap_services
+        bootstrap_services(self.validator.allowed_ops)
         self.history_source = (history_source if history_source is not None
                                else session_store)
         self.max_attempts = max(1, int(max_attempts))

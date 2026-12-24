@@ -10,7 +10,7 @@ from provider.loop_provider import LoopProvider
 from provider.mock_client import MockLLMClient
 from provider.transport import ProviderError
 from stages.contracts import Continue, TurnStopped
-from stages.ops_loop import OpsLoopStage
+from stages.ops_loop import OpsLoopStage, UNTRUSTED_BEGIN, UNTRUSTED_END, _truncate_observation
 from trace import read, report
 from trace import store as trace_store
 
@@ -150,6 +150,73 @@ class OpsLoopStageTests(unittest.TestCase):
         self.assertEqual(row["ops_loop"]["attempts"], 2)
         self.assertEqual([a["status"] for a in row["ops_loop"]["attempt_log"]],
                          ["op_reply", "answer"])
+
+    def test_observation_wrapped_and_truncated_as_valid_json(self):
+        long_observation = _json({
+            "ok": True,
+            "usable": [
+                {"cid": "c%d" % i, "text": "很长内容" * 80}
+                for i in range(8)
+            ],
+        })
+        clipped = _truncate_observation(long_observation, 300)
+        self.assertLessEqual(len(clipped), 300)
+        payload = json.loads(clipped)
+        self.assertTrue(payload.get("observation_truncated"))
+        self.assertLessEqual(len(payload.get("usable") or []), 8)
+
+        executor = lambda ctx, args: OpReply(
+            text=long_observation, behavior="structured_answer")
+        client = MockLLMClient(responses=[
+            _json({"answer": None, "args": {"city": "上海"}}),
+            _json({"answer": "好了", "args": None}),
+        ])
+        stage = OpsLoopStage(
+            provider=_provider_from_client(client),
+            registry=ExecutorRegistry({"service_point": executor}),
+            max_observation_chars=300,
+        )
+        trace_store.begin_turn(self.sid, "上海有网点吗")
+        stage(self._ctx())
+        trace_store.end_turn(reply="")
+        feedback = client.calls[1]["messages"][-1]["content"]
+        self.assertIn(UNTRUSTED_BEGIN, feedback)
+        self.assertIn(UNTRUSTED_END, feedback)
+        body = feedback.split(UNTRUSTED_BEGIN, 1)[1].split(UNTRUSTED_END, 1)[0].strip()
+        self.assertLessEqual(len(body), 300)
+        self.assertTrue(json.loads(body).get("observation_truncated"))
+
+    def test_op_error_details_whitelist_backfilled(self):
+        def executor(ctx, args):
+            return OpError(
+                code="city_not_found",
+                message="没识别到城市",
+                retryable=True,
+                details={
+                    "raw_city": "火星",
+                    "field": "city",
+                    "secret": "不能回填",
+                },
+            )
+
+        client = MockLLMClient(responses=[
+            _json({"answer": None, "args": {"city": "火星"}}),
+            _json({"answer": "请确认城市", "args": None}),
+        ])
+        stage = OpsLoopStage(
+            provider=_provider_from_client(client),
+            registry=ExecutorRegistry({"service_point": executor}),
+        )
+        trace_store.begin_turn(self.sid, "火星有网点吗")
+        stage(self._ctx())
+        trace_store.end_turn(reply="")
+        feedback = client.calls[1]["messages"][-1]["content"]
+        self.assertIn("raw_city", feedback)
+        self.assertIn("火星", feedback)
+        self.assertIn('"field"', feedback)
+        self.assertNotIn("不能回填", feedback)
+        self.assertIn(UNTRUSTED_BEGIN, feedback)
+        self.assertIn(UNTRUSTED_END, feedback)
 
     def test_retryable_op_error_is_fed_back_to_model(self):
         seen = []

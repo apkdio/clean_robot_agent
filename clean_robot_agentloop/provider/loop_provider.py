@@ -778,6 +778,11 @@ class LoopProvider:
         if loop_context is None:
             return
         loop_context.stage = spec.stage or "unknown"
+        loop_context.max_observation_chars = (
+            spec.max_observation_chars
+            if spec.max_observation_chars is not None
+            else self.config.max_observation_chars
+        )
         loop_context.budgets.update({
             "max_turns": spec.max_turns if spec.max_turns is not None else self.config.max_turns,
             "max_search_turns": (spec.max_search_turns if spec.max_search_turns is not None
