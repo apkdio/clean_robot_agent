@@ -216,4 +216,9 @@ app = create_app()
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5050))
     logger.info("[WebApp] Starting on http://localhost:%s", port)
+    try:
+        from retrieval.hot_ingest import start_hot_ingest
+        start_hot_ingest()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[WebApp] hot ingest start failed: %s", exc)
     app.run(host="0.0.0.0", port=port, debug=False, threaded=True)

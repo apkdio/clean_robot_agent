@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import time
 
 from common.logging import get_logger
 from context.turn_context import TurnContext
@@ -12,10 +13,11 @@ logger = get_logger("stages.generation")
 
 
 class GenerationStage:
-    """不调用 LLM，只做 reply_policy prefix 和 for 循环分块 yield。"""
+    """不调用 LLM，只做 reply_policy prefix 和按块节流 yield。"""
 
-    def __init__(self, chunk_size: int = 4):
+    def __init__(self, chunk_size: int = 4, chunk_delay_ms: float = 25.0):
         self.chunk_size = max(1, int(chunk_size))
+        self.chunk_delay_ms = max(0.0, float(chunk_delay_ms))
 
     def __call__(self, ctx: TurnContext) -> StageOutcome:
         answer = ctx.direct_answer if isinstance(ctx.direct_answer, dict) else {}
@@ -48,5 +50,8 @@ class GenerationStage:
         return Finish(stream=self._iter_chunks(full_text))
 
     def _iter_chunks(self, text: str):
+        delay = self.chunk_delay_ms / 1000.0
         for start in range(0, len(text), self.chunk_size):
+            if start > 0 and delay > 0:
+                time.sleep(delay)
             yield text[start:start + self.chunk_size]
