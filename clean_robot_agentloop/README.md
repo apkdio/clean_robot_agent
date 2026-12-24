@@ -80,7 +80,7 @@ Copy-Item config\rag_template.yaml config\rag.yaml
 Copy-Item config\chroma_template.yaml config\chroma.yaml
 ```
 
-`common/config.py` 按文件 `(mtime_ns, size)` 缓存 YAML 并返回副本，解析失败会记录 error 日志；修改文件后自动失效，也可调用 `reset_config_cache()`。
+`common/config.py` 按文件 `(mtime_ns, size)` 缓存 YAML 并返回副本，解析失败会记录 error 日志；修改文件后自动失效，也可调用 `reset_config_cache()`。`agent_template.yaml` 中 `loop.agent_max_attempts` / `loop.ops_max_turns` 分别控制主 AgentLoop 修复次数与 OpsLoop 模型输出轮数；`AGENTLOOP_PROVIDER_MAX_RETRIES` / `AGENTLOOP_PROVIDER_RETRY_DELAY` 控制 Provider 对 time/network/429 的退避重试（默认 2 次、1s 基数）。
 
 ## 运行 workflow
 

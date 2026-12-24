@@ -5,7 +5,6 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from common.config import get_decision_config
-from common.word_dict import DOMAIN_FILES
 from trace.schema import (
     EMOTION_REASONS,
     MAIN_DOMAIN_REASONS,
@@ -20,19 +19,6 @@ STATES = ("safety_stop", "chitchat", "refuse", "execute_ops",
 DEFAULT_ALLOWED_OPS = (
     "knowledge_search", "find_models", "service_point",
 )
-DEFAULT_OP_SCHEMAS = {
-    "knowledge_search": {
-        "type": "object",
-        "required": ["query"],
-        "properties": {
-            "query": {"type": "string", "minLength": 1},
-            "domain": {
-                "type": ["string", "null"],
-                "enum": list(DOMAIN_FILES.keys()) + [None],
-            },
-        },
-    },
-}
 
 
 @dataclass
@@ -67,10 +53,6 @@ def _default_allowed_ops() -> tuple[str, ...]:
     if isinstance(configured, (list, tuple)) and configured:
         return tuple(str(x) for x in configured)
     return DEFAULT_ALLOWED_OPS
-
-
-def _default_op_schemas() -> dict:
-    return {k: dict(v) for k, v in DEFAULT_OP_SCHEMAS.items()}
 
 
 def build_main_decision_schema(allowed_ops=None) -> dict:
@@ -149,18 +131,13 @@ MAIN_DECISION_SCHEMA = build_main_decision_schema()
 class DecisionValidator:
     """按文档 3.4 的规则校验 MainDecision，返回 ValidationResult。"""
 
-    def __init__(self, allowed_ops: tuple[str, ...] | list[str] | None = None,
-                 op_schemas: dict | None = None):
+    def __init__(self, allowed_ops: tuple[str, ...] | list[str] | None = None):
         self.allowed_ops = tuple(allowed_ops or _default_allowed_ops())
-        self.op_schemas = dict(_default_op_schemas())
-        if op_schemas:
-            self.op_schemas.update(op_schemas)
 
     @classmethod
     def from_config(cls) -> "DecisionValidator":
         cfg = get_decision_config()
-        return cls(allowed_ops=cfg.get("allowed_ops"),
-                   op_schemas=cfg.get("op_schemas"))
+        return cls(allowed_ops=cfg.get("allowed_ops"))
 
     def validate(self, obj: Any) -> ValidationResult:
         if not isinstance(obj, dict):
@@ -239,5 +216,5 @@ class DecisionValidator:
         return ValidationResult(not errors, state, errors)
 
 
-def validate_main_decision(obj: Any, *, allowed_ops=None, op_schemas=None) -> ValidationResult:
-    return DecisionValidator(allowed_ops=allowed_ops, op_schemas=op_schemas).validate(obj)
+def validate_main_decision(obj: Any, *, allowed_ops=None) -> ValidationResult:
+    return DecisionValidator(allowed_ops=allowed_ops).validate(obj)

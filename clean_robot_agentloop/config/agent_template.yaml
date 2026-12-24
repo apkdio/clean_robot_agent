@@ -14,6 +14,8 @@ loop:
   max_tool_calls: 5
   invalid_retries: 1
   max_observation_chars: 4000
+  agent_max_attempts: 3
+  ops_max_turns: 3
 
 trace:
   dir: data/traces
@@ -33,12 +35,3 @@ decision:
     - knowledge_search
     - find_models
     - service_point
-
-safety:
-  enabled: true
-  carry_max: 2
-  high_conf_margin: 0.0
-
-migration:
-  mode: shadow
-  legacy_fallback: true

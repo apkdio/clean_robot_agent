@@ -9,9 +9,9 @@ from retrieval.filters import (
     deterministic_filter,
     filter_candidates,
 )
-from retrieval.pipeline import search_filter_record
 from retrieval.rrf import reciprocal_rank_fusion
 from retrieval.search_tool import SearchTool
+from retrieval.service import search_knowledge
 from retrieval.sparse_retriever import SparseRetriever, _matches_filter
 from retrieval.types import Candidate
 from trace import read
@@ -203,15 +203,15 @@ class RetrievalTraceTests(unittest.TestCase):
             (Doc("云顶 X2 参考价 7999", {"file_name": "model.txt"}), 0.9, {}),
             (Doc("无关内容", {"file_name": "other.txt"}), 0.05, {}),
         ])
-        tool = SearchTool(retriever)
-        result, filtered = search_filter_record(
-            tool, "云顶 X2 价格", step=1, domain="model.txt",
-            question="云顶 X2 价格",
-            config=FilterConfig(score_threshold=0.2),
+        result = search_knowledge(
+            "云顶 X2 价格", domain="model.txt", step=1,
+            question="云顶 X2 价格", retriever=retriever,
+            filter_config=FilterConfig(score_threshold=0.2),
+            record_chunks=True,
         )
-        self.assertEqual(result.error, None)
-        self.assertEqual(filtered.n_kept, 1)
-        self.assertEqual(filtered.n_dropped, 1)
+        self.assertIsNone(result.error)
+        self.assertEqual(result.n_kept, 1)
+        self.assertEqual(result.n_candidates, 2)
         trace_store.end_turn()
         rows = read.read_chunks(self.sid)
         self.assertEqual(len(rows), 1)

@@ -11,7 +11,7 @@ from common.word_dict import REFUSE_REPLY
 from context import store as session_store
 from context.builder import ContextBuilder
 from context.turn_context import TurnContext
-from ops import ExecutorRegistry, NotMine, OpError, OpReply
+from ops import ExecutorRegistry, OpError, OpReply
 from provider.loop_provider import LoopProvider, parse_json_object
 from provider.messages import assistant_message, user_message
 from provider.types import LoopContext, LoopOutcome, LoopSpec
@@ -143,7 +143,7 @@ class OpsLoopStage:
                  builder: ContextBuilder | None = None,
                  registry: ExecutorRegistry | None = None,
                  history_source: Any = None,
-                 max_turns: int = DEFAULT_MAX_TURNS,
+                 max_turns: int | None = None,
                  schema: dict | None = None,
                  max_observation_chars: int | None = None):
         self.provider = provider if provider is not None else LoopProvider()
@@ -152,6 +152,9 @@ class OpsLoopStage:
                          else ExecutorRegistry())
         self.history_source = (history_source if history_source is not None
                                else session_store)
+        if max_turns is None:
+            max_turns = get_loop_config().get(
+                "ops_max_turns", DEFAULT_MAX_TURNS)
         self.max_turns = max(1, int(max_turns))
         if max_observation_chars is None:
             provider_config = getattr(self.provider, "config", None)
@@ -242,7 +245,7 @@ class OpsLoopStage:
                     ctx, loop, op_name, last_model, code, code,
                     [code], attempt_log, llm_seq=llm_seq, outcome=outcome)
 
-            parsed = parse_json_object(raw_text)
+            parsed = parse_json_object(raw_text, self.schema)
             status = None
             errors: list[str] = []
             if not isinstance(parsed, dict):
@@ -307,30 +310,6 @@ class OpsLoopStage:
                             self._aborted(ctx, loop, op_name, last_model,
                                           attempt_log, attempt, outcome, llm_seq)
                         if isinstance(result, OpReply):
-                            if result.handoff is not None:
-                                ctx.direct_answer = {
-                                    "text": result.text or "",
-                                    "citations": [],
-                                }
-                                attempt_log.append({
-                                    "attempt": attempt,
-                                    "status": "handoff",
-                                    "errors": [],
-                                })
-                                trace_store.ops_loop({
-                                    "op": op_name,
-                                    "model": last_model,
-                                    "max_turns": self.max_turns,
-                                    "attempts": len(attempt_log),
-                                    "attempt_log": attempt_log,
-                                    "stop_reason": "handoff",
-                                    "state": "handoff",
-                                })
-                                llm_seq = self._emit_llm_calls(
-                                    outcome, llm_seq, "ok", [])
-                                return Continue(
-                                    prefix=result.text,
-                                    handoff=result.handoff)
                             last_behavior = (result.behavior or last_behavior)
                             last_behavior_detail = (result.behavior_detail
                                                     or last_behavior_detail)
@@ -403,20 +382,6 @@ class OpsLoopStage:
                                        attempt + 1, self.max_turns))))
                             continue
 
-                        if isinstance(result, NotMine):
-                            attempt_log.append({
-                                "attempt": attempt,
-                                "status": "not_mine",
-                                "errors": [result.reason or "not_mine"],
-                            })
-                            llm_seq = self._emit_llm_calls(
-                                outcome, llm_seq, "degraded",
-                                [result.reason or "not_mine"])
-                            return self._fail(
-                                ctx, loop, op_name, last_model,
-                                "tool_error", "tool_error",
-                                [result.reason or "not_mine"], attempt_log,
-                                llm_seq=llm_seq)
                         attempt_log.append({
                             "attempt": attempt,
                             "status": "invalid_result",

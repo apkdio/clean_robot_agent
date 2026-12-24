@@ -88,9 +88,9 @@ def _remove_trailing_commas(text: str) -> str:
     return "".join(out)
 
 
-def _scan_json_objects(text: str) -> dict | None:
+def _scan_json_objects_all(text: str) -> list[tuple[int, int, dict]]:
     decoder = json.JSONDecoder()
-    best = None  # (span, start, obj)
+    items: list[tuple[int, int, dict]] = []
     for start, ch in enumerate(text):
         if ch != "{":
             continue
@@ -99,30 +99,78 @@ def _scan_json_objects(text: str) -> dict | None:
         except (ValueError, TypeError):
             continue
         if isinstance(obj, dict):
-            candidate = (int(end), start, obj)
-            # 优先取覆盖范围最大的对象；同跨度时取更靠后的（通常是最终答案）。
-            if best is None or end > best[0] or (end == best[0] and start >= best[1]):
-                best = candidate
+            items.append((int(end), start, obj))
+    return items
+
+
+def _scan_json_objects(text: str) -> dict | None:
+    best = None  # (end, start, obj)
+    for candidate in _scan_json_objects_all(text):
+        end, start, _obj = candidate
+        # 无 schema 时保持原行为：优先取覆盖范围最大的对象；同跨度取更靠后的。
+        if best is None or end > best[0] or (end == best[0] and start >= best[1]):
+            best = candidate
     return best[2] if best else None
 
 
-def parse_json_object(text: str) -> dict | None:
+def _pick_by_schema(candidates: list[dict], schema: dict | None) -> dict | None:
+    if not schema:
+        return None
+    for obj in reversed(candidates):
+        if not validate_schema(obj, schema):
+            return obj
+    return None
+
+
+def parse_json_object(text: str, schema: dict | None = None) -> dict | None:
     """从模型输出中稳健提取 JSON 对象。
 
     支持纯 JSON、Markdown 代码块、前后解释文本、多个对象以及对象尾逗号；
-    解析失败返回 None。
+    传入 schema 时优先返回最后一个满足 schema 的候选对象；解析失败返回 None。
     """
     if not isinstance(text, str):
         return None
     cleaned = text.strip().lstrip("\ufeff")
     if not cleaned:
         return None
-    try:
-        obj = json.loads(cleaned)
-        if isinstance(obj, dict):
-            return obj
-    except (ValueError, TypeError):
-        pass
+    if not schema:
+        try:
+            obj = json.loads(cleaned)
+            if isinstance(obj, dict):
+                return obj
+        except (ValueError, TypeError):
+            pass
+
+    candidates: list[dict] = []
+
+    def add_text(block_text: str):
+        block = block_text.strip()
+        if not block:
+            return
+        try:
+            obj = json.loads(block)
+            if isinstance(obj, dict):
+                candidates.append(obj)
+                return
+        except (ValueError, TypeError):
+            pass
+        for end, start, obj in sorted(
+                _scan_json_objects_all(block), key=lambda item: item[1]):
+            candidates.append(obj)
+
+    if schema:
+        add_text(cleaned)
+        fenced = re.findall(r"```(?:json)?\s*(.*?)```", cleaned,
+                            flags=re.IGNORECASE | re.DOTALL)
+        for block in fenced:
+            add_text(block)
+        fixed = _remove_trailing_commas(cleaned)
+        if fixed != cleaned:
+            add_text(fixed)
+        picked = _pick_by_schema(candidates, schema)
+        if picked is not None:
+            return picked
+        # 没有满足 schema 的候选时仍返回一个 JSON 对象，交给 Stage 报告 invalid_schema。
 
     fenced = re.findall(r"```(?:json)?\s*(.*?)```", cleaned,
                         flags=re.IGNORECASE | re.DOTALL)

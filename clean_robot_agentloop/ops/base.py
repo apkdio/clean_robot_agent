@@ -1,41 +1,28 @@
-"""Ops 执行器契约与注册表；与 validation/ 对应，统一注册、统一分派。"""
+"""Ops 执行器契约与注册表。"""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Callable
+from typing import Callable
 
 from common.logging import get_logger
-
-if TYPE_CHECKING:
-    from stages.contracts import Handoff
 
 logger = get_logger("ops")
 
 
 @dataclass(frozen=True)
 class OpReply:
-    """执行器返回：直接文本回复，或带前缀文本的 handoff。"""
+    """执行器返回：直接文本回复，或携带 trace/behavior 的回复。"""
 
     text: str = ""
-    handoff: Handoff | None = None
     behavior: str | None = None
     behavior_detail: dict | None = None
     trace: dict | None = None
 
     def __post_init__(self):
-        if self.handoff is None:
-            return
-        # 延迟导入：避免 ops 单独 import 时触发 stages/__init__ 的循环依赖。
-        from stages.contracts import Handoff
-        if not isinstance(self.handoff, Handoff):
-            raise TypeError("OpReply.handoff 必须是 Handoff")
-
-
-@dataclass(frozen=True)
-class NotMine:
-    """执行器判断该 op 不归自己处理，交给 dispatch 做兜底分流。"""
-
-    reason: str = ""
+        if self.behavior is not None:
+            from trace.schema import BEHAVIOR_BY_TAG
+            if self.behavior not in BEHAVIOR_BY_TAG:
+                raise ValueError("未登记的 executor behavior：%s" % self.behavior)
 
 
 @dataclass(frozen=True)
@@ -48,7 +35,7 @@ class OpError:
     details: dict | None = None
 
 
-OpExecResult = OpReply | NotMine | OpError
+OpExecResult = OpReply | OpError
 
 EXECUTORS: list[dict] = []
 _BY_OP: dict[str, Callable] = {}

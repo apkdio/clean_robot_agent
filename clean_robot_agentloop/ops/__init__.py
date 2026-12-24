@@ -2,7 +2,6 @@
 from ops.base import (
     EXECUTORS,
     ExecutorRegistry,
-    NotMine,
     OpError,
     OpExecResult,
     OpReply,
@@ -16,7 +15,6 @@ from ops.base import (
 __all__ = [
     "EXECUTORS",
     "ExecutorRegistry",
-    "NotMine",
     "OpError",
     "OpExecResult",
     "OpReply",

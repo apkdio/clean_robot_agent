@@ -17,24 +17,11 @@ EMOTION_PREFIX = "别着急，我帮您看看～"
 BLOCK_INJECT_REPLY = "我是扫地机器人助手，只能帮你解答扫地机器人相关的问题，无法扮演其他角色哦～"
 REFUSE_REPLY = "抱歉，我主要帮你解答扫地机器人的选购、使用和售后问题，这个问题我暂时无法处理～"
 
-# 旧危险规则：只作为 provider 故障 / 迁移期 fallback，不再作为正常主判断。
-DANGER_WORDS = [
-    "冒烟", "烧焦", "鼓包", "着火", "起火", "进水", "漏电", "糊味",
-    "冒火星", "焦糊", "焦味", "噼啪", "滋滋响",
-]
+# 安全兜底固定话术；正常安全判断由主模型输出 safety.level 决定。
 AFTERSALES_HOTLINE = "400-860-1314"
-SAFETY_CARRY_PREFIX = "这个问题我暂时不清楚"
 SAFETY_STOP_REPLY = (
     "请立即停止使用机器人并断开电源！涉及冒烟/烧焦/进水等安全风险，"
     "不要自行拆机或继续充电，请马上联系官方售后（{hotline}）处理。"
-)
-SAFETY_CARRY = (
-    SAFETY_CARRY_PREFIX + "，不过考虑到您之前提到过{danger}等安全风险，"
-    "建议先保持断电停机，避免出现安全风险。"
-)
-SAFETY_HINT = (
-    "安全提醒：您近期的描述里出现过{danger}等安全风险，"
-    "建议先保持断电停机，避免出现安全风险。"
 )
 
 # 知识域 → 知识库文件名（data/knowledge/ 下的 basename，与 chunk 的 file_name 一致）。

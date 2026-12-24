@@ -9,12 +9,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import subprocess
 import threading
 import time
 import uuid
 
-from common.config import PROJECT_ROOT, get_config, resolve_path
+from common.config import get_config, resolve_path
 from common.logging import get_logger
 from retrieval import ingest as _ingest
 from retrieval.lock import IngestLockTimeout, ingest_lock
@@ -138,8 +137,8 @@ def kb_metadata_version(record: dict) -> int:
     return 1 if "v" in record else 0
 
 
-def append_kb_metadata(file_list: dict, ts: str = "") -> None:
-    if not file_list:
+def append_kb_metadata(file_list: dict, ts: str = "", *, force: bool = False) -> None:
+    if not file_list and not force:
         return
     record = {
         "schema_v": KB_METADATA_VERSION,
@@ -252,25 +251,7 @@ def change_detail(path: str) -> str:
             lines = sum(1 for _ in f)
     except Exception:  # noqa: BLE001
         lines = "?"
-    return "mtime=%s | %sB / %s行 | git=%s" % (
-        mtime, size, lines, _git_state_of(path))
-
-
-def _git_state_of(path: str) -> str:
-    try:
-        out = subprocess.run(
-            ["git", "status", "--porcelain", "--", os.path.abspath(path)],
-            cwd=str(PROJECT_ROOT), capture_output=True, text=True,
-            encoding="utf-8", timeout=5,
-        )
-    except Exception as exc:  # noqa: BLE001
-        return "未知（git 不可用：%s）" % exc
-    if out.returncode != 0:
-        return "未知（git 返回 %s）" % out.returncode
-    line = (out.stdout or "").strip()
-    if not line:
-        return "已提交（与 HEAD 一致）"
-    return "未跟踪（新文件）" if line.split()[0] == "??" else "有未提交改动"
+    return "mtime=%s | %sB / %s行" % (mtime, size, lines)
 
 
 # ──────────────────────────────────────────────────────────────────────────
@@ -386,6 +367,7 @@ def _run_once_locked(data_dir: str) -> bool:
                 "[HotIngest] snapshot invalidated with empty dir, invalidate indexes")
             invalidate_runtime_caches()
             save_snapshot(new)
+            append_kb_metadata({}, force=True)
         logger.info("[HotIngest] No changes detected")
         return False
 

@@ -76,6 +76,40 @@ class LoopProviderTests(unittest.TestCase):
             '说明\n```json\n{"answer":"fenced", "args":null}\n```\n')
         self.assertEqual(fenced_prose["answer"], "fenced")
 
+    def test_parse_json_object_prefers_last_schema_valid_candidate(self):
+        schema = {"type": "object", "required": ["answer"],
+                  "properties": {"answer": {"type": "string"}}}
+        text = '{"answer": "first"} 后面 {"other": "更长的说明文本"}'
+        obj = parse_json_object(text, schema)
+        self.assertEqual(obj["answer"], "first")
+        multi = '{"bad": 1}\n{"answer": "chosen", "args": null}'
+        self.assertEqual(parse_json_object(multi, schema)["answer"], "chosen")
+
+    def test_transport_retries_rate_limit_and_parses_content_parts(self):
+        from types import SimpleNamespace
+        from provider.transport import OpenRouterTransport
+
+        calls = {"n": 0}
+
+        class Completions:
+            def create(self, **kwargs):
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    raise RuntimeError("429 rate limit")
+                message = SimpleNamespace(content=[{"type": "text", "text": "ok"}])
+                choice = SimpleNamespace(message=message, finish_reason="stop")
+                return SimpleNamespace(choices=[choice], usage=None)
+
+        client = SimpleNamespace(chat=SimpleNamespace(completions=Completions()))
+        transport = OpenRouterTransport(
+            api_key="k", base_url="http://example/v1", model="m",
+            client_factory=lambda *a, **kw: client,
+            max_retries=1, retry_base_delay=0,
+        )
+        resp = transport.complete([{"role": "user", "content": "hi"}])
+        self.assertEqual(resp.text, "ok")
+        self.assertEqual(calls["n"], 2)
+
     def test_empty_response_and_transport_content_parts(self):
         outcome = _provider(FakeTransport([""])).run(
             LoopSpec(stage="agent_loop"), [])
