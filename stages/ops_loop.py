@@ -37,6 +37,7 @@ _BASE_PROMPT = """你是扫地机器人客服的 Ops Loop，主决策已经选�
 请根据用户问题、对话历史和工具 observation 决定下一步，只输出一个 JSON 对象：
 - 调用工具：{{"answer": null, "args": {{...}}}}。只需要按工具参数规范填写 args，不要同时生成 answer。
 - 完成或需要追问用户：{{"answer": "给用户的最终回复或追问", "args": null}}。
+- 需要查询或执行工具时先输出 args 调用工具，不要凭历史或先验知识臆测/否定工具结果；尚未获得 observation 时，只有参数不足需要向用户追问才直接输出 answer。
 执行器会自己校验 args；如果校验失败，会返回错误 observation，请据此修正后重试或直接回答用户。
 不要输出工具名（工具已选定），不要输出代码块、解释或思考过程。"""
 
@@ -121,6 +122,7 @@ class OpsLoopStage:
         had_retryable_error = False
 
         for attempt in range(1, self.max_turns + 1):
+            loop.budgets["current_turn"] = attempt
             outcome = self.provider.run(
                 spec, loop.messages, loop_context=loop)
             raw_text = outcome.text or ""
@@ -176,6 +178,25 @@ class OpsLoopStage:
                             had_retryable_error)
                     else:
                         last_args = args
+                        if attempt >= self.max_turns:
+                            # 最后一轮仍要求调用工具：没有余量把 observation 再交给模型
+                            # 产出 answer，不再执行工具，直接按 max_attempts 固定拒答。
+                            attempt_log.append({
+                                "attempt": attempt,
+                                "status": "last_turn_args",
+                                "errors": ["max_attempts"],
+                            })
+                            llm_seq = self._emit_llm_calls(
+                                outcome, llm_seq, "ok", [])
+                            logger.warning(
+                                "[OpsLoop] op=%s attempt=%d/%d last turn "
+                                "returned args; refusing without executing",
+                                op_name, attempt, self.max_turns)
+                            return self._fail(
+                                ctx, loop, op_name, last_model,
+                                "max_attempts", "max_attempts",
+                                ["max_attempts"], attempt_log,
+                                llm_seq=llm_seq)
                         result = self._call_executor(executor, ctx, args)
                         if isinstance(result, OpReply):
                             if result.handoff is not None:
@@ -229,8 +250,10 @@ class OpsLoopStage:
                             loop.messages.append(user_message(
                                 "工具执行结果（op=%s）：\n%s\n"
                                 "请基于以上结果输出最终 answer；"
-                                "如果还需要调用工具，继续只输出 args。"
-                                % (op_name, (result.text or "")[:4000])))
+                                "如果还需要调用工具，继续只输出 args。\n\n%s"
+                                % (op_name, (result.text or "")[:4000],
+                                   self._turn_progress(
+                                       attempt + 1, self.max_turns))))
                             continue
 
                         if isinstance(result, OpError):
@@ -267,9 +290,11 @@ class OpsLoopStage:
                             loop.messages.append(user_message(
                                 "工具校验失败（op=%s, code=%s）：%s\n"
                                 "请根据错误修正 args 后重新调用工具，"
-                                "或直接输出 answer 向用户追问/说明。"
+                                "或直接输出 answer 向用户追问/说明。\n\n%s"
                                 % (op_name, result.code,
-                                   str(result.message)[:600])))
+                                   str(result.message)[:600],
+                                   self._turn_progress(
+                                       attempt + 1, self.max_turns))))
                             continue
 
                         if isinstance(result, NotMine):
@@ -321,12 +346,23 @@ class OpsLoopStage:
             loop.messages.append(user_message(
                 "[格式反馈] 上一次输出未通过 Ops Loop 校验（%s）：%s。"
                 "请只输出一个满足 {{answer, args}} schema 的 JSON 对象；"
-                "调用工具时 answer 为 null，生成最终回答或追问时 args 为 null。"
-                % (status, ", ".join(errors)[:300])))
+                "调用工具时 answer 为 null，生成最终回答或追问时 args 为 null。\n\n%s"
+                % (status, ", ".join(errors)[:300],
+                   self._turn_progress(attempt + 1, self.max_turns))))
 
         return self._fail(
             ctx, loop, op_name, last_model, "max_attempts", "max_attempts",
             ["max_attempts"], attempt_log, llm_seq=llm_seq)
+
+    @staticmethod
+    def _turn_progress(attempt: int, max_turns: int) -> str:
+        if attempt >= max_turns:
+            return ("[轮次进度] 第 %d/%d 轮（最后一轮）：如果已有工具结果，"
+                    "请直接输出 answer（参数不足可追问）；不要继续调用工具，"
+                    "否则会触发 max_attempts 拒答。"
+                    % (attempt, max_turns))
+        return ("[轮次进度] 第 %d/%d 轮，还可继续调用工具或输出 answer。"
+                % (attempt, max_turns))
 
     @staticmethod
     def _call_executor(executor, ctx: TurnContext, args: dict):

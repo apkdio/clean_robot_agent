@@ -113,6 +113,7 @@ class OpsLoopStageTests(unittest.TestCase):
         observation = client.calls[1]["messages"][-1]["content"]
         self.assertIn("工具执行结果", observation)
         self.assertIn("上海浦东张江路118号", observation)
+        self.assertIn("[轮次进度] 第 2/3 轮", observation)
         row = self._latest()
         self.assertEqual(row["route"]["ops"]["args"], {"city": "上海"})
         self.assertEqual(row["route"]["ops"]["outcome"], "reply")
@@ -156,6 +157,9 @@ class OpsLoopStageTests(unittest.TestCase):
         self.assertIn("city_ambiguous", feedback)
         self.assertIn("北京", feedback)
         self.assertIn("工具校验失败", feedback)
+        last_round = client.calls[2]["messages"][-1]["content"]
+        self.assertIn("[轮次进度] 第 3/3 轮（最后一轮）", last_round)
+        self.assertIn("不要继续调用工具", last_round)
         row = self._latest()
         self.assertEqual(row["ops_loop"]["attempts"], 3)
         self.assertEqual([a["status"] for a in row["ops_loop"]["attempt_log"]],
@@ -164,12 +168,21 @@ class OpsLoopStageTests(unittest.TestCase):
         self.assertTrue(any("executor error" in line for line in logs.output))
 
     def test_retryable_error_exhausts_turns_then_refuses(self):
+        calls = []
+
+        def executor(ctx, args):
+            calls.append(dict(args))
+            return OpError(code="city_not_found", message="城市不存在",
+                           retryable=True)
+
         client = MockLLMClient(responses=[
             _json({"answer": None, "args": {"city": "火星"}}),
             _json({"answer": None, "args": {"city": "火星"}}),
         ])
         stage = OpsLoopStage(
-            provider=_provider_from_client(client), max_turns=2)
+            provider=_provider_from_client(client), max_turns=2,
+            registry=ExecutorRegistry({"service_point": executor}),
+        )
         trace_store.begin_turn(self.sid, "火星有网点吗")
         ctx = self._ctx(query="火星有网点吗")
         with self.assertLogs("stages.ops_loop", level="WARNING"):
@@ -179,12 +192,15 @@ class OpsLoopStageTests(unittest.TestCase):
         self.assertIsInstance(outcome, Continue)
         self.assertEqual(outcome.handoff.target, "generation")
         self.assertEqual(ctx.direct_answer["text"], REFUSE_REPLY)
+        self.assertEqual(calls, [{"city": "火星"}])
         row = self._latest()
+        self.assertEqual([a["status"] for a in row["ops_loop"]["attempt_log"]],
+                         ["op_error", "last_turn_args"])
         self.assertEqual(row["ops_loop"]["stop_reason"], "max_attempts")
-        self.assertEqual(row["ops_loop"]["refuse_reason"], "tool_error")
+        self.assertEqual(row["ops_loop"]["refuse_reason"], "max_attempts")
         self.assertEqual(row["branch"], "refuse")
         self.assertEqual(row["tag"], "fallback_refuse")
-        self.assertEqual(row["route"]["fallback"]["reason"], "tool_error")
+        self.assertEqual(row["route"]["fallback"]["reason"], "max_attempts")
 
     def test_non_retryable_op_error_refuses_immediately(self):
         def executor(ctx, args):

@@ -321,7 +321,10 @@ class KnowledgeSearchOpsLoopTests(unittest.TestCase):
         self.assertEqual(row["branch"], "answer")
 
     def test_last_turn_search_exhausted_refuses_instead_of_raw_observation(self):
+        calls = []
+
         def fake_search(query, domain=None, *, question=None, step=1):
+            calls.append(query)
             return _result(query=query, domain=domain, step=step)
 
         client = MockLLMClient(responses=[
@@ -336,11 +339,12 @@ class KnowledgeSearchOpsLoopTests(unittest.TestCase):
             result = run_turn("ks-exhaust", "云顶 X2 多少钱",
                               provider=self._provider_from_client(client))
         self.assertEqual(result.text, REFUSE_REPLY)
+        self.assertEqual(calls, ["q1", "q2"])
         row = self._latest("ks-exhaust")
         self.assertEqual(row["ops_loop"]["stop_reason"], "max_attempts")
         self.assertEqual(row["ops_loop"]["refuse_reason"], "max_attempts")
         self.assertEqual([a["status"] for a in row["ops_loop"]["attempt_log"]],
-                         ["op_reply", "op_reply", "op_reply"])
+                         ["op_reply", "op_reply", "last_turn_args"])
         self.assertEqual(row["branch"], "refuse")
         self.assertEqual(row["tag"], "fallback_refuse")
 
