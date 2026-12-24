@@ -239,6 +239,34 @@ class OpsLoopStageTests(unittest.TestCase):
         self.assertIn("answer_args_conflict",
                       str(row["ops_loop"]["attempt_log"]))
 
+    def test_bare_args_object_is_treated_as_tool_call(self):
+        seen = []
+
+        def executor(ctx, args):
+            seen.append(dict(args))
+            return OpReply(text="找到 2 款型号。",
+                           behavior="structured_answer")
+
+        client = MockLLMClient(responses=[
+            _json({"budget_max": 2000, "limit": 5}),
+            _json({"answer": "已找到 2 款型号。", "args": None}),
+        ])
+        stage = OpsLoopStage(
+            provider=_provider_from_client(client),
+            registry=ExecutorRegistry({"find_models": executor}),
+        )
+        trace_store.begin_turn(self.sid, "2000左右型号")
+        ctx = self._ctx(op_name="find_models", query="2000左右型号")
+        outcome = stage(ctx)
+        trace_store.end_turn(reply="")
+
+        self.assertIsInstance(outcome, Continue)
+        self.assertEqual(seen, [{"budget_max": 2000, "limit": 5}])
+        row = self._latest()
+        self.assertEqual([a["status"] for a in row["ops_loop"]["attempt_log"]],
+                         ["op_reply", "answer"])
+        self.assertEqual(row["branch"], "structured")
+
     def test_answer_without_args_field_is_accepted(self):
         client = MockLLMClient(responses=[
             _json({"answer": "请告诉我您在哪个城市。"}),

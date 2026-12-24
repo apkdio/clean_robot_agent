@@ -262,8 +262,8 @@ class ContextBuilder:
     @staticmethod
     def _system_contract(spec: LoopSpec, state: dict | None = None) -> str:
         base = (spec.system or "").strip() or "你是扫地机器人客服助手。"
-        schema_text = (_safe_json(spec.schema) if spec.schema
-                       else "（无固定 schema）")
+        schema_text = ("（无固定 schema）" if not spec.schema else json.dumps(
+            _safe_value(spec.schema), ensure_ascii=False, separators=(",", ":")))
         parts = [
             base,
             "## 会话状态\n" + (_safe_json(state) if state else "（无）"),

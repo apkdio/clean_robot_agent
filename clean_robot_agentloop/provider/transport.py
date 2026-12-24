@@ -46,6 +46,31 @@ def _normalize_base_url(base_url: str) -> str:
     return url
 
 
+def _reasoning_of(message: Any) -> str:
+    if message is None:
+        return ""
+    data = None
+    if hasattr(message, "model_dump"):
+        try:
+            data = message.model_dump()
+        except Exception:  # noqa: BLE001
+            data = None
+    if data is None and isinstance(message, dict):
+        data = message
+    if not isinstance(data, dict):
+        data = {}
+        for key in ("reasoning", "reasoning_content"):
+            val = getattr(message, key, None)
+            if isinstance(val, str) and val:
+                return val
+        return ""
+    for key in ("reasoning", "reasoning_content"):
+        val = data.get(key)
+        if isinstance(val, str) and val:
+            return val
+    return ""
+
+
 def _tool_calls_of(message: Any) -> list[dict]:
     calls = getattr(message, "tool_calls", None) or []
     out = []
@@ -88,7 +113,6 @@ class OpenRouterTransport:
     def _client(self, timeout_ms: int = 30000):
         api_key = self._resolve_api_key()
         if not api_key:
-            print(os.getenv("robot_key"))
             raise ProviderConfigError(
                 "missing_api_key",
                 "未设置环境变量 %s（或在项目根目录 .env 中配置）" % self.api_key_env)
@@ -139,11 +163,13 @@ class OpenRouterTransport:
         finish_reason = getattr(choice, "finish_reason", None)
         usage = _usage_of(getattr(resp, "usage", None))
         tool_calls = _tool_calls_of(message)
+        reasoning = _reasoning_of(message)
         logger.info("[Provider] complete model=%s ms=%d chars=%d tool_calls=%d",
                     model_name, int((time.perf_counter() - started) * 1000),
                     len(text), len(tool_calls))
         return LLMResponse(text=text, finish_reason=finish_reason, usage=usage,
-                           model=model_name, tool_calls=tool_calls)
+                           model=model_name, tool_calls=tool_calls,
+                           reasoning=reasoning)
 
     def stream(self, messages: list[dict], *, model: str = "",
                temperature: float = 0.0, max_tokens: int = 1024,
