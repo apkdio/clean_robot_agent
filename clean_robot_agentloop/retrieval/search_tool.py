@@ -122,11 +122,14 @@ class SearchTool:
         score_kind = str(facts.get("score_kind") or first.get("score_kind")
                          or ("dense" if rerank_degraded else "rerank"))
         twice = facts.get("twice_retrieval") if isinstance(facts.get("twice_retrieval"), dict) else {}
+        # full_kb 表示本次检索最终覆盖全库：未限定 domain，或 domain 首轮
+        # 不达标后触发了撤域全库二次召回。
+        full_kb = (not domain) or bool(twice.get("active"))
         return SearchResult(
             query=query, domain=domain, step=step, candidates=candidates,
             facts=facts, degraded=rerank_degraded,
             ms=int((time.perf_counter() - started) * 1000),
-            full_kb=bool(twice.get("active")),
+            full_kb=full_kb,
             score_kind=score_kind,
             rerank_degraded=rerank_degraded,
         )

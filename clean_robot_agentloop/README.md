@@ -56,7 +56,7 @@ from retrieval import search_knowledge
 result = search_knowledge("云顶 X2 价格", domain="model")
 ```
 
-`result.full_kb` 标识本次是否触发撤域全库二次召回，`result.score_kind` 为 `rerank` 或 `dense`（精排降级）。
+`result.full_kb` 标识本次检索最终是否覆盖全库（未限定 `domain`，或限定的 domain 首轮不达标后触发了撤域全库二次召回），`result.score_kind` 为 `rerank` 或 `dense`（精排降级）。
 
 检索与模型能力均在本项目内实现并通过 `tests/test_import_isolation.py` 隔离外层代码：LLM 使用 `provider/transport.py` 的 OpenAI 兼容传输（OpenRouter，`robot_key`）；embedding 使用 `common/embedding.py`（默认本地 Ollama `bge-m3`）；精排使用 `retrieval/reranker.py`（`BAAI/bge-reranker-v2-m3`，模型不可用时降级）；dense 使用 `chromadb` 本地持久化目录；sparse 使用本地 BM25 缓存。
 
@@ -68,7 +68,7 @@ result = search_knowledge("云顶 X2 价格", domain="model")
 `domain=robot` 的 `knowledge_search` / `execute_ops` 都会 Handoff 给 `ops_loop`。AgentLoop 只把选中的工具名写入 `ctx.ops={"name": ...}`，并在 `route.ops` 记录选择来源与 `agent_loop` 校验结果。
 `OpsLoopStage` 按 `ctx.ops.name` 懒加载 `service/<service>/` 的 prompt / args schema，模型返回 `{"answer": str|null, "args": object|null}`：
 - `args` 为对象且 `answer` 为空时，调用 `ops/` 注册表中对应 executor；executor 自己校验参数并返回 `OpReply` / `OpError` / `NotMine`；
-- 可重试 `OpError` 会把错误作为 observation 回填进 OpsLoop 内存消息，让模型在预算内修正 args 后重试；`OpReply` 的文本作为工具结果回填，模型据 observation 产出最终 answer；若最后一轮仍在调用工具、没有余量产出 answer，则固定拒答并记录 `max_attempts`（不会把原始工具 observation 直接当用户答案）；
+- 可重试 `OpError` 会把错误作为 observation 回填进 OpsLoop 内存消息，让模型在预算内修正 args 后重试；`OpReply` 的文本作为工具结果回填，模型据 observation 产出最终 answer；若最后一轮仍输出 args、没有余量产出 answer，代码不会执行 executor，直接按 `max_attempts` 固定拒答（attempt_log 记 `last_turn_args`，不会把原始工具 observation 直接当用户答案）；
 - `answer` 非空且 `args` 为空时，写入 `ctx.direct_answer` 并 Handoff 给 `generation`；两者同时存在/同时为空按非法格式反馈重试；
 - `GenerationStage` 不调用 LLM，只应用 `reply_policy` prefix 后用 for 循环按块 yield（`Finish(stream=...)`），由 `Workflow.iter_run` 逐块输出、全部消费后落 assistant 会话。trace 记录 `route.ops`（op/args/outcome/next/executor facts）、`ops_loop` 事实块（attempt_log/stop_reason/state/refuse_reason）、`ops_loop.decision` 节点、`route.generation`（source/chars/chunks/prefix_kind）、`generate` 节点和 `stage.generate` span（含 `stream_completed`）。
 主 AgentLoop 与 OpsLoop 的 provider 故障 / aborted / 尝试耗尽 / 非法输出统一返回固定拒答 `REFUSE_REPLY`，不接旧危险词算法兜底；trace 分别写 `agent_loop` / `ops_loop` 的 `refuse_reason`、`route.fallback{kind,reason,stop_reason,attempts}`，通过 `set_outcome("refuse", tag="fallback_refuse")` 落 `branch=refuse`，并在报告里打印 `refuse: reason=...` / `ops_refuse: reason=...`。

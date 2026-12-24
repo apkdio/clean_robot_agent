@@ -175,6 +175,20 @@ class ContextBuilderTests(unittest.TestCase):
             _spec("agent_loop"), history=[])
         self.assertIn("（无额外业务输入）", main.messages[0]["content"])
 
+    def test_ops_loop_budget_describes_selected_tool(self):
+        turn = _turn("那有没有什么优惠政策呢")
+        turn.ops = {"name": "knowledge_search"}
+        phase = ContextBuilder().build(
+            turn, LoopContext(session_id="s1", turn_index=1),
+            _spec("ops_loop"), history=[])
+        content = phase.messages[-1]["content"]
+        self.assertIn("已选工具：knowledge_search", content)
+        self.assertIn("当前轮次：1/1", content)
+        self.assertIn("工具通过输出 args 调用", content)
+        self.assertIn("尚未获得工具结果时不要声称已查询或未查到", content)
+        self.assertNotIn("剩余检索次数：0/0", content)
+        self.assertNotIn("可用工具：无", content)
+
     def test_history_source_and_concurrency_isolation(self):
         class Source:
             def get_recent(self, session_id):

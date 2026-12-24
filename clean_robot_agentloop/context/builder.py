@@ -210,7 +210,8 @@ class ContextBuilder:
                 ),
                 "## 阶段输入\n" + self._stage_input(turn_ctx, spec),
                 "## 工具结果\n" + self._tool_results(loop_ctx, spec, tool_names),
-                "## 预算与停止条件\n" + self._budget_text(loop_ctx, spec, tool_names),
+                "## 预算与停止条件\n" + self._budget_text(
+                    loop_ctx, spec, tool_names, turn_ctx),
             ])
 
         content = user_content(turn, loop)
@@ -324,12 +325,31 @@ class ContextBuilder:
         return (_UNTRUSTED_BEGIN + "\n" + _safe_json(rows) + "\n" + _UNTRUSTED_END)
 
     def _budget_text(self, loop: LoopContext, spec: LoopSpec,
-                     tool_names: list[str]) -> str:
+                     tool_names: list[str],
+                     turn: TurnContext | None = None) -> str:
         max_turns = spec.max_turns if spec.max_turns is not None else 1
+        timeout = spec.timeout_ms if spec.timeout_ms is not None else "配置默认"
+        if spec.stage == "ops_loop":
+            ops = turn.ops if turn is not None and isinstance(turn.ops, dict) else {}
+            op_name = str(ops.get("name") or "").strip() or "未选择"
+            current_turn = int(loop.budgets.get("current_turn") or 1)
+            return "\n".join([
+                "最大轮数：%s（每轮为一次模型输出，含工具调用与最终 answer）；"
+                "当前轮次：%s/%s。" % (max_turns, current_turn, max_turns),
+                "已选工具：%s" % op_name,
+                "工具通过输出 args 调用：{\"answer\": null, \"args\": {...}}；"
+                "执行结果会作为 observation 在下一轮返回。",
+                "仅当工具结果足以回答、预算内多次检索仍不足，或参数不足需要追问时，"
+                "才输出 {\"answer\": \"...\", \"args\": null}；"
+                "尚未获得工具结果时不要声称已查询或未查到。",
+                "每轮进度会随工具结果或校验反馈更新；最后一轮不要继续调用工具，"
+                "应直接输出 answer 或追问。",
+                "超时：%sms" % timeout,
+                "必须按 system 中的 schema 返回 JSON。",
+            ])
         max_search = (spec.max_search_turns if spec.max_search_turns is not None
                       else 0)
         remaining = max(0, max_search - int(loop.search_turns or 0))
-        timeout = spec.timeout_ms if spec.timeout_ms is not None else "配置默认"
         return "\n".join([
             "最大轮数：%s" % max_turns,
             "剩余检索次数：%s/%s" % (remaining, max_search),

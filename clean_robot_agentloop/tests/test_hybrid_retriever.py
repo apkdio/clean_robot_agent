@@ -149,6 +149,21 @@ class HybridRetrieverTests(unittest.TestCase):
         self.assertTrue(search.full_kb)
         self.assertEqual(search.score_kind, "rerank")
 
+    def test_full_kb_matches_actual_search_scope(self):
+        def fake_rerank(query, candidates, top_k=None):
+            return [(doc, 0.9, dict(meta or {}))
+                    for doc, _score, meta in candidates]
+
+        hybrid = HybridRetriever(
+            dense=FakeDense([(DOC_IN, 0.9), (DOC_AFTER, 0.8)]),
+            sparse=FakeSparse([(DOC_IN, 2.0), (DOC_AFTER, 1.0)]),
+            rerank_fn=fake_rerank,
+        )
+        unfiltered = SearchTool(hybrid).search("云顶 X2 价格")
+        self.assertTrue(unfiltered.full_kb)
+        in_domain = SearchTool(hybrid).search("云顶 X2 价格", domain="model")
+        self.assertFalse(in_domain.full_kb)
+
     def test_no_second_pass_when_rerank_degraded(self):
         dense = FakeDense([(DOC_IN, 0.45)])
         hybrid = HybridRetriever(

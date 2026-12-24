@@ -83,7 +83,8 @@ def search_knowledge(query: str, domain: str | None = None, *,
         )
     config = filter_config or FilterConfig(
         score_threshold=_score_threshold(result.score_kind))
-    # 二次召回已撤域扩到全库，不能再按请求 domain 丢弃跨域兜底候选。
+    # full_kb 表示本次检索已覆盖全库（未限定 domain 或触发撤域二次召回），
+    # 不能再按请求 domain 丢弃跨域兜底候选。
     filter_domain = None if result.full_kb else domain
     filtered = filter_candidates(
         result.candidates, domain=filter_domain, config=config,

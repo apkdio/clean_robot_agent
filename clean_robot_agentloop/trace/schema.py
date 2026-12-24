@@ -65,6 +65,7 @@ OPS_LOOP_ATTEMPT_STATUSES = (
     "answer",
     "op_reply",
     "op_error",
+    "last_turn_args",
     "invalid_json",
     "invalid_schema",
     "invalid_state",

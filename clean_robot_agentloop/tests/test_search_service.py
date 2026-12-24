@@ -106,7 +106,7 @@ class SearchKnowledgeTests(unittest.TestCase):
         )
         result = search_knowledge("云顶 X2 价格", step=1, retriever=retriever)
         self.assertTrue(result.ok)
-        self.assertFalse(result.full_kb)
+        self.assertTrue(result.full_kb)
         self.assertEqual(result.score_kind, "dense")
         self.assertTrue(result.rerank_degraded)
         self.assertEqual([e["cid"] for e in result.evidence], ["s1-r1"])
