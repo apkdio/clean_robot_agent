@@ -8,6 +8,7 @@ from retrieval.service import (
     SearchKnowledgeResult,
     format_search_observation,
     search_knowledge,
+    search_trace_summary,
 )
 from trace import store as trace_store
 
@@ -107,6 +108,8 @@ def execute_knowledge_search(ctx, args: dict | None = None, *, search_fn=None):
         "error": result.error,
     }
 
+    trace_store.record_retrieval(
+        search_trace_summary(result), upsert_step=result.step)
     evidence = [dict(e) for e in (result.evidence or [])]
     node_status = ("degraded" if (not result.ok or result.degraded)
                    else ("ok" if evidence else "miss"))

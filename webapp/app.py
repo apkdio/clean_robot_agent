@@ -79,12 +79,12 @@ def create_app(*, provider=None, ask_stream_func=None, mode=None,
     )
     app.json.ensure_ascii = False
     loop_cfg = get_loop_config()
-    api_key_env = str(loop_cfg.get("api_key_env") or "robot_key")
+    api_key_env = str(loop_cfg.get("api_key_env") or "")
     logger.info(
         "[WebApp] root=%s config=%s chat_service=%s mode=%s key_env=%s key_present=%s",
         _PROJECT_ROOT, _project_config.config_path("agent"),
         _CHAT_SERVICE_PATH, app.config["PROVIDER_MODE"],
-        api_key_env, bool(os.environ.get(api_key_env)))
+        api_key_env or "-", bool(api_key_env and os.environ.get(api_key_env)))
     if _hot_ingest_requested(hot_ingest):
         try:
             from retrieval.hot_ingest import start_hot_ingest as _start_hot

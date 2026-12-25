@@ -115,13 +115,13 @@ class OpenRouterTransport:
     """OpenRouter / OpenAI 兼容接口的薄传输实现。"""
 
     def __init__(self, *, api_key: str | None = None, base_url: str = "",
-                 api_key_env: str = "robot_key", model: str = "",
+                 api_key_env: str = "", model: str = "",
                  client_factory: Callable | None = None,
                  max_retries: int | None = None,
                  retry_base_delay: float | None = None):
         self.api_key = api_key
-        self.base_url = _normalize_base_url(base_url or "https://openrouter.ai/api/v1")
-        self.api_key_env = api_key_env
+        self.base_url = _normalize_base_url(base_url)
+        self.api_key_env = str(api_key_env or "").strip()
         self.model = model
         self._client_factory = client_factory
         self._client_cache: dict[float, Any] = {}
@@ -157,9 +157,19 @@ class OpenRouterTransport:
     def _resolve_api_key(self) -> str | None:
         if self.api_key:
             return self.api_key
+        if not self.api_key_env:
+            return None
         return os.environ.get(self.api_key_env)
 
     def _client(self, timeout_ms: int = 30000):
+        if not self.base_url:
+            raise ProviderConfigError(
+                "missing_base_url",
+                "未配置 loop.base_url（请在 config/agent.yaml 中配置）")
+        if not self.api_key and not self.api_key_env:
+            raise ProviderConfigError(
+                "missing_api_key",
+                "未配置 loop.api_key_env（请在 config/agent.yaml 中配置）")
         api_key = self._resolve_api_key()
         if not api_key:
             raise ProviderConfigError(
@@ -179,7 +189,7 @@ class OpenRouterTransport:
         return client
 
     def complete(self, messages: list[dict], *, model: str = "",
-                 temperature: float = 0.0, max_tokens: int = 1024,
+                 temperature: float = 0.0, max_tokens: int = 2048,
                  timeout_ms: int = 30000,
                  response_format: dict | None = None,
                  tools: list[dict] | None = None) -> LLMResponse:
@@ -229,7 +239,7 @@ class OpenRouterTransport:
                            reasoning=reasoning)
 
     def stream(self, messages: list[dict], *, model: str = "",
-               temperature: float = 0.0, max_tokens: int = 1024,
+               temperature: float = 0.0, max_tokens: int = 2048,
                timeout_ms: int = 30000,
                response_format: dict | None = None) -> Iterator[StreamChunk]:
         model_name = model or self.model

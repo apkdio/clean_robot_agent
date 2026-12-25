@@ -12,3 +12,4 @@ class ServiceManifest:
     tool: type
     executor: Callable
     validator: Callable | None = None
+    supports_direct_reply: bool = False

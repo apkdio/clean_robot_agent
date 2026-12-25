@@ -8,7 +8,8 @@ from common.logging import get_logger
 from common.prompts import load_prompt, render_text
 from common.word_dict import AFTERSALES_HOTLINE, REFUSE_REPLY, SAFETY_STOP_REPLY
 from context import store as session_store
-from context.builder import ContextBuilder
+from context.builder import ContextBuilder, summarize_context
+from context.lifecycle import stage_loop_context
 from context.decision import (
     DecisionValidator,
     ValidationResult,
@@ -87,22 +88,17 @@ class AgentLoopStage:
         )
 
     def __call__(self, ctx: TurnContext) -> StageOutcome:
-        loop = LoopContext(
-            session_id=ctx.session_id,
-            turn_index=ctx.turn_index,
+        with stage_loop_context(
+            ctx,
+            stage="agent_loop",
             budgets={"max_attempts": self.max_attempts},
-            trace_anchor=trace_store.turn_anchor(),
-        )
-        try:
+        ) as loop:
             return self._run_attempts(ctx, loop)
-        finally:
-            loop.clear()
 
     def _run_attempts(self, ctx: TurnContext, loop: LoopContext) -> StageOutcome:
         stage_ctx = self.builder.build(
-            ctx, loop, self.spec, history_source=self.history_source)
+            ctx, self.spec, history_source=self.history_source)
         loop.messages = list(stage_ctx.messages)
-        trace_store.set_context(stage_ctx.summary)
         provider_spec = stage_ctx.provider_spec(self.spec)
         stop_check = getattr(ctx, "stop_check", None)
 
@@ -115,6 +111,27 @@ class AgentLoopStage:
         llm_seq = 0
 
         for attempt in range(1, self.max_attempts + 1):
+            if callable(stop_check) and stop_check():
+                last_errors = ["aborted"]
+                stop_reason = "aborted"
+                self._record_attempt(loop, attempt, False, last_errors,
+                                     None, "aborted")
+                logger.warning("[AgentLoop] attempt=%d/%d aborted",
+                               attempt, self.max_attempts)
+                ctx.validation = {
+                    "ok": False,
+                    "state": "invalid",
+                    "errors": ["aborted"],
+                }
+                loop.stop_reason = "aborted"
+                loop.aborted = True
+                self._trace_aborted(loop, last_model, self.max_attempts)
+                raise TurnStopped()
+            trace_store.record_context(summarize_context(
+                provider_spec.system, loop.messages,
+                stage="agent_loop", attempt=attempt,
+                base_summary=stage_ctx.summary,
+            ))
             outcome = self.provider.run(
                 provider_spec, loop.messages, loop_context=loop,
                 stop_check=stop_check)

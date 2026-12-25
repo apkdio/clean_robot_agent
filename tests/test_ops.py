@@ -32,6 +32,14 @@ class OpsRegistryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             register("bad", "not-callable")
 
+    def test_op_reply_need_llm_default_and_behavior_validation(self):
+        default_reply = OpReply(text="ok")
+        self.assertTrue(default_reply.need_llm)
+        direct = OpReply(text="ok", behavior="structured_answer", need_llm=False)
+        self.assertFalse(direct.need_llm)
+        with self.assertRaises(ValueError):
+            OpReply(text="ok", behavior="unknown_behavior")
+
 
 if __name__ == "__main__":
     unittest.main()

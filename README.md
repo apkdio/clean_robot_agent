@@ -103,6 +103,8 @@ JSON 解析使用增强版 `parse_json_object`：支持纯 JSON、Markdown 代�
 
 Trace 闭集已按 Loop 版本收敛（见 `trace/schema.py`）：
 - `branch` 是最终出口闭集：`block_inject / safety_alert / chitchat / refuse / clarify / structured / answer`，由 Stage 显式 `set_outcome` 写入；`tag/tags` 只记过程行为，不再反推 branch；
+- `context` 在主 Trace 中保留每次正式调用 LLM 前的上下文汇总列表（`call/stage/attempt/op/history_msgs/msgs/est_tokens/truncated/tools`），完整请求正文由 `llm_raw.jsonl` 承担；
+- `retrieval` 在主 Trace 中保留 `steps`、`evidence` 文件名和每轮检索汇总 `rounds[]`（`step/query/domain/ok/degraded/full_kb/score_kind/n_candidates/n_kept/cids/ms/error`），每轮完整候选与丢弃明细留在旁路 `chunks`；
 - OpsLoop 无工具调用、模型直接输出 answer 时按 `clarify` 处理（`tag=ask_clarify`，`detail.kind=direct_answer`）；
 - `ops_loop.state / attempt_log[].status / stop_reason`、`route.ops.outcome` 均在写入时做闭集校验；旧 SOP/ops_dispatch/安全兼容 Stage 与旧 trace 节点已移除。
 各服务的 ToolTemplate 声明 / schema / 校验函数 / executor 放在 `service/<service>/`（当前已有 `service/find_models/{tool.py,schema.py,validator.py,executor.py}`、`service/knowledge_search/{tool.py,schema.py,executor.py}`、`service/service_point/{tool.py,schema.py,executor.py}`）；`ToolTemplate.render()` 前强制校验服务名/使用说明/入参/入参说明/预期返回形式/返回参数解释，无入参或无返回自动写 `Args 传 null` / `返回为 null`。全局 `ops/` 注册表当前默认注册了 `service_point`、`find_models`、`knowledge_search` executor；

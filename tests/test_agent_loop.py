@@ -315,10 +315,59 @@ class AgentLoopStageTests(unittest.TestCase):
         self.assertEqual(row["branch"], "chitchat")
         self.assertEqual(row["agent_loop"]["attempts"], 2)
         self.assertEqual(len(row["llm_calls"]), 2)
+        self.assertEqual(len(row["context"]), 2)
+        self.assertEqual([c["call"] for c in row["context"]], [1, 2])
+        self.assertEqual([c["attempt"] for c in row["context"]], [1, 2])
+        self.assertTrue(all(c["stage"] == "agent_loop" for c in row["context"]))
+        self.assertGreater(row["context"][1]["msgs"], row["context"][0]["msgs"])
+        self.assertGreater(row["context"][1]["est_tokens"],
+                           row["context"][0]["est_tokens"])
         nodes = {n["node"]: n["status"] for n in row["path"]}
         self.assertEqual(nodes["stage.agent_loop"], "ok")
         self.assertEqual(nodes["stage.generate"], "hit")
         self.assertEqual(trace_store.events_of(self.sid), [])
+
+    def test_pre_call_stop_check_does_not_record_context(self):
+        from stages.contracts import TurnStopped
+        client = MockLLMClient(responses=[_json(_decision())])
+        stage = AgentLoopStage(provider=_provider_from_client(client))
+        trace_store.begin_turn(self.sid, "你好")
+        ctx = TurnContext.from_query(self.sid, "你好", stop_check=lambda: True)
+        with self.assertRaises(TurnStopped):
+            stage(ctx)
+        trace_store.end_turn(aborted=True, reply="")
+        self.assertEqual(client.calls, [])
+        row = self._latest()
+        self.assertEqual(row["context"], [])
+        self.assertEqual(row["agent_loop"]["stop_reason"], "aborted")
+
+    def test_uses_stage_loop_context_and_clears_on_exit(self):
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from context.lifecycle import stage_loop_context as real_ctx
+
+        captured = []
+
+        @contextmanager
+        def spy_ctx(turn, *, stage, budgets=None):
+            with real_ctx(turn, stage=stage, budgets=budgets) as loop:
+                captured.append((stage, dict(budgets or {}), loop))
+                yield loop
+
+        client = MockLLMClient(responses=[_json(_decision())])
+        stage = AgentLoopStage(provider=_provider_from_client(client))
+        trace_store.begin_turn(self.sid, "你好")
+        with patch("stages.agent_loop.stage_loop_context", side_effect=spy_ctx):
+            stage(TurnContext.from_query(self.sid, "你好"))
+        trace_store.end_turn(reply="")
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0][0], "agent_loop")
+        self.assertEqual(captured[0][1], {"max_attempts": stage.max_attempts})
+        loop = captured[0][2]
+        self.assertEqual(loop.messages, [])
+        self.assertEqual(loop.attempts, [])
+        self.assertIsNone(loop.decision)
+        self.assertIsNone(loop.stop_reason)
 
 
 def _provider_from_client(client):

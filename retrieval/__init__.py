@@ -20,6 +20,7 @@ from retrieval.service import (
     format_search_observation,
     search_knowledge,
     search_observation_payload,
+    search_trace_summary,
 )
 from retrieval.types import Candidate, Document
 
@@ -28,7 +29,7 @@ __all__ = [
     "SearchKnowledgeResult", "SearchResult", "SearchTool",
     "apply_llm_relevance", "build_search_tool_spec",
     "deterministic_filter", "filter_candidates", "format_search_observation",
-    "search_observation_payload",
+    "search_observation_payload", "search_trace_summary",
     "get_hybrid_retriever", "normalize_relevance_verdicts",
     "reset_hybrid_retriever", "search_knowledge",
     "split_document_text", "split_numbered_entries", "split_text",

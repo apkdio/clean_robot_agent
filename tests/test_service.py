@@ -43,6 +43,15 @@ class ServiceFindModelsTests(unittest.TestCase):
         block = service_prompt_block()
         self.assertIn(prompt, block)
 
+    def test_manifest_supports_direct_reply_flags(self):
+        from service import SERVICE_MANIFEST, get_service_spec
+
+        self.assertTrue(SERVICE_MANIFEST["service_point"].supports_direct_reply)
+        self.assertTrue(SERVICE_MANIFEST["find_models"].supports_direct_reply)
+        self.assertFalse(SERVICE_MANIFEST["knowledge_search"].supports_direct_reply)
+        self.assertTrue(get_service_spec("service_point")["supports_direct_reply"])
+        self.assertFalse(get_service_spec("knowledge_search")["supports_direct_reply"])
+
 
 if __name__ == "__main__":
     unittest.main()

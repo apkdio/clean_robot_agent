@@ -64,11 +64,11 @@ class LoopSpec:
 @dataclass
 class ProviderConfig:
     provider: str = "openrouter"
-    base_url: str = "https://openrouter.ai/api/v1"
-    api_key_env: str = "robot_key"
-    model: str = "nvidia/nemotron-3.5-super-vl:free"
+    base_url: str = ""
+    api_key_env: str = ""
+    model: str = ""
     temperature: float = 0.0
-    max_tokens: int = 1024
+    max_tokens: int = 2048
     timeout_ms: int = 30000
     max_turns: int = 1
     max_search_turns: int = 3
@@ -121,6 +121,33 @@ class LoopStep:
 
 
 @dataclass
+class LoopResult:
+    """LoopContext 退出循环时交还给 StageContext 结算的不可变结果快照。"""
+
+    stage: str = ""
+    ok: bool = False
+    aborted: bool = False
+    stop_reason: str | None = None
+    error: str | None = None
+    refuse_reason: str | None = None
+    last_model: str = ""
+    attempts: list[dict] = field(default_factory=list)
+    decision: dict | None = None
+    validation: dict = field(default_factory=dict)
+    direct_answer: dict | None = None
+    direct_reply: bool = False
+    behavior: str | None = None
+    behavior_detail: dict | None = None
+    exec_traces: list[dict] = field(default_factory=list)
+    last_args: dict | None = None
+    last_outcome: str = "answer"
+    had_retryable_error: bool = False
+    staged_evidence: list[dict] = field(default_factory=list)
+    staged_citations: list[str] = field(default_factory=list)
+    staged_retrieval_result: dict = field(default_factory=dict)
+
+
+@dataclass
 class LoopContext:
     """单个 stage 内部的 Loop 运行态；退出即丢弃，不写入会话存储。"""
 
@@ -136,11 +163,61 @@ class LoopContext:
     citations: list = field(default_factory=list)
     messages: list = field(default_factory=list)
     attempts: list = field(default_factory=list)
+    exec_traces: list[dict] = field(default_factory=list)
+    exec_step: int = 0
+    last_model: str = ""
+    llm_seq: int = 0
+    staged_evidence: list[dict] = field(default_factory=list)
+    staged_citations: list[str] = field(default_factory=list)
+    staged_retrieval_result: dict = field(default_factory=dict)
+    direct_answer: dict | None = None
+    direct_reply: bool = False
+    behavior: str | None = None
+    behavior_detail: dict | None = None
+    last_args: dict | None = None
+    last_outcome: str = "answer"
+    had_retryable_error: bool = False
+    validation: dict = field(default_factory=dict)
     decision: dict | None = None
     stop_reason: str | None = None
     aborted: bool = False
     error: str | None = None
+    refuse_reason: str | None = None
     trace_anchor: dict = field(default_factory=dict)
+
+    def to_result(self) -> LoopResult:
+        """在 clear() 之前导出循环结果快照供 StageContext 结算。"""
+        ok = bool(
+            not self.aborted
+            and self.stop_reason == "sufficient"
+            and (self.decision is not None or self.direct_answer is not None)
+        )
+        return LoopResult(
+            stage=self.stage,
+            ok=ok,
+            aborted=bool(self.aborted),
+            stop_reason=self.stop_reason,
+            error=self.error,
+            refuse_reason=self.refuse_reason,
+            last_model=self.last_model,
+            attempts=[dict(a) for a in self.attempts],
+            decision=dict(self.decision) if isinstance(self.decision, dict) else None,
+            validation=dict(self.validation),
+            direct_answer=(dict(self.direct_answer)
+                           if isinstance(self.direct_answer, dict) else None),
+            direct_reply=bool(self.direct_reply),
+            behavior=self.behavior,
+            behavior_detail=(dict(self.behavior_detail)
+                             if isinstance(self.behavior_detail, dict) else None),
+            exec_traces=[dict(t) for t in self.exec_traces],
+            last_args=(dict(self.last_args)
+                       if isinstance(self.last_args, dict) else None),
+            last_outcome=self.last_outcome,
+            had_retryable_error=bool(self.had_retryable_error),
+            staged_evidence=[dict(e) for e in self.staged_evidence],
+            staged_citations=list(self.staged_citations),
+            staged_retrieval_result=dict(self.staged_retrieval_result),
+        )
 
     def clear(self) -> None:
         """Stage 退出时清空运行态；身份/锚点保留给 finally 之后的日志定位。"""
@@ -152,10 +229,26 @@ class LoopContext:
         self.citations.clear()
         self.messages.clear()
         self.attempts.clear()
+        self.exec_traces.clear()
+        self.exec_step = 0
+        self.last_model = ""
+        self.llm_seq = 0
+        self.staged_evidence.clear()
+        self.staged_citations.clear()
+        self.staged_retrieval_result.clear()
+        self.direct_answer = None
+        self.direct_reply = False
+        self.behavior = None
+        self.behavior_detail = None
+        self.last_args = None
+        self.last_outcome = "answer"
+        self.had_retryable_error = False
+        self.validation.clear()
         self.decision = None
         self.stop_reason = None
         self.aborted = False
         self.error = None
+        self.refuse_reason = None
 
 
 @dataclass

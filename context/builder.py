@@ -235,10 +235,16 @@ class ContextBuilder:
     def __init__(self, budget: ContextBudget | None = None):
         self.budget = budget or ContextBudget.from_config()
 
-    def build(self, turn: TurnContext, loop: LoopContext, spec: LoopSpec, *,
+    def build(self, turn: TurnContext, spec: LoopSpec, *,
+              loop: LoopContext | None = None,
               history: list[dict] | None = None,
               history_source: Any = None,
               state_summary: dict | None = None) -> StageContext:
+        loop_ctx = loop or LoopContext(
+            session_id=turn.session_id,
+            turn_index=turn.turn_index,
+            stage=spec.stage,
+        )
         if history is None and history_source is not None:
             history = self._load_history(history_source, turn, spec)
         entries = _sanitize_history(history or [], turn.raw_query)
@@ -270,7 +276,7 @@ class ContextBuilder:
                 ])
             return "\n\n".join(sections)
 
-        content = user_content(turn, loop)
+        content = user_content(turn, loop_ctx)
         messages = [dict(item) for item in selected] + [
             {"role": "user", "content": content},
         ]
@@ -440,3 +446,27 @@ class ContextBuilder:
             "truncated": bool(truncated),
             "tools": list(tool_names),
         }
+
+
+def summarize_context(system: str, messages: list[dict], *,
+                      stage: str = "", attempt: int | None = None,
+                      base_summary: dict | None = None,
+                      op: str | None = None) -> dict:
+    """在正式发送给 LLM 前生成一次紧凑的 context 汇总，避免重复记录完整消息体。"""
+    base = dict(base_summary or {})
+    msgs = list(messages or [])
+    total_msgs = len(msgs) + (1 if system else 0)
+    text = (system or "") + "\n" + "\n".join(
+        str(m.get("content") or "") for m in msgs)
+    out = {
+        "stage": stage,
+        "attempt": attempt,
+        "history_msgs": int(base.get("history_msgs") or 0),
+        "msgs": total_msgs,
+        "est_tokens": estimate_tokens(text),
+        "truncated": bool(base.get("truncated")),
+        "tools": list(base.get("tools") or []),
+    }
+    if op:
+        out["op"] = op
+    return out

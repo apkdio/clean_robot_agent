@@ -340,6 +340,33 @@ class LoopProviderTests(unittest.TestCase):
         self.assertNotIn("messages", records[0])
         self.assertEqual(records[0]["status"], "ok")
 
+    def test_provider_config_does_not_hardcode_endpoint_key_or_model(self):
+        from provider.transport import OpenRouterTransport, ProviderConfigError
+        from provider.types import ProviderConfig
+
+        empty = ProviderConfig.from_dict({})
+        self.assertEqual(empty.base_url, "")
+        self.assertEqual(empty.api_key_env, "")
+        self.assertEqual(empty.model, "")
+        self.assertEqual(empty.max_tokens, 2048)
+
+        with self.assertRaises(ProviderConfigError) as ctx_url:
+            OpenRouterTransport(api_key="k", model="m").complete(
+                [{"role": "user", "content": "hi"}])
+        self.assertEqual(ctx_url.exception.code, "missing_base_url")
+
+        with self.assertRaises(ProviderConfigError) as ctx_key:
+            OpenRouterTransport(
+                base_url="http://example/v1", model="m"
+            ).complete([{"role": "user", "content": "hi"}])
+        self.assertEqual(ctx_key.exception.code, "missing_api_key")
+
+        with self.assertRaises(ProviderConfigError) as ctx_model:
+            OpenRouterTransport(
+                api_key="k", base_url="http://example/v1"
+            ).complete([{"role": "user", "content": "hi"}])
+        self.assertEqual(ctx_model.exception.code, "missing_model")
+
 
 if __name__ == "__main__":
     unittest.main()

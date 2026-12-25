@@ -202,6 +202,15 @@ class KnowledgeSearchExecutorTests(unittest.TestCase):
         self.assertEqual(rows[0]["domain"], "model")
         self.assertEqual(rows[0]["query"], "云顶 X2 价格")
 
+        latest = read.latest_turn("ks-real")
+        row = read.read_turn("ks-real", latest["date"], latest["turn_index"])
+        self.assertEqual(row["retrieval"]["steps"], 1)
+        self.assertEqual(row["retrieval"]["evidence"]["file"],
+                         os.path.basename(read.paths.path("ks-real", "chunks", day=latest["date"])))
+        self.assertEqual(len(row["retrieval"]["rounds"]), 1)
+        self.assertEqual(row["retrieval"]["rounds"][0]["cids"], ["s1-r1"])
+        self.assertTrue(row["retrieval"]["rounds"][0]["full_kb"])
+
 
 class KnowledgeSearchOpsLoopTests(unittest.TestCase):
     def setUp(self):
@@ -277,6 +286,15 @@ class KnowledgeSearchOpsLoopTests(unittest.TestCase):
                          ["op_reply", "answer"])
         self.assertEqual(row["branch"], "answer")
         self.assertEqual(row["tag"], "retrieve_answer")
+        self.assertEqual(len(row["context"]), 3)
+        self.assertEqual([(c["stage"], c["attempt"]) for c in row["context"]],
+                         [("agent_loop", 1), ("ops_loop", 1), ("ops_loop", 2)])
+        self.assertEqual(row["context"][1]["op"], "knowledge_search")
+        self.assertGreater(row["context"][2]["est_tokens"],
+                           row["context"][1]["est_tokens"])
+        self.assertEqual(row["retrieval"]["steps"], 1)
+        self.assertEqual(len(row["retrieval"]["rounds"]), 1)
+        self.assertEqual(row["retrieval"]["rounds"][0]["cids"], ["s1-r1"])
 
     def test_insufficient_first_search_refines_and_searches_again(self):
         calls = []
@@ -320,6 +338,16 @@ class KnowledgeSearchOpsLoopTests(unittest.TestCase):
         self.assertEqual([a["status"] for a in row["ops_loop"]["attempt_log"]],
                          ["op_reply", "op_reply", "answer"])
         self.assertEqual(row["branch"], "answer")
+        self.assertEqual(len(row["context"]), 4)
+        self.assertEqual([(c["stage"], c["attempt"]) for c in row["context"]],
+                         [("agent_loop", 1), ("ops_loop", 1),
+                          ("ops_loop", 2), ("ops_loop", 3)])
+        self.assertEqual(row["retrieval"]["steps"], 2)
+        self.assertEqual(len(row["retrieval"]["rounds"]), 2)
+        self.assertEqual([r["step"] for r in row["retrieval"]["rounds"]], [1, 2])
+        self.assertEqual([r["n_kept"] for r in row["retrieval"]["rounds"]], [0, 1])
+        self.assertEqual([r["cids"] for r in row["retrieval"]["rounds"]],
+                         [[], ["s2-r1"]])
 
     def test_last_turn_search_exhausted_refuses_instead_of_raw_observation(self):
         calls = []
