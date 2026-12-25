@@ -11,6 +11,7 @@ from common.config import resolve_path
 from common.logging import get_logger
 from ops.base import OpError, OpReply
 from context import store as session_store
+from trace import store as trace_store
 from .schema import FIND_MODELS_FILTER_KEYS, FIND_MODELS_TAG_LABELS
 from .validator import validate_find_models
 
@@ -353,6 +354,9 @@ def execute_find_models(ctx, args: dict | None = None):
         message = "；".join(i.message for i in check.issues if i.message)
         code = check.issues[0].code if check.issues else "invalid_args"
         retryable = all(i.retryable for i in check.issues) if check.issues else True
+        trace_store.node("ops.step", status="degraded",
+                         by=code or "invalid_args",
+                         in_={"step": "validate_args"})
         return OpError(code=code or "invalid_args",
                        message=message or "find_models 参数不合法",
                        retryable=retryable)
@@ -360,6 +364,8 @@ def execute_find_models(ctx, args: dict | None = None):
     effective_keys = [k for k in FIND_MODELS_FILTER_KEYS
                       if normalized.get(k) not in (None, "", [])]
     if not effective_keys:
+        trace_store.node("ops.step", status="degraded", by="invalid_args",
+                         in_={"step": "validate_args"})
         return OpError(code="invalid_args",
                        message="find_models 至少需要一个有效筛选条件，例如预算、系列、特点或型号～",
                        retryable=True)
@@ -368,10 +374,16 @@ def execute_find_models(ctx, args: dict | None = None):
         models = _load_models()
     except Exception as exc:  # noqa: BLE001
         logger.warning("[FindModels] catalog load failed: %s", exc)
+        trace_store.node("ops.step", status="error",
+                         by="find_models_data_invalid",
+                         in_={"step": "load_catalog"})
         return OpError(code="find_models_data_invalid",
                        message="型号目录数据读取失败，请检查数据文件～",
                        retryable=False)
     if not models:
+        trace_store.node("ops.step", status="error",
+                         by="find_models_data_missing",
+                         in_={"step": "load_catalog"})
         return OpError(code="find_models_data_missing",
                        message="暂时没有可用的型号目录数据，请稍后再试～",
                        retryable=False)
@@ -381,6 +393,9 @@ def execute_find_models(ctx, args: dict | None = None):
     if normalized.get("scope"):
         prev_models = _previous_models(ctx)
         if not prev_models:
+            trace_store.node("ops.step", status="miss", by="scope_no_previous",
+                             in_={"step": "resolve_scope",
+                                  "scope": list(normalized["scope"])})
             return OpError(
                 code="scope_no_previous",
                 message="当前没有上一轮推荐结果，无法按「更便宜/更贵/更新/更早」筛选，请补充预算、系列或特点等条件～",
@@ -462,6 +477,9 @@ def execute_find_models(ctx, args: dict | None = None):
             models = [m for m in models
                       if any(k in _match_key(m.get("name", "")) for k in keys)]
         if not models:
+            trace_store.node("ops.step", status="miss", by="model_not_found",
+                             in_={"step": "match_model",
+                                  "model": normalized["model"]})
             return OpError(
                 code="model_not_found",
                 message="没有找到型号「%s」，可用型号包括：%s～" % (
@@ -526,6 +544,12 @@ def execute_find_models(ctx, args: dict | None = None):
     if normalized.get("scope"):
         trace["scope"] = list(normalized["scope"])
         trace["prev_n"] = len(prev_models)
+    need_llm = total_matched == 0
+    trace_store.node("ops.step", status="ok" if shown else "miss",
+                     in_={"step": "filter_models",
+                          "filters": list(effective_keys)},
+                     out={"total_matched": total_matched,
+                          "shown": len(shown), "need_llm": need_llm})
     logger.info("[FindModels] matched=%d shown=%d filters=%s",
                 total_matched, len(shown), ",".join(effective_keys))
     return OpReply(
@@ -537,4 +561,5 @@ def execute_find_models(ctx, args: dict | None = None):
             "total_matched": total_matched,
         },
         trace=trace,
+        need_llm=need_llm,
     )

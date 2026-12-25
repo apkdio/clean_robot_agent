@@ -63,6 +63,7 @@ class ServicePointExecutorTests(unittest.TestCase):
         self.assertIn("上海浦东服务网点", result.text)
         self.assertIn("张江路118号", result.text)
         self.assertEqual(result.behavior, "structured_answer")
+        self.assertFalse(result.need_llm)
         self.assertEqual(result.trace["city"], "上海")
         self.assertEqual(result.trace["n_points"], 3)
 
@@ -138,9 +139,7 @@ class ServicePointDispatchTests(unittest.TestCase):
             ("sp-wf-ok", "上海", [
                 json.dumps({"answer": None, "args": {"city": "上海"}},
                            ensure_ascii=False),
-                json.dumps({"answer": "为您找到上海的 3 个服务网点。",
-                            "args": None}, ensure_ascii=False),
-            ], "为您找到上海的 3 个服务网点", ["op_reply", "answer"]),
+            ], "为您找到上海的 3 个服务网点", ["direct_reply"]),
             ("sp-wf-bad", "火星", [
                 json.dumps({"answer": None, "args": {"city": "火星"}},
                            ensure_ascii=False),
@@ -181,12 +180,24 @@ class ServicePointDispatchTests(unittest.TestCase):
         self.assertIn("city_not_found",
                       str(bad_row["ops_loop"]["attempt_log"]))
         self.assertEqual(bad_row["branch"], "clarify")
+        bad_exec = next(n for n in bad_row["path"] if n["node"] == "ops.exec")
+        bad_step = next(n for n in bad_row["path"] if n["node"] == "ops.step")
+        self.assertEqual(bad_exec["status"], "degraded")
+        self.assertEqual(bad_step["parent"], bad_exec["id"])
+        self.assertEqual(bad_step["status"], "miss")
+        self.assertEqual(bad_step["by"], "city_not_found")
         latest = read.latest_turn("sp-wf-ok")
         ok_row = read.read_turn("sp-wf-ok", latest["date"],
                                 latest["turn_index"])
         self.assertEqual(ok_row["route"]["ops"]["city"], "上海")
         self.assertEqual(ok_row["route"]["ops"]["outcome"], "reply")
+        self.assertTrue(ok_row["route"]["ops"]["direct_reply"])
         self.assertEqual(ok_row["branch"], "structured")
+        ok_exec = next(n for n in ok_row["path"] if n["node"] == "ops.exec")
+        ok_step = next(n for n in ok_row["path"] if n["node"] == "ops.step")
+        self.assertEqual(ok_exec["status"], "ok")
+        self.assertEqual(ok_step["parent"], ok_exec["id"])
+        self.assertEqual(ok_step["status"], "ok")
 
 
 if __name__ == "__main__":

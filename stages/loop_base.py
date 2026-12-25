@@ -223,7 +223,8 @@ class LoopStageBase:
                     lc.messages.append(assistant_message(raw_text))
                 lc.messages.append(user_message(self._invalid_feedback(
                     last_invalid_status, last_errors, attempt,
-                    parsed.details, max_turns)))
+                    parsed.details, max_turns,
+                    supports_direct_reply=supports_direct_reply)))
                 continue
 
             if parsed.is_terminal:
@@ -311,7 +312,8 @@ class LoopStageBase:
                     return
                 self._append_observation_messages(
                     lc, raw_text, op_name or "", exec_res.text or "",
-                    attempt + 1, max_turns)
+                    attempt + 1, max_turns,
+                    supports_direct_reply=supports_direct_reply)
                 continue
 
             if isinstance(exec_res, OpError):
@@ -352,7 +354,8 @@ class LoopStageBase:
                 lc.had_retryable_error = True
                 self._append_op_error_messages(
                     lc, raw_text, op_name or "", exec_res,
-                    attempt + 1, max_turns)
+                    attempt + 1, max_turns,
+                    supports_direct_reply=supports_direct_reply)
                 continue
 
             bad_type = type(exec_res).__name__
@@ -515,7 +518,8 @@ class LoopStageBase:
         raise NotImplementedError
 
     def _invalid_feedback(self, status: str, errors: list[str], attempt: int,
-                          details: list[str], max_turns: int) -> str:
+                          details: list[str], max_turns: int, *,
+                          supports_direct_reply: bool = False) -> str:
         raise NotImplementedError
 
     def _mark_lc_aborted(self, lc: LoopContext, attempt: int,
@@ -535,12 +539,14 @@ class LoopStageBase:
     def _append_observation_messages(self, lc: LoopContext, raw_text: str,
                                      op_name: str, observation_text: str,
                                      next_attempt: int,
-                                     max_turns: int) -> None:
+                                     max_turns: int, *,
+                                     supports_direct_reply: bool = False) -> None:
         raise NotImplementedError
 
     def _append_op_error_messages(self, lc: LoopContext, raw_text: str,
                                   op_name: str, error: OpError,
-                                  next_attempt: int, max_turns: int) -> None:
+                                  next_attempt: int, max_turns: int, *,
+                                  supports_direct_reply: bool = False) -> None:
         raise NotImplementedError
 
     def _write_aborted_trace(self, loop_result: LoopResult, max_turns: int, *,

@@ -71,6 +71,12 @@ class TraceV5Tests(unittest.TestCase):
             "source": "llm", "op": "knowledge_search",
             "args": {"query": "价格"},
             "outcome": "reply",
+            "exec_traces": [{
+                "step": 1, "op": "find_models",
+                "args": {"tags": ["pet_friendly"],
+                         "params": [{"key": "吸力", "op": ">=", "value": "10000"}]},
+                "outcome": "reply",
+            }],
             "validation": {"ok": True, "state": "ops_loop", "errors": []},
             "reason": {"selection": "llm_selected"},
         })
@@ -101,6 +107,12 @@ class TraceV5Tests(unittest.TestCase):
         self.assertEqual(row["llm_calls"][0]["model"], "test-model")
         self.assertEqual(row["ops_loop"]["attempt_log"][0]["status"], "op_reply")
         self.assertEqual(row["route"]["ops"]["op"], "knowledge_search")
+        self.assertEqual(
+            row["route"]["ops"]["exec_traces"][0]["args"]["tags"],
+            ["pet_friendly"])
+        self.assertEqual(
+            row["route"]["ops"]["exec_traces"][0]["args"]["params"][0]["key"],
+            "吸力")
         self.assertEqual(row["answer"]["kind"], "answer")
         self.assertEqual(row["tags"], ["retrieve_answer"])
         stage_node = next(n for n in row["path"] if n["node"] == "stage.agent_loop")

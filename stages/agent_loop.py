@@ -171,7 +171,8 @@ class AgentLoopStage(LoopStageBase):
         })
 
     def _invalid_feedback(self, status: str, errors: list[str], attempt: int,
-                          details: list[str], max_turns: int) -> str:
+                          details: list[str], max_turns: int, *,
+                          supports_direct_reply: bool = False) -> str:
         text = ", ".join(str(e) for e in (errors or ["unknown"])[:8])[:400]
         detail_text = "；".join(str(d) for d in (details or [])[:4])[:300]
         if detail_text:

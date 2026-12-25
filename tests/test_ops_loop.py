@@ -255,7 +255,7 @@ class OpsLoopStageTests(unittest.TestCase):
         self.assertIn("工具校验失败", feedback)
         last_round = client.calls[2]["messages"][-1]["content"]
         self.assertIn("[轮次进度] 第 3/3 轮（最后一轮）", last_round)
-        self.assertIn("不要继续调用工具", last_round)
+        self.assertIn("支持直出结果", last_round)
         row = self._latest()
         self.assertEqual(row["ops_loop"]["attempts"], 3)
         self.assertEqual([a["status"] for a in row["ops_loop"]["attempt_log"]],
@@ -288,15 +288,73 @@ class OpsLoopStageTests(unittest.TestCase):
         self.assertIsInstance(outcome, Continue)
         self.assertEqual(outcome.handoff.target, "generation")
         self.assertEqual(ctx.direct_answer["text"], REFUSE_REPLY)
-        self.assertEqual(calls, [{"city": "火星"}])
+        # service_point 登记 supports_direct_reply=True，末轮允许再执行一次；
+        # 仍返回 OpError 时无余量回流模型，按 max_attempts 拒答。
+        self.assertEqual(calls, [{"city": "火星"}, {"city": "火星"}])
         row = self._latest()
         self.assertEqual([a["status"] for a in row["ops_loop"]["attempt_log"]],
-                         ["op_error", "last_turn_args"])
+                         ["op_error", "op_error"])
         self.assertEqual(row["ops_loop"]["stop_reason"], "max_attempts")
         self.assertEqual(row["ops_loop"]["refuse_reason"], "max_attempts")
         self.assertEqual(row["branch"], "refuse")
         self.assertEqual(row["tag"], "fallback_refuse")
         self.assertEqual(row["route"]["fallback"]["reason"], "max_attempts")
+
+    def test_last_turn_exec_succeeds_for_direct_reply_service(self):
+        def executor(ctx, args):
+            if args.get("city") == "火星":
+                return OpError(code="city_not_found", message="城市不存在",
+                               retryable=True)
+            return OpReply(text="上海服务网点：浦东张江路118号",
+                           behavior="structured_answer",
+                           trace={"city": "上海", "n_points": 1},
+                           need_llm=False)
+
+        client = MockLLMClient(responses=[
+            _json({"answer": None, "args": {"city": "火星"}}),
+            _json({"answer": None, "args": {"city": "上海"}}),
+        ])
+        stage = OpsLoopStage(
+            provider=_provider_from_client(client), max_turns=2,
+            registry=ExecutorRegistry({"service_point": executor}),
+        )
+        trace_store.begin_turn(self.sid, "上海有网点吗")
+        ctx = self._ctx(query="上海有网点吗")
+        outcome = stage(ctx)
+        trace_store.end_turn(reply="")
+
+        self.assertIsInstance(outcome, Continue)
+        self.assertEqual(ctx.direct_answer["text"], "上海服务网点：浦东张江路118号")
+        row = self._latest()
+        self.assertEqual([a["status"] for a in row["ops_loop"]["attempt_log"]],
+                         ["op_error", "direct_reply"])
+        self.assertTrue(row["route"]["ops"]["direct_reply"])
+        self.assertEqual(row["branch"], "structured")
+
+    def test_last_turn_direct_capable_returning_need_llm_true_refuses(self):
+        def executor(ctx, args):
+            return OpReply(text="暂无匹配", behavior="structured_answer",
+                           need_llm=True)
+
+        client = MockLLMClient(responses=[
+            _json({"answer": None, "args": {"budget_max": 100}}),
+        ])
+        stage = OpsLoopStage(
+            provider=_provider_from_client(client), max_turns=1,
+            registry=ExecutorRegistry({"find_models": executor}),
+        )
+        trace_store.begin_turn(self.sid, "100块型号")
+        ctx = self._ctx(op_name="find_models", query="100块型号")
+        outcome = stage(ctx)
+        trace_store.end_turn(reply="")
+
+        self.assertIsInstance(outcome, Continue)
+        self.assertEqual(ctx.direct_answer["text"], REFUSE_REPLY)
+        row = self._latest()
+        self.assertEqual([a["status"] for a in row["ops_loop"]["attempt_log"]],
+                         ["op_reply"])
+        self.assertEqual(row["ops_loop"]["stop_reason"], "max_attempts")
+        self.assertEqual(row["branch"], "refuse")
 
     def test_non_retryable_op_error_refuses_immediately(self):
         def executor(ctx, args):
