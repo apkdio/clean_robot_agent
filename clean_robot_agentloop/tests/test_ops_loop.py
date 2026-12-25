@@ -73,6 +73,7 @@ class OpsLoopStageTests(unittest.TestCase):
         self.assertEqual(client.calls, [])
         row = self._latest()
         self.assertEqual(row["ops_loop"]["stop_reason"], "aborted")
+        self.assertEqual(row["context"], [])
         self.assertEqual(row["ops_loop"]["state"], "invalid")
         self.assertEqual(row["ops_loop"]["attempt_log"][0]["status"], "aborted")
         self.assertTrue(row["aborted"])
@@ -428,6 +429,35 @@ class OpsLoopStageTests(unittest.TestCase):
         self.assertEqual(row["ops_loop"]["stop_reason"], "provider_timeout")
         self.assertEqual(row["ops_loop"]["refuse_reason"], "provider_timeout")
         self.assertEqual(row["route"]["fallback"]["reason"], "provider_timeout")
+
+    def test_uses_stage_loop_context_and_clears_on_exit(self):
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from context.lifecycle import stage_loop_context as real_ctx
+
+        captured = []
+
+        @contextmanager
+        def spy_ctx(turn, *, stage, budgets=None):
+            with real_ctx(turn, stage=stage, budgets=budgets) as loop:
+                captured.append((stage, dict(budgets or {}), loop))
+                yield loop
+
+        client = MockLLMClient(responses=[
+            _json({"answer": "请告诉我您在哪个城市。", "args": None}),
+        ])
+        stage = OpsLoopStage(provider=_provider_from_client(client))
+        trace_store.begin_turn(self.sid, "有网点吗")
+        with patch("stages.ops_loop.stage_loop_context", side_effect=spy_ctx):
+            stage(self._ctx(query="有网点吗"))
+        trace_store.end_turn(reply="")
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0][0], "ops_loop")
+        self.assertEqual(captured[0][1], {"max_turns": stage.max_turns})
+        loop = captured[0][2]
+        self.assertEqual(loop.messages, [])
+        self.assertEqual(loop.budgets, {})
+        self.assertIsNone(loop.stop_reason)
 
 
 def _provider_from_client(client):

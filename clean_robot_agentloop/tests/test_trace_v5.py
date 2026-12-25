@@ -33,8 +33,14 @@ class TraceV5Tests(unittest.TestCase):
             "provider": "loop", "domain": "robot", "emotion": "good",
             "reason": {"domain": "explicit_robot", "safety": "no_danger_signal"},
         })
-        trace_store.set_context({"history_msgs": 2, "est_tokens": 120,
-                                 "truncated": False, "tools": []})
+        trace_store.record_context({"stage": "agent_loop", "attempt": 1,
+                                    "history_msgs": 2, "msgs": 3,
+                                    "est_tokens": 120, "truncated": False,
+                                    "tools": []})
+        trace_store.record_context({"stage": "ops_loop", "attempt": 1,
+                                    "op": "knowledge_search", "history_msgs": 2,
+                                    "msgs": 3, "est_tokens": 260,
+                                    "truncated": False, "tools": []})
         trace_store.llm_call({
             "call": 1, "stage": "agent_loop",
             "provider": "loop", "model": "test-model", "status": "ok",
@@ -55,6 +61,12 @@ class TraceV5Tests(unittest.TestCase):
         trace_store.record_chunks(1, "retrieval", "云顶 X2 价格", "model",
                                   "search", [{"cid": "s1-r1", "rank": 1,
                                               "text": "云顶 X2 7999"}])
+        trace_store.record_retrieval({
+            "step": 1, "query": "云顶 X2 价格", "domain": "model",
+            "ok": True, "degraded": False, "full_kb": False,
+            "score_kind": "rerank", "rerank_degraded": False,
+            "n_candidates": 1, "n_kept": 1, "cids": ["s1-r1"], "ms": 8,
+        }, upsert_step=1)
         trace_store.route_ops({
             "source": "llm", "op": "knowledge_search",
             "args": {"query": "价格"},
@@ -77,7 +89,15 @@ class TraceV5Tests(unittest.TestCase):
                     "ops_loop", "retrieval", "route", "answer", "path"):
             self.assertIn(key, row)
         self.assertEqual(row["understanding"]["domain"], "robot")
-        self.assertEqual(row["context"]["history_msgs"], 2)
+        self.assertEqual(len(row["context"]), 2)
+        self.assertEqual([c["call"] for c in row["context"]], [1, 2])
+        self.assertEqual([c["stage"] for c in row["context"]],
+                         ["agent_loop", "ops_loop"])
+        self.assertEqual(row["context"][0]["history_msgs"], 2)
+        self.assertEqual(row["context"][1]["op"], "knowledge_search")
+        self.assertEqual(row["retrieval"]["steps"], 1)
+        self.assertEqual(len(row["retrieval"]["rounds"]), 1)
+        self.assertEqual(row["retrieval"]["rounds"][0]["cids"], ["s1-r1"])
         self.assertEqual(row["llm_calls"][0]["model"], "test-model")
         self.assertEqual(row["ops_loop"]["attempt_log"][0]["status"], "op_reply")
         self.assertEqual(row["route"]["ops"]["op"], "knowledge_search")
@@ -166,6 +186,9 @@ class TraceV5Tests(unittest.TestCase):
         self.assertIn("answer_args_conflict", schema.VALIDATION_ERRORS)
         self.assertIn("stage.agent_loop", schema.TRACE_NODE_LABELS)
         self.assertIn("stage.ops_loop", schema.TRACE_NODE_LABELS)
+        self.assertIn("ops.exec", schema.TRACE_NODE_LABELS)
+        self.assertIn("ops.step", schema.TRACE_NODE_LABELS)
+        self.assertIn("direct_reply", schema.OPS_LOOP_ATTEMPT_STATUSES)
         self.assertNotIn("stage.ops_dispatch", schema.TRACE_NODE_LABELS)
         self.assertEqual(schema.BRANCHES,
                          ("block_inject", "safety_alert", "chitchat",
@@ -185,6 +208,15 @@ class TraceV5Tests(unittest.TestCase):
 
     def test_report_renders_summary(self):
         trace_store.set_understanding({"domain": "robot"})
+        trace_store.record_context({"stage": "agent_loop", "attempt": 1,
+                                    "history_msgs": 0, "msgs": 2,
+                                    "est_tokens": 80, "truncated": False,
+                                    "tools": []})
+        trace_store.record_retrieval({
+            "step": 1, "query": "云顶 X2 价格", "domain": "model",
+            "ok": True, "full_kb": False, "score_kind": "rerank",
+            "n_candidates": 5, "n_kept": 2, "cids": ["s1-r1", "s1-r2"],
+        })
         trace_store.llm_call({"call": 1, "stage": "agent_loop",
                               "status": "ok", "ms": 3})
         trace_store.end_turn()
@@ -193,6 +225,10 @@ class TraceV5Tests(unittest.TestCase):
         text = report.render_turn(row)
         self.assertIn("turn 1", text)
         self.assertIn("understanding", text)
+        self.assertIn("context: 1 calls", text)
+        self.assertIn("#1 agent_loop/1", text)
+        self.assertIn("retrieval: steps=1", text)
+        self.assertIn("kept=2/5", text)
         self.assertIn("llm_calls: 1", text)
 
 

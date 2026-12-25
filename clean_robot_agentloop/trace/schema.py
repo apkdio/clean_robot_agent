@@ -11,6 +11,8 @@ TRACE_NODE_LABELS = {
     "agent_loop.decision": "主决策",
     "stage.ops_loop": "阶段：OpsLoop",
     "ops_loop.decision": "Ops 决策",
+    "ops.exec": "工具执行",
+    "ops.step": "工具内部步骤",
     "retrieval.search": "检索",
     "stage.generate": "阶段：生成",
     "generate": "生成输出",
@@ -68,6 +70,7 @@ OPS_LOOP_STATES = ("answer", "invalid", "handoff")
 
 OPS_LOOP_ATTEMPT_STATUSES = (
     "answer",
+    "direct_reply",
     "op_reply",
     "op_error",
     "last_turn_args",
@@ -92,6 +95,7 @@ OPS_LOOP_STOP_REASONS = (
     "provider_auth",
     "provider_error",
     "missing_api_key",
+    "missing_base_url",
     "missing_model",
 )
 
@@ -127,7 +131,7 @@ VALIDATION_ERRORS = (
 
 FALLBACK_REASONS = (
     "provider_timeout", "provider_network", "provider_auth", "provider_error",
-    "missing_api_key", "missing_model",
+    "missing_api_key", "missing_base_url", "missing_model",
     "invalid_json", "invalid_schema", "invalid_state", "invalid_args",
     "validation_error", "max_attempts", "aborted", "tool_error",
     "op_not_recognized",

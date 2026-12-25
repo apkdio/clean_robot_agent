@@ -17,6 +17,7 @@ class OpReply:
     behavior: str | None = None
     behavior_detail: dict | None = None
     trace: dict | None = None
+    need_llm: bool = True
 
     def __post_init__(self):
         if self.behavior is not None:

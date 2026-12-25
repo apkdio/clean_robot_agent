@@ -9,7 +9,8 @@ from common.logging import get_logger
 from common.prompts import load_prompt, render_text
 from common.word_dict import REFUSE_REPLY
 from context import store as session_store
-from context.builder import ContextBuilder
+from context.builder import ContextBuilder, summarize_context
+from context.lifecycle import stage_loop_context
 from context.turn_context import TurnContext
 from ops import ExecutorRegistry, OpError, OpReply
 from provider.loop_provider import LoopProvider, parse_json_object
@@ -169,13 +170,11 @@ class OpsLoopStage:
     def __call__(self, ctx: TurnContext) -> StageOutcome:
         ops = ctx.ops if isinstance(ctx.ops, dict) else {}
         op_name = str(ops.get("name") or "").strip()
-        loop = LoopContext(
-            session_id=ctx.session_id,
-            turn_index=ctx.turn_index,
+        with stage_loop_context(
+            ctx,
+            stage="ops_loop",
             budgets={"max_turns": self.max_turns},
-            trace_anchor=trace_store.turn_anchor(),
-        )
-        try:
+        ) as loop:
             if not op_name:
                 return self._fail(ctx, loop, op_name, "", "invalid_state",
                                   "validation_error", ["missing_ops"], None)
@@ -185,8 +184,6 @@ class OpsLoopStage:
                                   "op_not_recognized", ["op_not_recognized"],
                                   None)
             return self._run(ctx, loop, op_name, executor)
-        finally:
-            loop.clear()
 
     def _run(self, ctx: TurnContext, loop: LoopContext, op_name: str,
              executor) -> StageOutcome:
@@ -205,9 +202,8 @@ class OpsLoopStage:
             max_observation_chars=self.max_observation_chars,
         )
         stage_ctx = self.builder.build(
-            ctx, loop, spec, history_source=self.history_source)
+            ctx, spec, history_source=self.history_source)
         loop.messages = list(stage_ctx.messages)
-        trace_store.set_context(stage_ctx.summary)
         provider_spec = stage_ctx.provider_spec(spec)
 
         attempt_log: list[dict] = []
@@ -229,6 +225,12 @@ class OpsLoopStage:
             if callable(stop_check) and stop_check():
                 self._aborted(ctx, loop, op_name, last_model, attempt_log,
                               attempt, None, llm_seq)
+            trace_store.record_context(summarize_context(
+                provider_spec.system, loop.messages,
+                stage="ops_loop", attempt=attempt,
+                base_summary=stage_ctx.summary,
+                op=op_name,
+            ))
             outcome = self.provider.run(
                 provider_spec, loop.messages, loop_context=loop,
                 stop_check=stop_check)

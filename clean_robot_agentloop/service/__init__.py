@@ -17,6 +17,7 @@ SERVICE_MANIFEST: dict[str, ServiceManifest] = {
         tool=find_models.TOOL,
         executor=execute_find_models,
         validator=validate_find_models,
+        supports_direct_reply=True,
     ),
     "knowledge_search": ServiceManifest(
         name="knowledge_search",
@@ -24,6 +25,7 @@ SERVICE_MANIFEST: dict[str, ServiceManifest] = {
         tool=knowledge_search.TOOL,
         executor=execute_knowledge_search,
         validator=validate_knowledge_search,
+        supports_direct_reply=False,
     ),
     "service_point": ServiceManifest(
         name="service_point",
@@ -31,6 +33,7 @@ SERVICE_MANIFEST: dict[str, ServiceManifest] = {
         tool=service_point.TOOL,
         executor=execute_service_point,
         validator=pass_validator,
+        supports_direct_reply=True,
     ),
 }
 
@@ -143,6 +146,7 @@ def get_service_spec(op_name: str) -> dict | None:
         "tool": tool,
         "executor": entry.executor,
         "validator": entry.validator,
+        "supports_direct_reply": bool(entry.supports_direct_reply),
         "prompt": tool.render(),
         "args_schema": getattr(tool, "args_schema", None),
     }

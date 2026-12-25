@@ -224,6 +224,13 @@ class RetrievalTraceTests(unittest.TestCase):
         self.assertEqual(row["chunks"][1]["cid"], "s1-r2")
         self.assertFalse(row["chunks"][1]["kept"])
         self.assertEqual(row["chunks"][1]["filter_reason"], "low_score")
+        latest = read.latest_turn(self.sid)
+        turn = read.read_turn(self.sid, latest["date"], latest["turn_index"])
+        self.assertEqual(turn["retrieval"]["steps"], 1)
+        self.assertEqual(len(turn["retrieval"]["rounds"]), 1)
+        self.assertEqual(turn["retrieval"]["rounds"][0]["n_candidates"], 2)
+        self.assertEqual(turn["retrieval"]["rounds"][0]["n_kept"], 1)
+        self.assertEqual(turn["retrieval"]["rounds"][0]["cids"], ["s1-r1"])
 
 
 if __name__ == "__main__":

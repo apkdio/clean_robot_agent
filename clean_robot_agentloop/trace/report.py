@@ -18,8 +18,21 @@ def render_turn(turn: dict) -> str:
         lines.append("error: %s" % turn.get("error"))
     if turn.get("understanding"):
         lines.append("understanding: %s" % _compact(turn["understanding"]))
-    if turn.get("context"):
-        lines.append("context: %s" % _compact(turn["context"]))
+    ctx_block = turn.get("context")
+    if isinstance(ctx_block, list) and ctx_block:
+        lines.append("context: %d calls" % len(ctx_block))
+        for item in ctx_block:
+            stage = item.get("stage") or "-"
+            attempt = item.get("attempt")
+            label = "%s/%s" % (stage, attempt) if attempt is not None else str(stage)
+            op = (" op=%s" % item.get("op")) if item.get("op") else ""
+            lines.append(
+                "  #%s %s%s history=%s msgs=%s tokens=%s truncated=%s" % (
+                    item.get("call"), label, op,
+                    item.get("history_msgs"), item.get("msgs"),
+                    item.get("est_tokens"), item.get("truncated")))
+    elif isinstance(ctx_block, dict) and ctx_block:
+        lines.append("context: %s" % _compact(ctx_block))
     if turn.get("route"):
         lines.append("route: %s" % _compact(turn["route"]))
     calls = turn.get("llm_calls") or []
@@ -57,8 +70,24 @@ def render_turn(turn: dict) -> str:
             lines.append("  #%s %s errors=%s" % (
                 item.get("attempt"), item.get("status"),
                 ",".join(str(e) for e in (item.get("errors") or []))))
-    if turn.get("retrieval"):
-        lines.append("retrieval: %s" % _compact(turn["retrieval"]))
+    ret = turn.get("retrieval") or {}
+    if ret:
+        ev = (ret.get("evidence") or {}).get("file")
+        lines.append("retrieval: steps=%s%s" % (
+            ret.get("steps") or len(ret.get("rounds") or []),
+            (" evidence=%s" % ev) if ev else ""))
+        for item in ret.get("rounds") or []:
+            lines.append(
+                "  #%s query=%s domain=%s kept=%s/%s full_kb=%s score=%s%s" % (
+                    item.get("step"),
+                    _compact(item.get("query") or ""),
+                    item.get("domain") or "-",
+                    item.get("n_kept", 0),
+                    item.get("n_candidates", 0),
+                    item.get("full_kb"),
+                    item.get("score_kind") or "-",
+                    (" err=%s" % item.get("error")) if item.get("error") else "",
+                ))
     if turn.get("answer"):
         lines.append("answer: %s" % _compact(turn["answer"]))
     path = turn.get("path") or []

@@ -67,6 +67,28 @@ def _score_threshold(score_kind: str) -> float:
     return float((rag.get("retrieval") or {}).get("score_threshold", 0) or 0)
 
 
+def search_trace_summary(result: SearchKnowledgeResult) -> dict:
+    """生成写入主 trace retrieval.rounds 的单轮检索汇总；候选明细留在旁路 chunks。"""
+    cids = [str(item.get("cid")) for item in (result.evidence or [])
+            if isinstance(item, dict) and item.get("cid")]
+    return {
+        "step": int(result.step),
+        "query": result.query,
+        "domain": result.domain,
+        "ok": bool(result.ok),
+        "degraded": bool(result.degraded),
+        "full_kb": bool(result.full_kb),
+        "score_kind": result.score_kind,
+        "rerank_degraded": bool(result.rerank_degraded),
+        "n_candidates": int(result.n_candidates),
+        "n_kept": int(result.n_kept),
+        "dropped_reasons": result.dropped_reasons or None,
+        "cids": cids,
+        "ms": int(result.ms or 0),
+        "error": result.error,
+    }
+
+
 def search_knowledge(query: str, domain: str | None = None, *,
                      question: str | None = None, step: int = 1,
                      relevance_judge: Callable[[str, list[dict]], dict] | None = None,
@@ -76,11 +98,14 @@ def search_knowledge(query: str, domain: str | None = None, *,
     tool = SearchTool(retriever if retriever is not None else get_hybrid_retriever())
     result = tool.search(query, domain=domain, step=step)
     if not result.ok:
-        return SearchKnowledgeResult(
+        out = SearchKnowledgeResult(
             ok=False, query=query, domain=domain, step=step,
             degraded=True, rerank_degraded=result.rerank_degraded,
             error=result.error, facts=result.facts, ms=result.ms,
         )
+        if record_chunks:
+            trace_store.record_retrieval(search_trace_summary(out))
+        return out
     config = filter_config or FilterConfig(
         score_threshold=_score_threshold(result.score_kind))
     # full_kb 表示本次检索已覆盖全库（未限定 domain 或触发撤域二次召回），
@@ -101,7 +126,7 @@ def search_knowledge(query: str, domain: str | None = None, *,
          "text": c.text}
         for c in filtered.kept
     ]
-    return SearchKnowledgeResult(
+    out = SearchKnowledgeResult(
         ok=True, query=query, domain=result.domain, step=step,
         evidence=evidence, n_candidates=filtered.n_candidates,
         n_kept=filtered.n_kept, dropped_reasons=filtered.dropped_reasons,
@@ -109,6 +134,9 @@ def search_knowledge(query: str, domain: str | None = None, *,
         rerank_degraded=result.rerank_degraded, degraded=result.degraded,
         facts=result.facts, ms=result.ms,
     )
+    if record_chunks:
+        trace_store.record_retrieval(search_trace_summary(out))
+    return out
 
 
 def search_observation_payload(result: SearchKnowledgeResult, *,

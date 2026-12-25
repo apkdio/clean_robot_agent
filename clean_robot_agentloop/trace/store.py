@@ -94,7 +94,7 @@ def begin_turn(session_id: str, query: str, retry: bool | None = None,
         "retrieval": {},
         "answer": {},
         "understanding": {},
-        "context": {},
+        "context": [],
         "llm_calls": [],
         "agent_loop": {},
         "ops_loop": {},
@@ -224,20 +224,48 @@ def route_ops(data: dict) -> None:
     sidecar.event("route_ops", facts=fact_utils.to_facts(payload))
 
 
+def record_context(data: dict) -> None:
+    """在每次正式发给 LLM 前追加一条 context 汇总；请求正文已落在 llm_raw。"""
+    turn = _require_turn()
+    if not turn:
+        return
+    clean = fact_utils.to_facts(data or {})
+    if not clean:
+        return
+    if not isinstance(turn.get("context"), list):
+        turn["context"] = []
+    clean["call"] = len(turn["context"]) + 1
+    turn["context"].append(clean)
+    sidecar.event("context", **clean)
+
+
 def context(**facts) -> None:
+    if facts:
+        record_context(facts)
+
+
+def set_context(data: dict | list) -> None:
     turn = _require_turn()
     if not turn:
         return
-    turn["context"].update(fact_utils.to_facts(facts))
-    sidecar.event("context", facts=fact_utils.to_facts(facts))
-
-
-def set_context(data: dict) -> None:
-    turn = _require_turn()
-    if not turn:
+    if isinstance(data, list):
+        items = []
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            clean = fact_utils.to_facts(item)
+            clean.setdefault("call", len(items) + 1)
+            items.append(clean)
+        turn["context"] = items
+        sidecar.event("context", count=len(items))
         return
-    turn["context"] = fact_utils.to_facts(data or {})
-    sidecar.event("context", facts=turn["context"])
+    clean = fact_utils.to_facts(data or {})
+    if clean:
+        clean.setdefault("call", 1)
+        turn["context"] = [clean]
+        sidecar.event("context", **clean)
+    else:
+        turn["context"] = []
 
 
 def understanding(**facts) -> None:
@@ -403,6 +431,33 @@ def _normalize_chunk(item, step: int, rank: int) -> dict:
         if key in item:
             out[key] = fact_utils.trim(item[key])
     return out
+
+
+def record_retrieval(data: dict, *, upsert_step: int | None = None) -> None:
+    """追加单轮检索汇总到主 trace retrieval.rounds；明细留在旁路 chunks。"""
+    turn = _require_turn()
+    if not turn:
+        return
+    clean = fact_utils.to_facts(data or {})
+    if not clean:
+        return
+    ret = turn.setdefault("retrieval", {})
+    rounds = ret.setdefault("rounds", [])
+    changed = True
+    if upsert_step is not None:
+        target = int(upsert_step)
+        for idx in range(len(rounds) - 1, -1, -1):
+            if rounds[idx].get("step") == target:
+                changed = rounds[idx] != clean
+                rounds[idx] = clean
+                break
+        else:
+            rounds.append(clean)
+    else:
+        rounds.append(clean)
+    ret["steps"] = max(int(ret.get("steps") or 0), len(rounds))
+    if changed:
+        sidecar.event("retrieval", facts=clean)
 
 
 def record_chunks(step: int, phase: str = "retrieval", query: str = "",
