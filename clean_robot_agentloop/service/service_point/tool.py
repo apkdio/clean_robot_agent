@@ -28,11 +28,11 @@ class ServicePointTool(ToolTemplate):
         ),
     )
     return_mode = "text"
-    return_form = "返回结构化文本 observation：匹配到的服务网点列表，或暂未查询到的提示。"
+    return_form = "命中网点时返回格式化服务网点清单（支持直接展示给用户）；异常或未命中时返回错误 observation 供模型修正或追问。"
     return_fields = (
         ToolField(
             "text", "string", True,
-            "面向模型的服务网点文本，包含城市、网点名称、区县、地址、电话和营业时间；"
-            "无网点时返回提示语。",
+            "格式化后的服务网点文本，包含城市、网点名称、区县、地址、电话和营业时间；"
+            "命中后可直接作为结构化回复输出。",
         ),
     )

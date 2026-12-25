@@ -218,8 +218,7 @@ class OpsLoopStage(LoopStageBase):
             op_name=op_name,
             executor=executor,
             supports_direct_reply=bool(service.get("supports_direct_reply")),
-            # Batch 2 保持既有的末轮跳过逻辑；Batch 3 再开启直出服务末轮执行。
-            allow_last_turn_exec=False,
+            allow_last_turn_exec=True,
         )
 
     def _fail_pre_loop(self, ctx: TurnContext, op_name: str, stop_reason: str,
@@ -308,17 +307,23 @@ class OpsLoopStage(LoopStageBase):
             ", ".join(errors)[:200])
 
     def _invalid_feedback(self, status: str, errors: list[str], attempt: int,
-                          details: list[str], max_turns: int) -> str:
+                          details: list[str], max_turns: int, *,
+                          supports_direct_reply: bool = False) -> str:
         return (
             "[格式反馈] 上一次输出未通过 Ops Loop 校验（%s）：%s。"
             "请只输出一个满足 {{answer, args}} schema 的 JSON 对象；"
             "调用工具时 answer 为 null，生成最终回答或追问时 args 为 null。\n\n%s"
         ) % (status, ", ".join(errors)[:300],
-             self._turn_progress(attempt + 1, max_turns))
+             self._turn_progress(attempt + 1, max_turns, supports_direct_reply))
 
     @staticmethod
-    def _turn_progress(attempt: int, max_turns: int) -> str:
+    def _turn_progress(attempt: int, max_turns: int,
+                       supports_direct_reply: bool = False) -> str:
         if attempt >= max_turns:
+            if supports_direct_reply:
+                return ("[轮次进度] 第 %d/%d 轮（最后一轮）：如果已有工具结果或需要追问请直接输出 answer；"
+                        "本工具命中后支持直出结果，仍可调用一次 args。"
+                        % (attempt, max_turns))
             return ("[轮次进度] 第 %d/%d 轮（最后一轮）：如果已有工具结果，"
                     "请直接输出 answer（参数不足可追问）；不要继续调用工具，"
                     "否则会触发 max_attempts 拒答。"
@@ -329,7 +334,8 @@ class OpsLoopStage(LoopStageBase):
     def _append_observation_messages(self, lc: LoopContext, raw_text: str,
                                      op_name: str, observation_text: str,
                                      next_attempt: int,
-                                     max_turns: int) -> None:
+                                     max_turns: int, *,
+                                     supports_direct_reply: bool = False) -> None:
         if raw_text:
             lc.messages.append(assistant_message(raw_text))
         max_obs_chars = int(
@@ -342,11 +348,13 @@ class OpsLoopStage(LoopStageBase):
             "请基于以上结果输出最终 answer；"
             "如果还需要调用工具，继续只输出 args。\n\n%s"
             % (op_name, observation,
-               self._turn_progress(next_attempt, max_turns))))
+               self._turn_progress(next_attempt, max_turns,
+                                   supports_direct_reply))))
 
     def _append_op_error_messages(self, lc: LoopContext, raw_text: str,
                                   op_name: str, error: OpError,
-                                  next_attempt: int, max_turns: int) -> None:
+                                  next_attempt: int, max_turns: int, *,
+                                  supports_direct_reply: bool = False) -> None:
         if raw_text:
             lc.messages.append(assistant_message(raw_text))
         max_obs_chars = int(
@@ -362,7 +370,9 @@ class OpsLoopStage(LoopStageBase):
             "请根据错误修正 args 后重新调用工具，"
             "或直接输出 answer 向用户追问/说明。\n\n%s"
             % (op_name, error.code, str(error.message)[:600],
-               detail_block, self._turn_progress(next_attempt, max_turns))))
+               detail_block,
+               self._turn_progress(next_attempt, max_turns,
+                                   supports_direct_reply))))
 
     def _mark_lc_aborted(self, lc: LoopContext, attempt: int,
                          outcome: LoopOutcome | None, *,

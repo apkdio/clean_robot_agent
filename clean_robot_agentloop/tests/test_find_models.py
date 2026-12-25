@@ -103,6 +103,7 @@ class FindModelsExecutorTests(unittest.TestCase):
 
         x2 = execute_find_models(self.ctx, {"model": "云顶 X2"})
         self.assertIsInstance(x2, OpReply)
+        self.assertFalse(x2.need_llm)
         self.assertEqual(x2.trace["n_models"], 1)
         self.assertIn("不染一尘云顶 X2", x2.text)
 
@@ -206,6 +207,7 @@ class FindModelsExecutorTests(unittest.TestCase):
             "budget_max": 1, "sort_by": "price", "order": "asc", "limit": 5,
         })
         self.assertIsInstance(zero, OpReply)
+        self.assertTrue(zero.need_llm)
         self.assertEqual(zero.trace["n_models"], 0)
 
         bad_date = execute_find_models(self.ctx, {"publish_start": 20260231})
@@ -288,8 +290,6 @@ class FindModelsOpsLoopTests(unittest.TestCase):
                 "series": "云顶 X", "sort_by": "price", "order": "desc",
                 "limit": 3,
             }}),
-            _json({"answer": "云顶 X 系列有 3 款型号，最贵的是云顶 X2，参考价 7999 元。",
-                   "args": None}),
         ])
         provider = LoopProvider(
             transport=client,
@@ -297,6 +297,7 @@ class FindModelsOpsLoopTests(unittest.TestCase):
         )
         result = run_turn("fm-wf", "云顶 X 系列有哪些型号", provider=provider)
         self.assertIn("云顶 X2", result.text)
+        self.assertEqual(len(client.calls), 2)
         rows = session_store.get_recent("fm-wf")
         self.assertEqual([r["role"] for r in rows], ["user", "assistant"])
         self.assertEqual(rows[1]["content"], result.text)
@@ -308,12 +309,17 @@ class FindModelsOpsLoopTests(unittest.TestCase):
         self.assertEqual(nodes["stage.generate"], "hit")
         self.assertEqual(row["route"]["ops"]["op"], "find_models")
         self.assertEqual(row["route"]["ops"]["outcome"], "reply")
+        self.assertTrue(row["route"]["ops"]["direct_reply"])
         self.assertEqual(row["route"]["ops"]["n_models"], 3)
         self.assertEqual(row["route"]["ops"]["args"]["series"], "云顶 X")
-        self.assertEqual(row["ops_loop"]["attempts"], 2)
+        self.assertEqual(row["ops_loop"]["attempts"], 1)
         self.assertEqual([a["status"] for a in row["ops_loop"]["attempt_log"]],
-                         ["op_reply", "answer"])
+                         ["direct_reply"])
         self.assertEqual(row["branch"], "structured")
+        exec_node = next(n for n in row["path"] if n["node"] == "ops.exec")
+        step_node = next(n for n in row["path"] if n["node"] == "ops.step")
+        self.assertEqual(step_node["parent"], exec_node["id"])
+        self.assertEqual(step_node["status"], "ok")
 
     def test_validation_error_fed_back_then_retry_succeeds(self):
         client = MockLLMClient(responses=[
@@ -323,8 +329,6 @@ class FindModelsOpsLoopTests(unittest.TestCase):
                 "budget_max": 3000, "sort_by": "price", "order": "desc",
                 "limit": 3,
             }}),
-            _json({"answer": "预算 3000 元以内推荐净界 P3、净界 P2 Pro 等型号。",
-                   "args": None}),
         ])
         provider = LoopProvider(
             transport=client,
@@ -332,17 +336,43 @@ class FindModelsOpsLoopTests(unittest.TestCase):
         )
         result = run_turn("fm-retry", "预算3000推荐几款", provider=provider)
         self.assertIn("净界 P3", result.text)
+        self.assertEqual(len(client.calls), 3)
         feedback = client.calls[2]["messages"][-1]["content"]
         self.assertIn("order 和 limit 必须同时出现", feedback)
         self.assertIn("工具校验失败", feedback)
 
         row = self._latest("fm-retry")
         self.assertEqual([a["status"] for a in row["ops_loop"]["attempt_log"]],
-                         ["op_error", "op_reply", "answer"])
+                         ["op_error", "direct_reply"])
         self.assertIn("invalid_args", str(row["ops_loop"]["attempt_log"]))
         self.assertEqual(row["route"]["ops"]["n_models"], 3)
         self.assertEqual(row["route"]["ops"]["total_matched"], 8)
+        self.assertTrue(row["route"]["ops"]["direct_reply"])
         self.assertEqual(row["branch"], "structured")
+
+    def test_zero_match_returns_need_llm_true_and_goes_back_to_model(self):
+        client = MockLLMClient(responses=[
+            _json(_decision()),
+            _json({"answer": None, "args": {
+                "budget_max": 3000, "tags": ["pet_friendly"],
+            }}),
+            _json({"answer": "预算3000以内暂无养宠友好型号，建议提高预算或改筛防缠绕标签。",
+                   "args": None}),
+        ])
+        provider = LoopProvider(
+            transport=client,
+            config={"model": "mock-model", "max_turns": 1, "invalid_retries": 1},
+        )
+        result = run_turn("fm-zero", "预算3000养宠友好型号", provider=provider)
+        self.assertIn("提高预算", result.text)
+        self.assertEqual(len(client.calls), 3)
+        row = self._latest("fm-zero")
+        self.assertFalse(row["route"]["ops"]["direct_reply"])
+        self.assertEqual([a["status"] for a in row["ops_loop"]["attempt_log"]],
+                         ["op_reply", "answer"])
+        self.assertEqual(row["branch"], "structured")
+        step_node = next(n for n in row["path"] if n["node"] == "ops.step")
+        self.assertEqual(step_node["status"], "miss")
 
 
 if __name__ == "__main__":

@@ -77,11 +77,11 @@ class FindModelsTool(ToolTemplate):
                   "返回条数，1–50；必须与 order 同时出现或同时省略。"),
     )
     return_mode = "text"
-    return_form = "返回结构化文本 observation：符合条件的型号清单及约束摘要。"
+    return_form = "命中型号时返回格式化型号清单（支持直接展示给用户）；0 匹配时返回 observation 由模型结合上文给出放宽条件建议。"
     return_fields = (
         ToolField(
             "text", "string", True,
-            "面向模型的型号清单文本，包含匹配数量、筛选条件摘要、型号名称、系列、价格、参数和标签等；"
-            "无匹配时返回放宽条件的提示。",
+            "格式化后的型号清单文本，包含匹配数量、筛选条件摘要、型号名称、系列、价格、参数和标签等；"
+            "命中后可直接作为结构化回复输出，0 匹配时返回提示语供模型引导。",
         ),
     )
