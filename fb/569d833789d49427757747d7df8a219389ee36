@@ -1,0 +1,64 @@
+clean_robot_agentloop/tests/test_service_point.py
+  s_d8da3deee92e99::t_12f7d3191d2494 66
+  s_d8da3deee92e99::t_a2c3b6487dc8be 142
+  s_d8da3deee92e99::t_43772b92e4ae8c 183-188,194,196-200
+clean_robot_agentloop/stages/loop_base.py
+  s_d8da3deee92e99::t_72ea6faa3e1e14 315-316
+  s_d8da3deee92e99::t_2243a871b1f5aa 226-227
+  s_d8da3deee92e99::t_7a22932d82c697 357-358
+  s_d8da3deee92e99::t_ed639348b53956 521-522,542-543,548-549
+clean_robot_agentloop/stages/agent_loop.py
+  s_d8da3deee92e99::t_eaa2431b8b424c 174-175
+clean_robot_agentloop/tests/test_find_models.py
+  s_d8da3deee92e99::t_fadfec38eed784 106
+clean_robot_agentloop/service/find_models/tool.py
+  s_d8da3deee92e99::t_96ca24f612a2f4 80,84-85
+clean_robot_agentloop/README.md
+  s_d8da3deee92e99::t_5f0a474c038500 91-95
+clean_robot_agentloop/service/find_models/executor.py
+  s_d8da3deee92e99::t_28ee8abbf246f2 547-552,564
+  s_d8da3deee92e99::t_10e8cd9b5e009f 14
+  s_d8da3deee92e99::t_3b101548b8faf8 357-359,367-368,377-379,384-386,396-398
+clean_robot_agentloop/tests/test_ops_loop.py
+  s_d8da3deee92e99::t_9af55d96d8988c 258,291-293,296,303-357
+clean_robot_agentloop/stages/ops_loop.py
+  s_d8da3deee92e99::t_bf9c7865730dfb 320-321,323-326,373
+  s_d8da3deee92e99::t_01115e36f1ce99 310-311,317,337-338,351-352,356-357,374-375
+  s_d8da3deee92e99::t_2ae581f40645fb 221
+clean_robot_agentloop/prompts/ops_loop.md
+  s_d8da3deee92e99::t_2656fa9c1deae4 29
+clean_robot_agentloop/service/service_point/executor.py
+  s_d8da3deee92e99::t_65e5bd9091ea51 13
+  s_d8da3deee92e99::t_ed822a47dcc65d 168-170,175-177,185-186,194-197,206-208,216
+clean_robot_agentloop/service/service_point/tool.py
+  s_d8da3deee92e99::t_ed67bd27cc3b75 31,35-36
+clean_robot_agentloop/trace/facts.py
+  s_d8da3deee92e99::t_a37094b5de554b 5,8-10,17-18,22
+clean_robot_agentloop/tests/test_trace_v5.py
+  s_d8da3deee92e99::t_141a8c056e149e 74-79
+  s_d8da3deee92e99::t_0361ca3502a96e 110-115
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "fb569d833789d49427757747d7df8a219389ee36",
+  "prompts": {},
+  "humans": {
+    "h_26b9a38f4942dd": {
+      "author": "apkdio <apkdio@163.com>"
+    },
+    "h_952a84a89de961": {
+      "author": "apkdio <wanqw@trip.com>"
+    }
+  },
+  "sessions": {
+    "s_d8da3deee92e99": {
+      "agent_id": {
+        "tool": "chengxiaobang",
+        "id": "s_aitmef2wkuv6",
+        "model": "gemini-4-hydrogen"
+      },
+      "human_author": "apkdio <wanqw@trip.com>"
+    }
+  }
+}
