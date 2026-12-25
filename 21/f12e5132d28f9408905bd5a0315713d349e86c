@@ -1,0 +1,45 @@
+clean_robot_agentloop/trace/report.py
+  s_d8da3deee92e99::t_087782860ede9a 97-98,100
+clean_robot_agentloop/service/knowledge_search/executor.py
+  s_d8da3deee92e99::t_b296b6b922ad14 36-37,45-53,59-60,64,73,85-88,119-120
+clean_robot_agentloop/tests/test_ops_loop.py
+  s_d8da3deee92e99::t_ac11edd052f488 506-509,512-518,521-522,531-532,535-537
+  s_d8da3deee92e99::t_61ee3dc355fc81 540
+  s_d8da3deee92e99::t_6151d53aa2af7b 417-486
+clean_robot_agentloop/tests/test_agent_loop.py
+  s_d8da3deee92e99::t_117096a4abce40 347-350,353-359,362-363,370-371,374-377
+  s_d8da3deee92e99::t_53ef39ad4c58ed 380
+clean_robot_agentloop/stages/loop_base.py
+  s_d8da3deee92e99::t_4e373f07d4ae62 1-560
+clean_robot_agentloop/stages/agent_loop.py
+  s_d8da3deee92e99::t_bfd2cfd64ff0f7 1,11,19,21-23,56,59-60,68-76,97-99,101-159,162,165,173-174,185-223,225-246,263,265-267,274-281,285,287-289,298,301-310,322-324,332-333,335-336,338
+clean_robot_agentloop/tests/test_knowledge_search.py
+  s_d8da3deee92e99::t_73e3f7a1486ee6 337,339-341,345-349
+  s_d8da3deee92e99::t_6ebb95e1ac86c3 139,145-146,150-154,158,161
+clean_robot_agentloop/stages/ops_loop.py
+  s_d8da3deee92e99::t_f27ea2546f8cb4 1,12,14,17,20-22,113,140-152,161-169,189-198,213-223,225-317,329-370,372-405,408-417,419-424,426-427,432,435-443,445-449,454-461,463-464,467-471,478-490,492,494,499-502,505,511-515,524-525,528,530,533-536
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "21f12e5132d28f9408905bd5a0315713d349e86c",
+  "prompts": {},
+  "humans": {
+    "h_26b9a38f4942dd": {
+      "author": "apkdio <apkdio@163.com>"
+    },
+    "h_952a84a89de961": {
+      "author": "apkdio <wanqw@trip.com>"
+    }
+  },
+  "sessions": {
+    "s_d8da3deee92e99": {
+      "agent_id": {
+        "tool": "chengxiaobang",
+        "id": "s_aitmef2wkuv6",
+        "model": "gemini-4-hydrogen"
+      },
+      "human_author": "apkdio <wanqw@trip.com>"
+    }
+  }
+}
