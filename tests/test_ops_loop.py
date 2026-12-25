@@ -414,6 +414,76 @@ class OpsLoopStageTests(unittest.TestCase):
         row = self._latest()
         self.assertEqual(row["ops_loop"]["refuse_reason"], "op_not_recognized")
         self.assertEqual(row["branch"], "refuse")
+        exec_node = next(n for n in row["path"] if n["node"] == "ops.exec")
+        self.assertEqual(exec_node["kind"], "action")
+        self.assertEqual(exec_node["status"], "skipped")
+        self.assertEqual(exec_node["by"], "op_not_recognized")
+        self.assertIn("ops.exec [action/skipped] by=op_not_recognized",
+                      report.render_turn(row))
+
+    def test_executor_exception_closes_ops_exec_span_as_error(self):
+        def broken(ctx, args):
+            raise RuntimeError("db crashed")
+
+        client = MockLLMClient(responses=[
+            _json({"answer": None, "args": {"city": "上海"}}),
+        ])
+        stage = OpsLoopStage(
+            provider=_provider_from_client(client),
+            registry=ExecutorRegistry({"service_point": broken}),
+        )
+        trace_store.begin_turn(self.sid, "上海有网点吗")
+        ctx = self._ctx()
+        with self.assertLogs("stages.ops_loop", level="WARNING"):
+            stage(ctx)
+        trace_store.end_turn(reply="")
+        row = self._latest()
+        self.assertEqual(row["ops_loop"]["stop_reason"], "tool_error")
+        exec_node = next(n for n in row["path"] if n["node"] == "ops.exec")
+        self.assertEqual(exec_node["kind"], "action")
+        self.assertEqual(exec_node["status"], "error")
+        self.assertEqual(exec_node["by"], "executor_error")
+        self.assertEqual(exec_node["out"]["error"], "RuntimeError")
+
+    def test_need_llm_false_direct_reply_skips_second_llm_call(self):
+        def direct_exec(ctx, args):
+            trace_store.node("ops.step", status="ok",
+                             in_={"step": "format_points"})
+            return OpReply(
+                text="上海服务网点：浦东张江路118号",
+                behavior="structured_answer",
+                behavior_detail={"kind": "service_point", "city": "上海"},
+                trace={"city": "上海", "n_points": 1},
+                need_llm=False,
+            )
+
+        client = MockLLMClient(responses=[
+            _json({"answer": None, "args": {"city": "上海"}}),
+            _json({"answer": "不应被调到的第二轮模型", "args": None}),
+        ])
+        stage = OpsLoopStage(
+            provider=_provider_from_client(client),
+            registry=ExecutorRegistry({"service_point": direct_exec}),
+        )
+        trace_store.begin_turn(self.sid, "上海有网点吗")
+        ctx = self._ctx()
+        outcome = stage(ctx)
+        trace_store.end_turn(reply="")
+
+        self.assertIsInstance(outcome, Continue)
+        self.assertEqual(len(client.calls), 1)
+        self.assertEqual(ctx.direct_answer["text"], "上海服务网点：浦东张江路118号")
+        row = self._latest()
+        self.assertEqual(row["branch"], "structured")
+        self.assertEqual(row["tag"], "structured_answer")
+        self.assertEqual([a["status"] for a in row["ops_loop"]["attempt_log"]],
+                         ["direct_reply"])
+        self.assertTrue(row["route"]["ops"]["direct_reply"])
+        self.assertEqual(row["route"]["ops"]["city"], "上海")
+        exec_node = next(n for n in row["path"] if n["node"] == "ops.exec")
+        step_node = next(n for n in row["path"] if n["node"] == "ops.step")
+        self.assertEqual(exec_node["status"], "ok")
+        self.assertEqual(step_node["parent"], exec_node["id"])
 
     def test_provider_error_refuses_with_reason(self):
         client = MockLLMClient(responses=[ProviderError("provider_timeout")])
@@ -433,13 +503,23 @@ class OpsLoopStageTests(unittest.TestCase):
     def test_uses_stage_loop_context_and_clears_on_exit(self):
         from contextlib import contextmanager
         from unittest.mock import patch
-        from context.lifecycle import stage_loop_context as real_ctx
+        from context.lifecycle import (
+            stage_context as real_sc,
+            stage_loop_context as real_lc,
+        )
 
         captured = []
+        sc_captured = []
 
         @contextmanager
-        def spy_ctx(turn, *, stage, budgets=None):
-            with real_ctx(turn, stage=stage, budgets=budgets) as loop:
+        def spy_sc(turn, *, stage, budgets=None):
+            with real_sc(turn, stage=stage, budgets=budgets) as sc:
+                sc_captured.append(sc)
+                yield sc
+
+        @contextmanager
+        def spy_lc(turn, *, stage, budgets=None):
+            with real_lc(turn, stage=stage, budgets=budgets) as loop:
                 captured.append((stage, dict(budgets or {}), loop))
                 yield loop
 
@@ -448,12 +528,16 @@ class OpsLoopStageTests(unittest.TestCase):
         ])
         stage = OpsLoopStage(provider=_provider_from_client(client))
         trace_store.begin_turn(self.sid, "有网点吗")
-        with patch("stages.ops_loop.stage_loop_context", side_effect=spy_ctx):
+        with patch("stages.loop_base.stage_context", side_effect=spy_sc), \
+                patch("context.lifecycle.stage_loop_context", side_effect=spy_lc):
             stage(self._ctx(query="有网点吗"))
         trace_store.end_turn(reply="")
+        self.assertEqual(len(sc_captured), 1)
+        self.assertEqual(sc_captured[0].system, "")
+        self.assertIsNone(sc_captured[0].loop_result)
         self.assertEqual(len(captured), 1)
         self.assertEqual(captured[0][0], "ops_loop")
-        self.assertEqual(captured[0][1], {"max_turns": stage.max_turns})
+        self.assertEqual(captured[0][1]["max_turns"], stage.max_turns)
         loop = captured[0][2]
         self.assertEqual(loop.messages, [])
         self.assertEqual(loop.budgets, {})

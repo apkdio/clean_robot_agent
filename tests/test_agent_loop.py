@@ -344,25 +344,40 @@ class AgentLoopStageTests(unittest.TestCase):
     def test_uses_stage_loop_context_and_clears_on_exit(self):
         from contextlib import contextmanager
         from unittest.mock import patch
-        from context.lifecycle import stage_loop_context as real_ctx
+        from context.lifecycle import (
+            stage_context as real_sc,
+            stage_loop_context as real_lc,
+        )
 
         captured = []
+        sc_captured = []
 
         @contextmanager
-        def spy_ctx(turn, *, stage, budgets=None):
-            with real_ctx(turn, stage=stage, budgets=budgets) as loop:
+        def spy_sc(turn, *, stage, budgets=None):
+            with real_sc(turn, stage=stage, budgets=budgets) as sc:
+                sc_captured.append(sc)
+                yield sc
+
+        @contextmanager
+        def spy_lc(turn, *, stage, budgets=None):
+            with real_lc(turn, stage=stage, budgets=budgets) as loop:
                 captured.append((stage, dict(budgets or {}), loop))
                 yield loop
 
         client = MockLLMClient(responses=[_json(_decision())])
         stage = AgentLoopStage(provider=_provider_from_client(client))
         trace_store.begin_turn(self.sid, "你好")
-        with patch("stages.agent_loop.stage_loop_context", side_effect=spy_ctx):
+        with patch("stages.loop_base.stage_context", side_effect=spy_sc), \
+                patch("context.lifecycle.stage_loop_context", side_effect=spy_lc):
             stage(TurnContext.from_query(self.sid, "你好"))
         trace_store.end_turn(reply="")
+        self.assertEqual(len(sc_captured), 1)
+        self.assertEqual(sc_captured[0].system, "")
+        self.assertEqual(sc_captured[0].messages, [])
+        self.assertIsNone(sc_captured[0].loop_result)
         self.assertEqual(len(captured), 1)
         self.assertEqual(captured[0][0], "agent_loop")
-        self.assertEqual(captured[0][1], {"max_attempts": stage.max_attempts})
+        self.assertEqual(captured[0][1]["max_attempts"], stage.max_attempts)
         loop = captured[0][2]
         self.assertEqual(loop.messages, [])
         self.assertEqual(loop.attempts, [])
