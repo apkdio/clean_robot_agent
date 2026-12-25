@@ -33,21 +33,8 @@ def _validate_args(args: dict) -> tuple[str, str | None] | OpError:
     return query, domain or None
 
 
-def _merge_evidence(ctx, evidence: list[dict]) -> list[dict]:
-    merged: dict[str, dict] = {}
-    order: list[str] = []
-    for item in list(getattr(ctx, "evidence", None) or []) + list(evidence or []):
-        if not isinstance(item, dict):
-            continue
-        cid = str(item.get("cid") or "")
-        key = cid or "text:%s" % hash(str(item.get("text") or ""))
-        if key not in merged:
-            order.append(key)
-        merged[key] = dict(item)
-    return [merged[key] for key in order]
-
-
-def execute_knowledge_search(ctx, args: dict | None = None, *, search_fn=None):
+def execute_knowledge_search(ctx, args: dict | None = None, *,
+                             search_fn=None, step: int | None = None):
     """executor 自己校验 args，调用 search_knowledge 并把 observation 交给模型判断。"""
     data = args if isinstance(args, dict) else {}
     checked = _validate_args(data)
@@ -55,22 +42,26 @@ def execute_knowledge_search(ctx, args: dict | None = None, *, search_fn=None):
         return checked
     query, domain = checked
 
-    stage_facts = getattr(ctx, "stage_facts", None)
-    if not isinstance(stage_facts, dict):
-        stage_facts = {}
-        ctx.stage_facts = stage_facts
-    step = int(stage_facts.get("knowledge_search_step") or 0) + 1
-    stage_facts["knowledge_search_step"] = step
+    if step is not None:
+        current_step = max(1, int(step))
+    elif getattr(ctx, "exec_step", 0):
+        current_step = max(1, int(getattr(ctx, "exec_step")))
+    else:
+        stage_facts = getattr(ctx, "stage_facts", None)
+        prev = (int(stage_facts.get("knowledge_search_step") or 0)
+                if isinstance(stage_facts, dict) else 0)
+        current_step = prev + 1
 
     question = (getattr(ctx, "effective_query", None)
                 or getattr(ctx, "raw_query", "") or query)
     searcher = search_fn if search_fn is not None else search_knowledge
     try:
-        result = searcher(query, domain=domain, question=question, step=step)
+        result = searcher(query, domain=domain, question=question,
+                          step=current_step)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[KnowledgeSearch] search failed: %s", type(exc).__name__)
         result = SearchKnowledgeResult(
-            ok=False, query=query, domain=domain, step=step,
+            ok=False, query=query, domain=domain, step=current_step,
             degraded=True, error="search_error",
         )
     if not isinstance(result, SearchKnowledgeResult):
@@ -79,7 +70,7 @@ def execute_knowledge_search(ctx, args: dict | None = None, *, search_fn=None):
             ok=bool(getattr(result, "ok", False)),
             query=str(getattr(result, "query", query)),
             domain=getattr(result, "domain", domain),
-            step=int(getattr(result, "step", step)),
+            step=int(getattr(result, "step", current_step)),
             evidence=list(getattr(result, "evidence", []) or []),
             n_candidates=int(getattr(result, "n_candidates", 0) or 0),
             n_kept=int(getattr(result, "n_kept", len(getattr(result, "evidence", []) or [])) or 0),
@@ -91,11 +82,10 @@ def execute_knowledge_search(ctx, args: dict | None = None, *, search_fn=None):
             error=getattr(result, "error", None),
         )
 
-    if result.evidence:
-        ctx.evidence = _merge_evidence(ctx, result.evidence)
-        ctx.citations = [str(e.get("cid")) for e in ctx.evidence if e.get("cid")]
-        ctx.selected_chunks = [dict(e) for e in ctx.evidence]
-    ctx.retrieval_result = {
+    trace_store.record_retrieval(
+        search_trace_summary(result), upsert_step=result.step)
+    evidence = [dict(e) for e in (result.evidence or [])]
+    retrieval_result = {
         "status": "ok" if result.ok else "degraded",
         "step": result.step,
         "query": result.query,
@@ -107,10 +97,6 @@ def execute_knowledge_search(ctx, args: dict | None = None, *, search_fn=None):
         "dropped_reasons": result.dropped_reasons,
         "error": result.error,
     }
-
-    trace_store.record_retrieval(
-        search_trace_summary(result), upsert_step=result.step)
-    evidence = [dict(e) for e in (result.evidence or [])]
     node_status = ("degraded" if (not result.ok or result.degraded)
                    else ("ok" if evidence else "miss"))
     trace_store.node(
@@ -130,6 +116,8 @@ def execute_knowledge_search(ctx, args: dict | None = None, *, search_fn=None):
         "rerank_degraded": bool(result.rerank_degraded),
         "n_evidence": len(evidence),
         "search_step": result.step,
+        "evidence": evidence,
+        "retrieval_result": retrieval_result,
     }
     logger.info(
         "[KnowledgeSearch] step=%d query=%r domain=%s kept=%d full_kb=%s ok=%s",

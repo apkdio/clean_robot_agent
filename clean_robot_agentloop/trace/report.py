@@ -94,9 +94,10 @@ def render_turn(turn: dict) -> str:
     if path:
         lines.append("path: %d nodes" % len(path))
         for item in path:
-            lines.append("  #%s parent=%s %s [%s/%s]" % (
+            by = (" by=%s" % item.get("by")) if item.get("by") else ""
+            lines.append("  #%s parent=%s %s [%s/%s]%s" % (
                 item.get("id"), item.get("parent"), item.get("node"),
-                item.get("kind"), item.get("status")))
+                item.get("kind"), item.get("status"), by))
     return "\n".join(lines)
 
 

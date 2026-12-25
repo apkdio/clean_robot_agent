@@ -136,26 +136,29 @@ class KnowledgeSearchExecutorTests(unittest.TestCase):
         trace_store.begin_turn("ks-test", "云顶 X2 原来多少钱")
         first = execute_knowledge_search(
             self.ctx, {"query": "云顶 X2 价格", "domain": "model"},
-            search_fn=fake_search)
+            search_fn=fake_search, step=1)
         self.assertIsInstance(first, OpReply)
         self.assertEqual(first.behavior, "retrieve_answer")
         self.assertTrue(first.trace["full_kb"])
         self.assertEqual(first.trace["n_evidence"], 1)
         self.assertEqual(first.trace["search_step"], 1)
+        self.assertEqual(first.trace["evidence"][0]["cid"], "s1-r1")
+        self.assertTrue(first.trace["retrieval_result"]["full_kb"])
         payload = json.loads(first.text)
         self.assertTrue(payload["full_kb"])
         self.assertEqual(payload["usable"][0]["cid"], "s1-r1")
-        self.assertEqual(self.ctx.citations, ["s1-r1"])
-        self.assertEqual(len(self.ctx.evidence), 1)
-        self.assertTrue(self.ctx.retrieval_result["full_kb"])
+        # executor 不再原位改写 TurnContext，TC 由 SC 收敛后统一结算。
+        self.assertEqual(self.ctx.citations, [])
+        self.assertEqual(self.ctx.evidence, [])
+        self.assertEqual(self.ctx.retrieval_result, {})
+        self.assertEqual(self.ctx.stage_facts, {})
 
         second = execute_knowledge_search(
             self.ctx, {"query": "大户型 吸力", "domain": None},
-            search_fn=fake_search)
+            search_fn=fake_search, step=2)
         self.assertIsInstance(second, OpReply)
         self.assertEqual(second.trace["search_step"], 2)
-        self.assertEqual(self.ctx.citations, ["s1-r1", "s2-r1"])
-        self.assertEqual(len(self.ctx.evidence), 2)
+        self.assertEqual(second.trace["evidence"][0]["cid"], "s2-r1")
         self.assertEqual(seen[0]["question"], "云顶 X2 现在多少钱")
         self.assertEqual(seen[0]["step"], 1)
         self.assertEqual(seen[1]["step"], 2)
@@ -331,10 +334,19 @@ class KnowledgeSearchOpsLoopTests(unittest.TestCase):
 
         row = self._latest("ks-refine")
         nodes = [n for n in row["path"] if n["node"] == "retrieval.search"]
+        exec_nodes = [n for n in row["path"] if n["node"] == "ops.exec"]
         self.assertEqual([n["status"] for n in nodes], ["miss", "ok"])
+        self.assertEqual(len(exec_nodes), 2)
+        self.assertEqual(nodes[0]["parent"], exec_nodes[0]["id"])
+        self.assertEqual(nodes[1]["parent"], exec_nodes[1]["id"])
         self.assertEqual(row["route"]["ops"]["args"]["query"],
                          "云顶 X2 参数 续航")
         self.assertEqual(row["route"]["ops"]["n_evidence"], 1)
+        self.assertEqual(len(row["route"]["ops"]["exec_traces"]), 2)
+        self.assertEqual([t["search_step"] for t in row["route"]["ops"]["exec_traces"]],
+                         [1, 2])
+        self.assertEqual([t["n_evidence"] for t in row["route"]["ops"]["exec_traces"]],
+                         [0, 1])
         self.assertEqual([a["status"] for a in row["ops_loop"]["attempt_log"]],
                          ["op_reply", "op_reply", "answer"])
         self.assertEqual(row["branch"], "answer")
@@ -376,6 +388,56 @@ class KnowledgeSearchOpsLoopTests(unittest.TestCase):
                          ["op_reply", "op_reply", "last_turn_args"])
         self.assertEqual(row["branch"], "refuse")
         self.assertEqual(row["tag"], "fallback_refuse")
+        exec_nodes = [n for n in row["path"] if n["node"] == "ops.exec"]
+        self.assertEqual([n["status"] for n in exec_nodes],
+                         ["ok", "ok", "skipped"])
+        self.assertEqual(exec_nodes[-1]["by"], "last_turn_args")
+
+    def test_ops_loop_failure_does_not_pollute_turn_context_evidence(self):
+        from stages.ops_loop import OpsLoopStage
+
+        def fake_search(query, domain=None, *, question=None, step=1):
+            return _result(query=query, domain=domain, step=step)
+
+        client = MockLLMClient(responses=[
+            _json({"answer": None, "args": {"query": "q1"}}),
+            _json({"answer": None, "args": {"query": "q2"}}),
+            _json({"answer": None, "args": {"query": "q3"}}),
+        ])
+        stage = OpsLoopStage(provider=self._provider_from_client(client))
+        trace_store.begin_turn("ks-no-pollute", "云顶 X2 多少钱")
+        ctx = TurnContext.from_query("ks-no-pollute", "云顶 X2 多少钱")
+        ctx.ops = {"name": "knowledge_search"}
+        with patch("service.knowledge_search.executor.search_knowledge",
+                   side_effect=fake_search):
+            stage(ctx)
+        trace_store.end_turn(reply="")
+        self.assertEqual(ctx.evidence, [])
+        self.assertEqual(ctx.citations, [])
+        self.assertEqual(ctx.selected_chunks, [])
+        self.assertEqual(ctx.retrieval_result, {})
+
+    def test_ops_loop_success_settles_staged_evidence_to_turn_context(self):
+        from stages.ops_loop import OpsLoopStage
+
+        def fake_search(query, domain=None, *, question=None, step=1):
+            return _result(query=query, domain=domain, step=step)
+
+        client = MockLLMClient(responses=[
+            _json({"answer": None, "args": {"query": "q1"}}),
+            _json({"answer": "参考价 7999 元。", "args": None}),
+        ])
+        stage = OpsLoopStage(provider=self._provider_from_client(client))
+        trace_store.begin_turn("ks-settle", "云顶 X2 多少钱")
+        ctx = TurnContext.from_query("ks-settle", "云顶 X2 多少钱")
+        ctx.ops = {"name": "knowledge_search"}
+        with patch("service.knowledge_search.executor.search_knowledge",
+                   side_effect=fake_search):
+            stage(ctx)
+        trace_store.end_turn(reply="")
+        self.assertEqual(ctx.citations, ["s1-r1"])
+        self.assertEqual(len(ctx.evidence), 1)
+        self.assertEqual(ctx.retrieval_result["step"], 1)
 
     def _provider_from_client(self, client):
         return LoopProvider(
