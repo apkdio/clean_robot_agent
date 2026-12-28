@@ -20,6 +20,7 @@ clean_robot_agentloop/
 ├── trace/           # Trace v5 读写、events/chunks 旁路、report
 ├── webapp/          # 独立 Flask/SSE 服务（chat stream/stop、sessions、config、health）
 ├── workflow.py      # 单轮 workflow 入口：trace 开闭 + StageRunner 编排
+├── evals/           # 评测体系：契约/编排、检索、context（AgentLoop 状态机+目标工具）、参数提取四条轨
 └── tests/           # 单元测试
 ```
 
@@ -36,6 +37,24 @@ py -3.13 -m venv .venv
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
+
+## 评测
+
+评测模块在 `evals/`，设计与数据集格式见 `evals/README.md`。
+
+```powershell
+# 离线：契约自检 + 契约/编排轨（不调外部模型）
+.\.venv\Scripts\python.exe -m evals.run_evals
+
+# 全量：检索轨（本地 bge-m3/reranker）+ context 轨 + 参数提取轨（OpenRouter NVIDIA，两轨合计请求 ≤ 40）
+.\.venv\Scripts\python.exe -m evals.run_evals --e2e
+
+# 单轨示例
+.\.venv\Scripts\python.exe -m evals.tracks.context_eval --e2e
+.\.venv\Scripts\python.exe -m evals.tracks.params_eval --e2e
+```
+
+正式基线（`--save-baseline`）要求工作区干净，并记录代码版本、模型参数与 URL、配置生效值、提示词、知识库版本与索引同步状态、数据与评测集指纹。
 
 ## 知识入库
 
