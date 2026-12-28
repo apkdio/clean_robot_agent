@@ -233,7 +233,7 @@ def build_eval_stages(provider: Any, *, message_sink: Any = None,
                       ops_registry: Any = None):
     """与 workflow.default_stages 同链，只把 GenerationStage 的节流关掉。"""
     from context import store as session_store
-    from stages.agent_loop import AgentLoopStage
+    from stages.decision_loop import DecisionLoopStage
     from stages.generation import GenerationStage
     from stages.guards import InjectGuard, RecordUserGuard
     from stages.ops_loop import OpsLoopStage
@@ -243,8 +243,8 @@ def build_eval_stages(provider: Any, *, message_sink: Any = None,
     return (
         StageSpec("inject_guard", "stage.inject_guard", InjectGuard(sink)),
         StageSpec("record_user", "stage.record_user", RecordUserGuard(sink)),
-        StageSpec("agent_loop", "stage.agent_loop",
-                  AgentLoopStage(provider=provider, history_source=sink)),
+        StageSpec("decision_loop", "stage.decision_loop",
+                  DecisionLoopStage(provider=provider, history_source=sink)),
         StageSpec("ops_loop", "stage.ops_loop",
                   OpsLoopStage(provider=provider, history_source=sink,
                                registry=ops_registry)),
@@ -287,11 +287,11 @@ def trace_brief(record: dict) -> str:
         bits.append("op=%s/outcome=%s/direct=%s" % (
             route_ops.get("op"), route_ops.get("outcome"),
             route_ops.get("direct_reply")))
-    agent = record.get("agent_loop") or {}
-    if agent:
-        bits.append("agent=%s/%s/%s" % (
-            agent.get("state"), agent.get("stop_reason"),
-            [a.get("status") for a in (agent.get("attempt_log") or [])]))
+    decision = record.get("decision_loop") or {}
+    if decision:
+        bits.append("decision=%s/%s/%s" % (
+            decision.get("state"), decision.get("stop_reason"),
+            [a.get("status") for a in (decision.get("attempt_log") or [])]))
     ops = record.get("ops_loop") or {}
     if ops:
         bits.append("ops_loop=%s/%s/%s" % (

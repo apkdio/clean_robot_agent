@@ -24,16 +24,16 @@ class TraceV5Tests(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_fact_blocks_path_and_reader(self):
-        stage = trace_store.begin_span("stage.agent_loop", kind="stage",
-                                       in_={"stage": "agent_loop"})
-        trace_store.node("agent_loop.decision", kind="decision",
+        stage = trace_store.begin_span("stage.decision_loop", kind="stage",
+                                       in_={"stage": "decision_loop"})
+        trace_store.node("decision_loop.decision", kind="decision",
                          out={"domain": "robot", "ops": "knowledge_search"})
         trace_store.end_span(stage, status="ok", out={"attempts": 1})
         trace_store.set_understanding({
             "provider": "loop", "domain": "robot", "emotion": "good",
             "reason": {"domain": "explicit_robot", "safety": "no_danger_signal"},
         })
-        trace_store.record_context({"stage": "agent_loop", "attempt": 1,
+        trace_store.record_context({"stage": "decision_loop", "attempt": 1,
                                     "history_msgs": 2, "msgs": 3,
                                     "est_tokens": 120, "truncated": False,
                                     "tools": []})
@@ -42,11 +42,11 @@ class TraceV5Tests(unittest.TestCase):
                                     "msgs": 3, "est_tokens": 260,
                                     "truncated": False, "tools": []})
         trace_store.llm_call({
-            "call": 1, "stage": "agent_loop",
+            "call": 1, "stage": "decision_loop",
             "provider": "loop", "model": "test-model", "status": "ok",
             "ms": 12, "max_turns": 1, "tools": [], "degraded": False,
         })
-        trace_store.agent_loop({
+        trace_store.decision_loop({
             "provider": "loop", "state": "knowledge_search",
             "max_attempts": 3, "attempts": 1,
             "attempt_log": [{"attempt": 1, "status": "ok", "errors": []}],
@@ -91,14 +91,14 @@ class TraceV5Tests(unittest.TestCase):
         row = read.read_turn(self.sid, latest["date"], latest["turn_index"])
         self.assertEqual(row["v"], 5)
         self.assertEqual(row["query"], "云顶 X2 多少钱")
-        for key in ("understanding", "context", "llm_calls", "agent_loop",
+        for key in ("understanding", "context", "llm_calls", "decision_loop",
                     "ops_loop", "retrieval", "route", "answer", "path"):
             self.assertIn(key, row)
         self.assertEqual(row["understanding"]["domain"], "robot")
         self.assertEqual(len(row["context"]), 2)
         self.assertEqual([c["call"] for c in row["context"]], [1, 2])
         self.assertEqual([c["stage"] for c in row["context"]],
-                         ["agent_loop", "ops_loop"])
+                         ["decision_loop", "ops_loop"])
         self.assertEqual(row["context"][0]["history_msgs"], 2)
         self.assertEqual(row["context"][1]["op"], "knowledge_search")
         self.assertEqual(row["retrieval"]["steps"], 1)
@@ -115,8 +115,8 @@ class TraceV5Tests(unittest.TestCase):
             "吸力")
         self.assertEqual(row["answer"]["kind"], "answer")
         self.assertEqual(row["tags"], ["retrieve_answer"])
-        stage_node = next(n for n in row["path"] if n["node"] == "stage.agent_loop")
-        child = next(n for n in row["path"] if n["node"] == "agent_loop.decision")
+        stage_node = next(n for n in row["path"] if n["node"] == "stage.decision_loop")
+        child = next(n for n in row["path"] if n["node"] == "decision_loop.decision")
         self.assertEqual(stage_node["kind"], "stage")
         self.assertEqual(child["parent"], stage_node["id"])
         self.assertEqual(trace_store.events_of(self.sid), [])
@@ -154,7 +154,7 @@ class TraceV5Tests(unittest.TestCase):
         with self.assertRaises(ValueError):
             trace_store.node("not.registered")
         with self.assertRaises(ValueError):
-            trace_store.begin_span("stage.agent_loop", kind="bad")
+            trace_store.begin_span("stage.decision_loop", kind="bad")
         with self.assertRaises(ValueError):
             trace_store.node("stage.ops_dispatch")  # 旧节点不再登记
         with self.assertRaises(ValueError):
@@ -171,7 +171,7 @@ class TraceV5Tests(unittest.TestCase):
         with self.assertRaises(ValueError):
             trace_store.route_ops({"outcome": "free"})
         with self.assertRaises(ValueError):
-            trace_store.agent_loop({
+            trace_store.decision_loop({
                 "state": "answer", "attempt_log": [{"status": "free"}],
             })
 
@@ -190,13 +190,13 @@ class TraceV5Tests(unittest.TestCase):
     def test_reason_and_node_closures(self):
         for group in ("domain", "safety", "rewrite", "ops", "emotion",
                       "validation", "filter", "fallback", "branch",
-                      "behavior_tag", "agent_loop_state", "ops_loop_state",
+                      "behavior_tag", "decision_loop_state", "ops_loop_state",
                       "ops_loop_attempt", "ops_loop_stop",
                       "route_ops_outcome"):
             self.assertIn(group, schema.REASON_SETS)
         self.assertIn("low_score", schema.FILTER_REASONS)
         self.assertIn("answer_args_conflict", schema.VALIDATION_ERRORS)
-        self.assertIn("stage.agent_loop", schema.TRACE_NODE_LABELS)
+        self.assertIn("stage.decision_loop", schema.TRACE_NODE_LABELS)
         self.assertIn("stage.ops_loop", schema.TRACE_NODE_LABELS)
         self.assertIn("ops.exec", schema.TRACE_NODE_LABELS)
         self.assertIn("ops.step", schema.TRACE_NODE_LABELS)
@@ -222,7 +222,7 @@ class TraceV5Tests(unittest.TestCase):
 
     def test_report_renders_summary(self):
         trace_store.set_understanding({"domain": "robot"})
-        trace_store.record_context({"stage": "agent_loop", "attempt": 1,
+        trace_store.record_context({"stage": "decision_loop", "attempt": 1,
                                     "history_msgs": 0, "msgs": 2,
                                     "est_tokens": 80, "truncated": False,
                                     "tools": []})
@@ -231,7 +231,7 @@ class TraceV5Tests(unittest.TestCase):
             "ok": True, "full_kb": False, "score_kind": "rerank",
             "n_candidates": 5, "n_kept": 2, "cids": ["s1-r1", "s1-r2"],
         })
-        trace_store.llm_call({"call": 1, "stage": "agent_loop",
+        trace_store.llm_call({"call": 1, "stage": "decision_loop",
                               "status": "ok", "ms": 3})
         trace_store.end_turn()
         latest = read.latest_turn(self.sid)
@@ -240,7 +240,7 @@ class TraceV5Tests(unittest.TestCase):
         self.assertIn("turn 1", text)
         self.assertIn("understanding", text)
         self.assertIn("context: 1 calls", text)
-        self.assertIn("#1 agent_loop/1", text)
+        self.assertIn("#1 decision_loop/1", text)
         self.assertIn("retrieval: steps=1", text)
         self.assertIn("kept=2/5", text)
         self.assertIn("llm_calls: 1", text)

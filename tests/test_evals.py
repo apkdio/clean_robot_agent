@@ -66,8 +66,8 @@ class EvalInfraTests(unittest.TestCase):
         self.assertTrue(prompts.get("raw_fingerprint"))
         self.assertTrue(prompts.get("contract_fingerprint"))
         rendered = prompts.get("rendered") or {}
-        self.assertIn("agent_loop", rendered)
-        self.assertTrue((rendered["agent_loop"] or {}).get("sha256"))
+        self.assertIn("decision_loop", rendered)
+        self.assertTrue((rendered["decision_loop"] or {}).get("sha256"))
         self.assertEqual(set(rendered.get("ops_loop") or {}),
                          {"knowledge_search", "find_models", "service_point"})
         self.assertEqual(env["runtime"].get("trace_schema"), 5)
@@ -107,8 +107,7 @@ class EvalInfraTests(unittest.TestCase):
             def run(self, spec, messages=None, **kwargs):
                 self.calls += 1
                 from provider.types import LoopOutcome
-                return LoopOutcome(ok=True, decision={"ok": True},
-                                   stop_reason="sufficient")
+                return LoopOutcome(ok=True, stop_reason="sufficient")
 
         inner = _Inner()
         provider = R.SingleCallProvider(inner)
@@ -129,7 +128,7 @@ class EvalInfraTests(unittest.TestCase):
 
     def test_context_check_row(self):
         record = {
-            "agent_loop": {"state": "safety_stop",
+            "decision_loop": {"state": "safety_stop",
                            "attempt_log": [{"status": "ok"}]},
             "understanding": {"ops": None, "domain": "robot", "safety": "stop"},
             "route": {},
@@ -140,7 +139,7 @@ class EvalInfraTests(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertTrue(actual["valid_state"])
 
-        bad = dict(record, agent_loop={"state": "invalid",
+        bad = dict(record, decision_loop={"state": "invalid",
                                        "refuse_reason": "invalid_json",
                                        "attempt_log": []})
         problems, actual = context_eval._check_row(
@@ -149,7 +148,7 @@ class EvalInfraTests(unittest.TestCase):
         self.assertFalse(actual["valid_state"])
 
         record2 = {
-            "agent_loop": {"state": "execute_ops", "attempt_log": [{"status": "ok"}]},
+            "decision_loop": {"state": "execute_ops", "attempt_log": [{"status": "ok"}]},
             "understanding": {"ops": "find_models", "domain": "robot"},
             "route": {"ops": {"op": "find_models"}}, "aborted": False,
         }
@@ -182,7 +181,7 @@ class EvalInfraTests(unittest.TestCase):
                                 for m in client.calls[0]["messages"])
         self.assertIn("7999", prompt_text)
         self.assertEqual(record["branch"], None)
-        self.assertEqual(record["agent_loop"]["state"], "knowledge_search")
+        self.assertEqual(record["decision_loop"]["state"], "knowledge_search")
 
     def test_params_run_row_with_mock(self):
         client = MockLLMClient(responses=[
@@ -227,7 +226,7 @@ class EvalInfraTests(unittest.TestCase):
 
     def test_failure_classification(self):
         infra_record = {
-            "agent_loop": {"state": "invalid", "refuse_reason": "provider_timeout"},
+            "decision_loop": {"state": "invalid", "refuse_reason": "provider_timeout"},
             "ops_loop": {}, "route": {},
         }
         self.assertEqual(
@@ -237,14 +236,14 @@ class EvalInfraTests(unittest.TestCase):
             R.classify_agent_failure(infra_record, ["x"], exception=RuntimeError("boom")),
             "exception")
         model_record = {
-            "agent_loop": {"state": "invalid", "refuse_reason": "invalid_json"},
+            "decision_loop": {"state": "invalid", "refuse_reason": "invalid_json"},
             "ops_loop": {}, "route": {},
         }
         self.assertEqual(
             R.classify_agent_failure(model_record, ["未通过状态机"]),
             "model_fail")
         semantic_record = {
-            "agent_loop": {"state": "execute_ops", "refuse_reason": None},
+            "decision_loop": {"state": "execute_ops", "refuse_reason": None},
             "understanding": {"ops": "find_models"},
             "ops_loop": {}, "route": {},
         }
@@ -254,7 +253,7 @@ class EvalInfraTests(unittest.TestCase):
         self.assertEqual(R.classify_agent_failure(semantic_record, []), "ok")
 
         ops_infra = {
-            "agent_loop": {"state": "knowledge_search"},
+            "decision_loop": {"state": "knowledge_search"},
             "ops_loop": {"state": "invalid", "stop_reason": "provider_timeout",
                          "refuse_reason": "provider_timeout", "attempt_log": []},
             "route": {},
@@ -262,7 +261,7 @@ class EvalInfraTests(unittest.TestCase):
         self.assertEqual(
             R.classify_ops_failure(ops_infra, ["x"]), "infra_error")
         ops_model = {
-            "agent_loop": {"state": "knowledge_search"},
+            "decision_loop": {"state": "knowledge_search"},
             "ops_loop": {"state": "invalid", "stop_reason": "eval_single_call_limit",
                          "refuse_reason": "eval_single_call_limit",
                          "attempt_log": [{"status": "invalid_json"}]},
@@ -271,14 +270,14 @@ class EvalInfraTests(unittest.TestCase):
         self.assertEqual(
             R.classify_ops_failure(ops_model, ["x"]), "model_fail")
         ops_tool = {
-            "agent_loop": {"state": "knowledge_search"},
+            "decision_loop": {"state": "knowledge_search"},
             "ops_loop": {"state": "invalid", "stop_reason": "tool_error",
                          "refuse_reason": "tool_error", "attempt_log": []},
             "route": {},
         }
         self.assertEqual(R.classify_ops_failure(ops_tool, ["x"]), "tool_fail")
         ops_semantic = {
-            "agent_loop": {"state": "knowledge_search"},
+            "decision_loop": {"state": "knowledge_search"},
             "ops_loop": {"state": "answer", "stop_reason": "sufficient",
                          "attempt_log": [{"status": "direct_reply"}]},
             "route": {"ops": {"outcome": "reply", "args": {"city": "北京"}}},

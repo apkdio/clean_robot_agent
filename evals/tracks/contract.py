@@ -59,8 +59,8 @@ def test_trace_closed_sets():
     _assert_eq(schema.REASON_SETS["behavior_tag"], schema.BEHAVIOR_TAGS,
                "REASON_SETS.behavior_tag 与 BEHAVIOR_TAGS 同一份闭集")
     required_nodes = (
-        "stage.inject_guard", "stage.record_user", "stage.agent_loop",
-        "agent_loop.decision", "stage.ops_loop", "ops_loop.decision",
+        "stage.inject_guard", "stage.record_user", "stage.decision_loop",
+        "decision_loop.decision", "stage.ops_loop", "ops_loop.decision",
         "ops.exec", "ops.step", "retrieval.search", "stage.generate", "generate",
     )
     missing_nodes = [n for n in required_nodes if n not in schema.TRACE_NODE_LABELS]
@@ -98,7 +98,7 @@ def test_trace_runtime_closure():
                        "未登记的 route.ops.outcome 写入被拒绝")
 
         trace_store.set_outcome("answer", tag="retrieve_answer")
-        trace_store.node("agent_loop.decision", kind="decision", status="ok",
+        trace_store.node("decision_loop.decision", kind="decision", status="ok",
                          out={"state": "knowledge_search"})
         trace_store.end_turn(reply="整机保修 2 年")
     finally:
@@ -109,7 +109,7 @@ def test_trace_runtime_closure():
     _assert_eq(record.get("v"), schema.TRACE_VERSION, "trace 版本号为当前 v5")
     for field in ("ts", "session_id", "turn_index", "query", "retry", "tag",
                   "tags", "detail", "path", "ms", "aborted", "error", "route",
-                  "understanding", "context", "llm_calls", "agent_loop",
+                  "understanding", "context", "llm_calls", "decision_loop",
                   "ops_loop", "retrieval", "answer"):
         _assert_in(field, record, f"trace 稳定字段 {field} 存在")
     _assert_eq(record.get("branch"), "answer", "branch 为显式写入的出口")
@@ -259,7 +259,7 @@ def _check_decision_dataset(cases: list[dict]) -> None:
                     expect["ops_loop_stop_reason"] not in schema.OPS_LOOP_STOP_REASONS:
                 problems.append(f"{where}: ops_loop_stop_reason 不在闭集")
             for key, closed in (
-                ("agent_loop_statuses", schema.AGENT_LOOP_ATTEMPT_STATUSES),
+                ("decision_loop_statuses", schema.DECISION_LOOP_ATTEMPT_STATUSES),
                 ("ops_loop_statuses", schema.OPS_LOOP_ATTEMPT_STATUSES),
             ):
                 for status in expect.get(key) or []:
@@ -460,7 +460,7 @@ def test_stage_chain_and_inject_smoke():
 
     def_ids = [s.id for s in default_stages()]
     eval_ids = [s.id for s in H.build_eval_stages(LoopProvider(transport=MockLLMClient()))]
-    _assert_eq(def_ids, ["inject_guard", "record_user", "agent_loop",
+    _assert_eq(def_ids, ["inject_guard", "record_user", "decision_loop",
                          "ops_loop", "generation"],
                "默认 Stage 链顺序固定")
     _assert_eq(eval_ids, def_ids, "评测 Stage 链与默认链阶段一致")

@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable
 
 from common.config import get_loop_config
 from common.logging import get_logger
@@ -10,15 +12,16 @@ from common.prompts import load_prompt, render_text
 from common.word_dict import REFUSE_REPLY
 from context import store as session_store
 from context.builder import ContextBuilder
+from context.lifecycle import stage_context
 from context.turn_context import TurnContext
-from ops import ExecutorRegistry, OpError
+from ops import ExecutorRegistry, OpError, OpReply
 from provider.loop_provider import LoopProvider, parse_json_object
 from provider.messages import assistant_message, user_message
 from provider.types import LoopContext, LoopOutcome, LoopResult, LoopSpec
 from provider.validation import validate_schema
 from service import get_service_spec
-from stages.contracts import Continue, Handoff, StageOutcome
-from stages.loop_base import LoopStageBase, ParsedLoopStep
+from stages.contracts import Continue, Handoff, StageOutcome, TurnStopped
+from stages.loop_helpers import call_model_once, emit_llm_calls, fail_lc
 from trace import sidecar
 from trace import store as trace_store
 from trace.schema import BEHAVIOR_BY_TAG
@@ -43,6 +46,66 @@ def _shrink_json_strings(value: Any, max_len: int) -> Any:
     if isinstance(value, str) and len(value) > max_len:
         return value[:max_len] + "…"
     return value
+
+
+@dataclass(frozen=True)
+class ReadOnlyTurnView:
+    """传给 executor 的只读 TurnContext 视图，防止在 Loop 中途原位污染 TC。"""
+
+    session_id: str = ""
+    turn_index: int | None = None
+    raw_query: str = ""
+    effective_query: str = ""
+    understanding: dict = field(default_factory=dict)
+    ops: dict | None = None
+    exec_step: int = 0
+    stage_facts: dict = field(default_factory=dict)
+
+    @property
+    def query_text(self) -> str:
+        return self.effective_query or self.raw_query
+
+    @classmethod
+    def from_turn(cls, ctx: TurnContext, *,
+                  exec_step: int = 0) -> "ReadOnlyTurnView":
+        understanding = (dict(ctx.understanding)
+                         if isinstance(ctx.understanding, dict) else {})
+        ops = dict(ctx.ops) if isinstance(ctx.ops, dict) else None
+        step = max(0, int(exec_step))
+        return cls(
+            session_id=str(getattr(ctx, "session_id", "") or ""),
+            turn_index=getattr(ctx, "turn_index", None),
+            raw_query=str(getattr(ctx, "raw_query", "") or ""),
+            effective_query=str(getattr(ctx, "effective_query", "") or ""),
+            understanding=understanding,
+            ops=ops,
+            exec_step=step,
+            stage_facts={"knowledge_search_step": max(0, step - 1)},
+        )
+
+
+def _merge_evidence(existing: list[dict], evidence: list[dict]) -> list[dict]:
+    merged: dict[str, dict] = {}
+    order: list[str] = []
+    for item in list(existing or []) + list(evidence or []):
+        if not isinstance(item, dict):
+            continue
+        cid = str(item.get("cid") or "")
+        key = cid or "text:%s" % hash(str(item.get("text") or ""))
+        if key not in merged:
+            order.append(key)
+        merged[key] = dict(item)
+    return [merged[key] for key in order]
+
+
+def _compact_exec_trace(trace_data: dict | None) -> dict:
+    """剥离仅用于 TC 结算的大体积暂存字段（如 evidence 文本列表），保 route.ops 紧凑。"""
+    if not isinstance(trace_data, dict):
+        return {}
+    return {
+        k: v for k, v in trace_data.items()
+        if k not in ("evidence", "retrieval_result")
+    }
 
 
 def _truncate_observation(text: str, max_chars: int) -> str:
@@ -146,7 +209,7 @@ def last_error_code(attempt_log: list[dict]) -> str | None:
     return None
 
 
-class OpsLoopStage(LoopStageBase):
+class OpsLoopStage:
     """按 ctx.ops.name 懒加载服务提示词/schema，通过 SC -> LC -> SC 循环执行工具。"""
 
     stage_name = "ops_loop"
@@ -158,15 +221,10 @@ class OpsLoopStage(LoopStageBase):
                  max_turns: int | None = None,
                  schema: dict | None = None,
                  max_observation_chars: int | None = None):
-        active_provider = provider if provider is not None else LoopProvider()
-        active_history = (history_source if history_source is not None
-                          else session_store)
-        super().__init__(
-            provider=active_provider,
-            builder=builder,
-            history_source=active_history,
-            logger=logger,
-        )
+        self.provider = provider if provider is not None else LoopProvider()
+        self.builder = builder or ContextBuilder()
+        self.history_source = (history_source if history_source is not None
+                               else session_store)
         self.registry = (registry if registry is not None
                          else ExecutorRegistry())
         if max_turns is None:
@@ -210,16 +268,43 @@ class OpsLoopStage(LoopStageBase):
             invalid_retries=0,
             max_observation_chars=self.max_observation_chars,
         )
-        return self._run_loop_stage(
-            ctx, spec,
-            max_turns=self.max_turns,
-            budgets={"max_turns": self.max_turns},
-            max_observation_chars=self.max_observation_chars,
-            op_name=op_name,
-            executor=executor,
-            supports_direct_reply=bool(service.get("supports_direct_reply")),
-            allow_last_turn_exec=True,
-        )
+        supports_direct_reply = bool(service.get("supports_direct_reply"))
+        stop_check = getattr(ctx, "stop_check", None)
+        budgets = {"max_turns": self.max_turns}
+
+        with stage_context(ctx, stage=self.stage_name, budgets=budgets) as sc:
+            sc.prepare_prompt(
+                self.builder, ctx, spec, history_source=self.history_source)
+            provider_spec = sc.provider_spec(spec)
+
+            with sc.open_loop(
+                budgets=budgets,
+                max_observation_chars=self.max_observation_chars,
+            ) as lc:
+                self._run_loop(
+                    ctx, sc, lc, provider_spec,
+                    op_name=op_name,
+                    executor=executor,
+                    supports_direct_reply=supports_direct_reply,
+                    stop_check=stop_check,
+                )
+
+            loop_result = sc.loop_result
+            if loop_result is None:
+                raise RuntimeError("OpsLoopStage 未生成 LoopResult")
+
+            if loop_result.aborted:
+                self._write_aborted_trace(loop_result, self.max_turns, op_name=op_name)
+                raise TurnStopped()
+
+            if loop_result.ok:
+                self._settle_to_tc(ctx, loop_result)
+                self._write_success_trace(ctx, loop_result, self.max_turns, op_name=op_name)
+                return Continue(handoff=Handoff(target="generation"))
+
+            ctx.direct_answer = {"text": REFUSE_REPLY, "citations": []}
+            self._write_failure_trace(loop_result, self.max_turns, op_name=op_name)
+            return Continue(handoff=Handoff(target="generation"))
 
     def _fail_pre_loop(self, ctx: TurnContext, op_name: str, stop_reason: str,
                        refuse_reason: str, errors: list[str], *,
@@ -236,24 +321,111 @@ class OpsLoopStage(LoopStageBase):
             refuse_reason=refuse_reason,
             validation={"ok": False, "state": "ops_loop", "errors": list(errors)},
         )
-        self._settle_failure_to_tc(ctx, result)
+        ctx.direct_answer = {"text": REFUSE_REPLY, "citations": []}
         self._write_failure_trace(result, self.max_turns, op_name=op_name)
-        return Continue(handoff=Handoff(target="generation",
-                                        query=ctx.query_text))
+        return Continue(handoff=Handoff(target="generation"))
 
-    def _parse_and_validate_step(self, raw_text: str) -> ParsedLoopStep:
+    @staticmethod
+    def _settle_to_tc(ctx: TurnContext, loop_result: LoopResult) -> None:
+        if loop_result.direct_answer is not None:
+            ctx.direct_answer = dict(loop_result.direct_answer)
+        if loop_result.staged_evidence:
+            ctx.evidence = [dict(e) for e in loop_result.staged_evidence]
+            ctx.citations = list(loop_result.staged_citations)
+            ctx.selected_chunks = [dict(e) for e in loop_result.staged_evidence]
+        if loop_result.staged_retrieval_result:
+            ctx.retrieval_result = dict(loop_result.staged_retrieval_result)
+
+    def _run_loop(
+        self,
+        ctx: TurnContext,
+        sc: Any,
+        lc: LoopContext,
+        provider_spec: LoopSpec,
+        *,
+        op_name: str,
+        executor: Any,
+        supports_direct_reply: bool,
+        stop_check: Callable[[], bool] | None,
+    ) -> None:
+        last_status = "invalid_state"
+        last_errors: list[str] = []
+
+        for attempt in range(1, self.max_turns + 1):
+            lc.budgets["current_turn"] = attempt
+            if callable(stop_check) and stop_check():
+                self._mark_aborted(lc, attempt, None, op_name=op_name)
+                return
+
+            outcome, fail_code = call_model_once(
+                self.provider, sc, lc, provider_spec,
+                stage=self.stage_name, attempt=attempt,
+                op=op_name, stop_check=stop_check,
+            )
+            if fail_code == "aborted":
+                self._mark_aborted(lc, attempt, outcome, op_name=op_name)
+                return
+            if fail_code is not None:
+                self._mark_provider_error(lc, outcome, fail_code)
+                return
+
+            raw_text = (outcome.text or "") if outcome else ""
+            ok, status, errors, answer_text, args = self._parse_output(raw_text)
+            if not ok:
+                last_status = status
+                last_errors = errors
+                self._record_invalid_attempt(
+                    lc, attempt, outcome, status, errors, op_name=op_name)
+                if attempt >= self.max_turns:
+                    fail_lc(
+                        lc, "max_attempts",
+                        refuse_reason=self._compute_refuse_reason(status),
+                        error=errors[0] if errors else "max_attempts",
+                        validation={
+                            "ok": False, "state": "invalid", "errors": list(errors),
+                        },
+                    )
+                    return
+                if raw_text:
+                    lc.messages.append(assistant_message(raw_text))
+                lc.messages.append(user_message(self._invalid_feedback(
+                    status, errors, attempt, supports_direct_reply)))
+                continue
+
+            if answer_text is not None:
+                lc.llm_seq = emit_llm_calls(outcome, lc.llm_seq, "ok", [])
+                lc.attempts.append({
+                    "attempt": attempt, "status": "answer", "errors": [],
+                })
+                lc.direct_answer = {"text": answer_text, "citations": []}
+                lc.stop_reason = "sufficient"
+                return
+
+            if not self._execute_args_step(
+                ctx, lc, attempt, outcome, raw_text, args,
+                op_name=op_name, executor=executor,
+                supports_direct_reply=supports_direct_reply,
+                stop_check=stop_check,
+            ):
+                return
+
+        fail_lc(
+            lc, "max_attempts",
+            refuse_reason=self._compute_refuse_reason(last_status),
+            error=last_errors[0] if last_errors else "max_attempts",
+        )
+
+    def _parse_output(self, raw_text: str):
         parsed = parse_json_object(raw_text, self.schema)
         if not isinstance(parsed, dict):
-            return ParsedLoopStep(
-                ok=False, status="invalid_json", errors=["invalid_json"])
+            return False, "invalid_json", ["invalid_json"], None, None
         # 真实模型偶尔省略 {answer,args} 包装，直接输出 args 对象；
         # 非空裸对象按 args 处理，由 executor 自己校验参数。
         if "answer" not in parsed and "args" not in parsed and parsed:
             parsed = {"answer": None, "args": parsed}
         schema_errors = validate_schema(parsed, self.schema)
         if schema_errors:
-            return ParsedLoopStep(
-                ok=False, status="invalid_schema", errors=list(schema_errors))
+            return False, "invalid_schema", list(schema_errors), None, None
 
         answer = parsed.get("answer")
         args = parsed.get("args")
@@ -261,60 +433,272 @@ class OpsLoopStage(LoopStageBase):
         has_answer = bool(answer_text)
         has_args = isinstance(args, dict)
         if has_answer and has_args:
-            return ParsedLoopStep(
-                ok=False, status="invalid_state",
-                errors=["answer_args_conflict"])
+            return False, "invalid_state", ["answer_args_conflict"], None, None
         if not has_answer and not has_args:
-            return ParsedLoopStep(
-                ok=False, status="invalid_state",
-                errors=["missing_answer_or_args"])
+            return False, "invalid_state", ["missing_answer_or_args"], None, None
         if has_answer:
-            return ParsedLoopStep(
-                ok=True, is_terminal=True, answer_text=answer_text)
-        return ParsedLoopStep(ok=True, is_terminal=False, args=args)
+            return True, "ok", [], answer_text, None
+        return True, "ok", [], None, args
 
-    def _accept_terminal_in_lc(self, lc: LoopContext, attempt: int,
-                               outcome: LoopOutcome,
-                               parsed: ParsedLoopStep) -> None:
-        lc.llm_seq = self._emit_llm_calls(outcome, lc.llm_seq, "ok", [])
-        lc.attempts.append({
-            "attempt": attempt,
-            "status": "answer",
-            "errors": [],
-        })
-        lc.direct_answer = {"text": parsed.answer_text or "", "citations": []}
-        lc.stop_reason = "sufficient"
-
-    def _record_invalid_attempt(self, lc: LoopContext, attempt: int,
-                                outcome: LoopOutcome,
-                                parsed: ParsedLoopStep, *,
-                                op_name: str | None) -> None:
-        status = parsed.status or "invalid_state"
-        errors = list(parsed.errors or [status])
+    @staticmethod
+    def _record_invalid_attempt(lc: LoopContext, attempt: int,
+                                outcome: LoopOutcome | None,
+                                status: str, errors: list[str], *,
+                                op_name: str) -> None:
         lc.attempts.append({
             "attempt": attempt,
             "status": status,
             "errors": errors,
         })
-        lc.llm_seq = self._emit_llm_calls(outcome, lc.llm_seq, status, errors)
+        lc.llm_seq = emit_llm_calls(outcome, lc.llm_seq, status, errors)
         sidecar.event(
             "attempt", stage="ops_loop", op=op_name, attempt=attempt,
             status=status, errors=errors[:4],
         )
-        self.logger.warning(
+        logger.warning(
             "[OpsLoop] op=%s attempt=%d/%d validation failed: %s (%s)",
-            op_name, attempt, self.max_turns, status,
+            op_name, attempt, lc.budgets.get("max_turns") or 0, status,
             ", ".join(errors)[:200])
 
     def _invalid_feedback(self, status: str, errors: list[str], attempt: int,
-                          details: list[str], max_turns: int, *,
-                          supports_direct_reply: bool = False) -> str:
+                          supports_direct_reply: bool) -> str:
         return (
             "[格式反馈] 上一次输出未通过 Ops Loop 校验（%s）：%s。"
             "请只输出一个满足 {{answer, args}} schema 的 JSON 对象；"
             "调用工具时 answer 为 null，生成最终回答或追问时 args 为 null。\n\n%s"
         ) % (status, ", ".join(errors)[:300],
-             self._turn_progress(attempt + 1, max_turns, supports_direct_reply))
+             self._turn_progress(attempt + 1, self.max_turns, supports_direct_reply))
+
+    def _execute_args_step(
+        self,
+        ctx: TurnContext,
+        lc: LoopContext,
+        attempt: int,
+        outcome: LoopOutcome | None,
+        raw_text: str,
+        args: dict | None,
+        *,
+        op_name: str,
+        executor: Any,
+        supports_direct_reply: bool,
+        stop_check: Callable[[], bool] | None,
+    ) -> bool:
+        if executor is None or args is None:
+            fail_lc(lc, "invalid_state")
+            return False
+
+        lc.last_args = args
+        if attempt >= self.max_turns and not supports_direct_reply:
+            self._skip_last_turn_args(lc, attempt, outcome, op_name)
+            return False
+
+        if callable(stop_check) and stop_check():
+            trace_store.node(
+                "ops.exec", kind="action", status="skipped", by="aborted",
+                in_={"step": lc.exec_step + 1, "op": op_name},
+            )
+            self._mark_aborted(lc, attempt, outcome, op_name=op_name)
+            return False
+
+        lc.exec_step += 1
+        exec_res = self._call_executor_with_span(
+            lc, ctx, op_name, executor, args)
+
+        if callable(stop_check) and stop_check():
+            self._mark_aborted(lc, attempt, outcome, op_name=op_name)
+            return False
+
+        if isinstance(exec_res, OpReply):
+            return self._handle_op_reply(
+                lc, attempt, outcome, raw_text, args, exec_res,
+                op_name=op_name, supports_direct_reply=supports_direct_reply,
+            )
+        if isinstance(exec_res, OpError):
+            return self._handle_op_error(
+                lc, attempt, outcome, raw_text, args, exec_res,
+                op_name=op_name, supports_direct_reply=supports_direct_reply,
+            )
+
+        bad_type = type(exec_res).__name__
+        lc.attempts.append({
+            "attempt": attempt, "status": "invalid_result", "errors": [bad_type],
+        })
+        lc.llm_seq = emit_llm_calls(
+            outcome, lc.llm_seq, "degraded", [bad_type])
+        fail_lc(lc, "tool_error", error=bad_type)
+        return False
+
+    def _skip_last_turn_args(
+        self, lc: LoopContext, attempt: int,
+        outcome: LoopOutcome | None, op_name: str,
+    ) -> None:
+        trace_store.node(
+            "ops.exec", kind="action", status="skipped", by="last_turn_args",
+            in_={"step": lc.exec_step + 1, "op": op_name},
+        )
+        lc.attempts.append({
+            "attempt": attempt,
+            "status": "last_turn_args",
+            "errors": ["max_attempts"],
+        })
+        lc.llm_seq = emit_llm_calls(outcome, lc.llm_seq, "ok", [])
+        logger.warning(
+            "[OpsLoop] op=%s attempt=%d/%d last turn returned args; "
+            "refusing without executing",
+            op_name, attempt, self.max_turns)
+        fail_lc(lc, "max_attempts")
+
+    def _handle_op_reply(
+        self, lc: LoopContext, attempt: int, outcome: LoopOutcome | None,
+        raw_text: str, args: dict, reply: OpReply, *,
+        op_name: str, supports_direct_reply: bool,
+    ) -> bool:
+        self._stage_op_reply(lc, reply, op_name, args)
+        if not reply.need_llm:
+            lc.attempts.append({
+                "attempt": attempt, "status": "direct_reply", "errors": [],
+            })
+            lc.llm_seq = emit_llm_calls(outcome, lc.llm_seq, "ok", [])
+            lc.direct_answer = {"text": reply.text or "", "citations": []}
+            lc.direct_reply = True
+            lc.stop_reason = "sufficient"
+            return False
+
+        lc.attempts.append({
+            "attempt": attempt, "status": "op_reply", "errors": [],
+        })
+        lc.llm_seq = emit_llm_calls(outcome, lc.llm_seq, "ok", [])
+        logger.info("[OpsLoop] op=%s attempt=%d/%d executor replied",
+                    op_name, attempt, self.max_turns)
+        if attempt >= self.max_turns:
+            fail_lc(lc, "max_attempts")
+            return False
+        self._append_observation_messages(
+            lc, raw_text, op_name, reply.text or "",
+            attempt + 1, self.max_turns,
+            supports_direct_reply=supports_direct_reply)
+        return True
+
+    def _handle_op_error(
+        self, lc: LoopContext, attempt: int, outcome: LoopOutcome | None,
+        raw_text: str, args: dict, err: OpError, *,
+        op_name: str, supports_direct_reply: bool,
+    ) -> bool:
+        lc.last_outcome = "error"
+        lc.attempts.append({
+            "attempt": attempt, "status": "op_error", "errors": [err.code],
+        })
+        lc.exec_traces.append({
+            "step": lc.exec_step,
+            "op": op_name,
+            "args": dict(args),
+            "outcome": "error",
+            "code": err.code,
+            "retryable": bool(err.retryable),
+        })
+        trace_store.route(
+            "ops", dispatch=op_name, outcome="error",
+            code=err.code, retryable=bool(err.retryable))
+        lc.llm_seq = emit_llm_calls(
+            outcome, lc.llm_seq, "degraded", [err.code])
+        logger.warning(
+            "[OpsLoop] op=%s attempt=%d/%d executor error code=%s retryable=%s",
+            op_name, attempt, self.max_turns, err.code, err.retryable)
+        if not err.retryable:
+            fail_lc(lc, "tool_error", error=err.code)
+            return False
+        if attempt >= self.max_turns:
+            fail_lc(lc, "max_attempts")
+            return False
+        lc.had_retryable_error = True
+        self._append_op_error_messages(
+            lc, raw_text, op_name, err,
+            attempt + 1, self.max_turns,
+            supports_direct_reply=supports_direct_reply)
+        return True
+
+    def _call_executor_with_span(
+        self, lc: LoopContext, ctx: TurnContext, op_name: str,
+        executor: Any, args: dict,
+    ):
+        """由 LC 显式开关 ops.exec 父 span，executor 内部可直挂子 step node。"""
+        span_id = trace_store.begin_span(
+            "ops.exec", kind="action",
+            in_={"step": lc.exec_step, "op": op_name, "args": dict(args)},
+        )
+        t0 = time.perf_counter()
+        closed = False
+        try:
+            view = ReadOnlyTurnView.from_turn(ctx, exec_step=lc.exec_step)
+            result = executor(view, args)
+        except Exception as exc:  # noqa: BLE001
+            ms = int((time.perf_counter() - t0) * 1000)
+            exc_name = type(exc).__name__
+            logger.warning("[OpsLoop] executor raised: %s", exc_name)
+            trace_store.end_span(
+                span_id, status="error", by="executor_error",
+                out={"error": exc_name}, ms=ms,
+            )
+            closed = True
+            return OpError(code="executor_error", message="工具执行异常",
+                           retryable=False)
+        finally:
+            if not closed and "result" not in locals():
+                ms = int((time.perf_counter() - t0) * 1000)
+                trace_store.end_span(
+                    span_id, status="error", by="aborted", ms=ms)
+                closed = True
+
+        ms = int((time.perf_counter() - t0) * 1000)
+        if isinstance(result, OpReply):
+            compact = _compact_exec_trace(result.trace)
+            out = {"need_llm": bool(result.need_llm), **compact}
+            span_status = "degraded" if compact.get("rerank_degraded") else "ok"
+            trace_store.end_span(span_id, status=span_status, out=out, ms=ms)
+            closed = True
+            return result
+        if isinstance(result, OpError):
+            span_status = "degraded" if result.retryable else "error"
+            trace_store.end_span(
+                span_id, status=span_status, by=result.code,
+                out={"retryable": bool(result.retryable)}, ms=ms,
+            )
+            closed = True
+            return result
+        trace_store.end_span(
+            span_id, status="error", by="invalid_result",
+            out={"type": type(result).__name__}, ms=ms,
+        )
+        closed = True
+        return result
+
+    @staticmethod
+    def _stage_op_reply(lc: LoopContext, reply: OpReply,
+                        op_name: str, args: dict) -> None:
+        if reply.behavior:
+            lc.behavior = reply.behavior
+        if reply.behavior_detail:
+            lc.behavior_detail = dict(reply.behavior_detail)
+        lc.last_outcome = "reply"
+        raw_trace = reply.trace if isinstance(reply.trace, dict) else {}
+        evidence = raw_trace.get("evidence")
+        if isinstance(evidence, list) and evidence:
+            lc.staged_evidence = _merge_evidence(lc.staged_evidence, evidence)
+            lc.staged_citations = [
+                str(e.get("cid")) for e in lc.staged_evidence if e.get("cid")
+            ]
+        retrieval_result = raw_trace.get("retrieval_result")
+        if isinstance(retrieval_result, dict) and retrieval_result:
+            lc.staged_retrieval_result = dict(retrieval_result)
+        compact = _compact_exec_trace(raw_trace)
+        lc.exec_traces.append({
+            "step": lc.exec_step,
+            "op": op_name,
+            "args": dict(args),
+            "outcome": "reply",
+            "need_llm": bool(reply.need_llm),
+            **compact,
+        })
 
     @staticmethod
     def _turn_progress(attempt: int, max_turns: int,
@@ -374,31 +758,28 @@ class OpsLoopStage(LoopStageBase):
                self._turn_progress(next_attempt, max_turns,
                                    supports_direct_reply))))
 
-    def _mark_lc_aborted(self, lc: LoopContext, attempt: int,
-                         outcome: LoopOutcome | None, *,
-                         op_name: str | None) -> None:
+    def _mark_aborted(self, lc: LoopContext, attempt: int,
+                      outcome: LoopOutcome | None, *,
+                      op_name: str | None) -> None:
         lc.attempts.append({
             "attempt": attempt,
             "status": "aborted",
             "errors": [],
         })
-        lc.llm_seq = self._emit_llm_calls(outcome, lc.llm_seq, "aborted", [])
+        lc.llm_seq = emit_llm_calls(outcome, lc.llm_seq, "aborted", [])
         lc.stop_reason = "aborted"
         lc.aborted = True
         lc.error = "aborted"
-        self.logger.warning("[OpsLoop] op=%s aborted at attempt=%d/%d",
-                            op_name, attempt, self.max_turns)
+        logger.warning("[OpsLoop] op=%s aborted at attempt=%d/%d",
+                       op_name, attempt, self.max_turns)
 
-    def _mark_lc_provider_error(self, lc: LoopContext, attempt: int,
-                                outcome: LoopOutcome, code: str, *,
-                                op_name: str | None) -> None:
-        lc.llm_seq = self._emit_llm_calls(outcome, lc.llm_seq, "error", [code])
-        lc.stop_reason = code
-        lc.error = code
-        lc.refuse_reason = code
+    def _mark_provider_error(self, lc: LoopContext,
+                             outcome: LoopOutcome | None, code: str) -> None:
+        lc.llm_seq = emit_llm_calls(outcome, lc.llm_seq, "error", [code])
+        fail_lc(lc, code)
 
-    def _compute_refuse_reason(self, stop_reason: str, last_status: str,
-                               errors: list[str]) -> str:
+    @staticmethod
+    def _compute_refuse_reason(last_status: str) -> str:
         if last_status in ("invalid_json", "invalid_schema", "invalid_state"):
             return last_status
         return "validation_error"
@@ -488,8 +869,8 @@ class OpsLoopStage(LoopStageBase):
             out={"op": op, "state": "answer",
                  "direct_reply": bool(loop_result.direct_reply),
                  "attempts": len(loop_result.attempts)})
-        self.logger.info("[OpsLoop] op=%s accepted answer attempts=%d",
-                         op, len(loop_result.attempts))
+        logger.info("[OpsLoop] op=%s accepted answer attempts=%d",
+                    op, len(loop_result.attempts))
 
     def _write_failure_trace(self, loop_result: LoopResult, max_turns: int, *,
                              op_name: str | None) -> None:
@@ -535,12 +916,11 @@ class OpsLoopStage(LoopStageBase):
                  "attempts": len(loop_result.attempts),
                  "refuse_reason": refuse_reason,
                  "errors": clean_errors[:3]})
-        self.logger.warning(
+        logger.warning(
             "[OpsLoop] refused: op=%s reason=%s stop=%s errors=%s",
             op, refuse_reason, stop_reason, ", ".join(clean_errors)[:200])
 
     @staticmethod
     def _to_success_outcome(ctx: TurnContext,
                             loop_result: LoopResult) -> StageOutcome:
-        return Continue(handoff=Handoff(target="generation",
-                                        query=ctx.query_text))
+        return Continue(handoff=Handoff(target="generation"))

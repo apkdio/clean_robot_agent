@@ -1,7 +1,7 @@
-"""主 AgentLoop Stage：基于 SC -> LC -> SC 骨架的模型决策与校验/修复循环。"""
+"""主 DecisionLoop Stage：基于 SC -> LC -> SC 的独立模型决策与校验/修复循环。"""
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
 from common.config import get_loop_config
 from common.logging import get_logger
@@ -14,16 +14,18 @@ from context.decision import (
     build_main_decision_schema,
     render_reason_enums,
 )
+from context.lifecycle import stage_context
 from context.turn_context import TurnContext
 from provider.loop_provider import LoopProvider, parse_json_object
+from provider.messages import assistant_message, user_message
 from provider.types import LoopContext, LoopOutcome, LoopResult, LoopSpec
 from provider.validation import validate_schema
-from stages.contracts import Continue, Handoff, StageOutcome
-from stages.loop_base import LoopStageBase, ParsedLoopStep
+from stages.contracts import Continue, Handoff, StageOutcome, TurnStopped
+from stages.loop_helpers import call_model_once, emit_llm_calls, fail_lc
 from trace import sidecar
 from trace import store as trace_store
 
-logger = get_logger("stages.agent_loop")
+logger = get_logger("stages.decision_loop")
 
 DEFAULT_MAIN_SYSTEM_PROMPT = (
     "你是扫地机器人客服的主决策助手。读取最近对话与当前 query，输出一个 MainDecision JSON；"
@@ -45,18 +47,13 @@ def _default_system_prompt(allowed_ops=None) -> str:
     })
 
 
-HANDOFF_TARGETS = {
-    "knowledge_search": "ops_loop",
-    "execute_ops": "ops_loop",
-}
-
 DEFAULT_MAX_ATTEMPTS = 3
 
 
-class AgentLoopStage(LoopStageBase):
+class DecisionLoopStage:
     """入参 TurnContext，出参 StageOutcome；模型只产出 JSON，分流由代码决定。"""
 
-    stage_name = "agent_loop"
+    stage_name = "decision_loop"
 
     def __init__(self, *, provider: Any = None,
                  builder: ContextBuilder | None = None,
@@ -65,26 +62,24 @@ class AgentLoopStage(LoopStageBase):
                  max_attempts: int | None = None,
                  schema: dict | None = None,
                  system_prompt: str | None = None):
-        active_provider = provider if provider is not None else LoopProvider()
-        active_history = (history_source if history_source is not None
-                          else session_store)
-        super().__init__(
-            provider=active_provider,
-            builder=builder,
-            history_source=active_history,
-            logger=logger,
-        )
+        self.provider = provider if provider is not None else LoopProvider()
+        self.builder = builder or ContextBuilder()
+        self.history_source = (history_source if history_source is not None
+                               else session_store)
         self.validator = validator or DecisionValidator.from_config()
         from service import bootstrap_services
         bootstrap_services(self.validator.allowed_ops)
         if max_attempts is None:
-            max_attempts = get_loop_config().get(
-                "agent_max_attempts", DEFAULT_MAX_ATTEMPTS)
+            loop_cfg = get_loop_config()
+            max_attempts = loop_cfg.get(
+                "decision_max_attempts",
+                loop_cfg.get("agent_max_attempts", DEFAULT_MAX_ATTEMPTS),
+            )
         self.max_attempts = max(1, int(max_attempts))
         self.schema = (schema if schema is not None
                        else build_main_decision_schema(self.validator.allowed_ops))
         self.spec = LoopSpec(
-            stage="agent_loop",
+            stage="decision_loop",
             system=(system_prompt if system_prompt is not None
                     else _default_system_prompt(self.validator.allowed_ops)),
             schema=self.schema,
@@ -94,69 +89,119 @@ class AgentLoopStage(LoopStageBase):
         )
 
     def __call__(self, ctx: TurnContext) -> StageOutcome:
-        return self._run_loop_stage(
-            ctx, self.spec,
-            max_turns=self.max_attempts,
-            budgets={"max_attempts": self.max_attempts},
+        stop_check = getattr(ctx, "stop_check", None)
+        budgets = {"max_attempts": self.max_attempts}
+        with stage_context(ctx, stage=self.stage_name, budgets=budgets) as sc:
+            sc.prepare_prompt(
+                self.builder, ctx, self.spec, history_source=self.history_source)
+            provider_spec = sc.provider_spec(self.spec)
+
+            with sc.open_loop(budgets=budgets) as lc:
+                self._run_loop(sc, lc, provider_spec, stop_check=stop_check)
+
+            loop_result = sc.loop_result
+            if loop_result is None:
+                raise RuntimeError("DecisionLoopStage 未生成 LoopResult")
+
+            if loop_result.aborted:
+                self._write_aborted_trace(loop_result)
+                raise TurnStopped()
+
+            if loop_result.ok:
+                ctx.apply_decision(loop_result.decision, loop_result.validation)
+                self._write_success_trace(ctx, loop_result)
+                return self._to_success_outcome(ctx)
+
+            if loop_result.validation:
+                ctx.validation = dict(loop_result.validation)
+            ctx.direct_answer = {"text": REFUSE_REPLY, "citations": []}
+            self._write_failure_trace(loop_result)
+            return Continue(handoff=Handoff(target="generation"))
+
+    def _run_loop(self, sc: Any, lc: LoopContext, provider_spec: LoopSpec, *,
+                  stop_check: Callable[[], bool] | None) -> None:
+        last_status = "invalid_state"
+        last_errors: list[str] = []
+
+        for attempt in range(1, self.max_attempts + 1):
+            lc.budgets["current_turn"] = attempt
+            if callable(stop_check) and stop_check():
+                self._mark_aborted(lc, attempt, None)
+                return
+
+            outcome, fail_code = call_model_once(
+                self.provider, sc, lc, provider_spec,
+                stage=self.stage_name, attempt=attempt, stop_check=stop_check,
+            )
+            if fail_code == "aborted":
+                self._mark_aborted(lc, attempt, outcome)
+                return
+            if fail_code is not None:
+                self._mark_provider_error(lc, attempt, outcome, fail_code)
+                return
+
+            raw_text = (outcome.text or "") if outcome else ""
+            ok, status, errors, parsed, validation = self._validate_output(raw_text)
+            if ok:
+                self._record_attempt(
+                    lc, attempt, True, [], validation.state, "ok")
+                lc.llm_seq = emit_llm_calls(outcome, lc.llm_seq, "ok", [])
+                lc.decision = parsed
+                lc.validation = validation.to_dict()
+                lc.stop_reason = "sufficient"
+                logger.info(
+                    "[DecisionLoop] attempt=%d/%d accepted state=%s",
+                    attempt, self.max_attempts, validation.state)
+                return
+
+            last_status = status
+            last_errors = errors
+            self._record_attempt(
+                lc, attempt, False, errors,
+                validation.state if validation is not None else None, status)
+            lc.llm_seq = emit_llm_calls(outcome, lc.llm_seq, status, errors)
+            sidecar.event(
+                "attempt", stage="decision_loop", attempt=attempt,
+                status=status, errors=errors[:4],
+            )
+            logger.warning(
+                "[DecisionLoop] attempt=%d/%d validation failed: %s (%s)",
+                attempt, self.max_attempts, status, ", ".join(errors)[:200])
+
+            if attempt >= self.max_attempts:
+                fail_lc(
+                    lc, "max_attempts",
+                    refuse_reason=status,
+                    error=errors[0] if errors else "max_attempts",
+                    validation={
+                        "ok": False, "state": "invalid", "errors": list(errors),
+                    },
+                )
+                return
+
+            if raw_text:
+                lc.messages.append(assistant_message(raw_text))
+            lc.messages.append(user_message(
+                self._invalid_feedback(status, errors, attempt)))
+
+        fail_lc(
+            lc, "max_attempts",
+            refuse_reason=last_status,
+            error=last_errors[0] if last_errors else "max_attempts",
         )
 
-    def _parse_and_validate_step(self, raw_text: str) -> ParsedLoopStep:
+    def _validate_output(self, raw_text: str):
         parsed = parse_json_object(raw_text, self.schema)
         if not isinstance(parsed, dict):
-            return ParsedLoopStep(
-                ok=False, status="invalid_json", errors=["invalid_json"])
+            return False, "invalid_json", ["invalid_json"], None, None
         schema_errors = validate_schema(parsed, self.schema)
         if schema_errors:
-            return ParsedLoopStep(
-                ok=False, status="invalid_schema", errors=list(schema_errors))
+            return False, "invalid_schema", list(schema_errors), None, None
         validation = self.validator.validate(parsed)
         if validation.state != "invalid":
-            return ParsedLoopStep(
-                ok=True,
-                is_terminal=True,
-                decision=parsed,
-                validation=validation,
-                decision_state=validation.state,
-            )
-        return ParsedLoopStep(
-            ok=False,
-            status="invalid_state",
-            decision_state=validation.state,
-            errors=list(validation.errors or ["invalid_state"]),
-        )
-
-    def _accept_terminal_in_lc(self, lc: LoopContext, attempt: int,
-                               outcome: LoopOutcome,
-                               parsed: ParsedLoopStep) -> None:
-        self._record_attempt(lc, attempt, True, [],
-                             parsed.decision_state, "ok")
-        lc.llm_seq = self._emit_llm_calls(outcome, lc.llm_seq, "ok", [])
-        lc.decision = parsed.decision
-        lc.validation = (parsed.validation.to_dict()
-                         if hasattr(parsed.validation, "to_dict")
-                         else dict(parsed.validation or {}))
-        lc.stop_reason = "sufficient"
-        self.logger.info(
-            "[AgentLoop] attempt=%d/%d accepted state=%s",
-            attempt, self.max_attempts, parsed.decision_state)
-
-    def _record_invalid_attempt(self, lc: LoopContext, attempt: int,
-                                outcome: LoopOutcome,
-                                parsed: ParsedLoopStep, *,
-                                op_name: str | None) -> None:
-        errors = list(parsed.errors or [parsed.status or "invalid_state"])
-        self._record_attempt(
-            lc, attempt, False, errors, parsed.decision_state, parsed.status)
-        lc.llm_seq = self._emit_llm_calls(
-            outcome, lc.llm_seq, parsed.status, errors)
-        sidecar.event(
-            "attempt", stage="agent_loop", attempt=attempt,
-            status=parsed.status, errors=errors[:4],
-        )
-        self.logger.warning(
-            "[AgentLoop] attempt=%d/%d validation failed: %s (%s)",
-            attempt, self.max_attempts, parsed.status,
-            ", ".join(errors)[:200])
+            return True, "ok", [], parsed, validation
+        return (False, "invalid_state",
+                list(validation.errors or ["invalid_state"]), None, validation)
 
     @staticmethod
     def _record_attempt(lc: LoopContext, attempt: int, ok: bool,
@@ -170,66 +215,43 @@ class AgentLoopStage(LoopStageBase):
             "errors": [str(e) for e in errors[:8]],
         })
 
-    def _invalid_feedback(self, status: str, errors: list[str], attempt: int,
-                          details: list[str], max_turns: int, *,
-                          supports_direct_reply: bool = False) -> str:
+    @staticmethod
+    def _invalid_feedback(status: str, errors: list[str], attempt: int) -> str:
         text = ", ".join(str(e) for e in (errors or ["unknown"])[:8])[:400]
-        detail_text = "；".join(str(d) for d in (details or [])[:4])[:300]
-        if detail_text:
-            text = "%s（%s）" % (text, detail_text)
         return (
             "[校验反馈] 上一次输出未通过校验（%s，第 %d 次尝试），错误：%s。"
             "请重新只输出一个满足 schema 和互斥状态规则的 JSON 对象，"
             "不要解释或代码块。"
         ) % (status, attempt, text)
 
-    def _mark_lc_aborted(self, lc: LoopContext, attempt: int,
-                         outcome: LoopOutcome | None, *,
-                         op_name: str | None) -> None:
+    def _mark_aborted(self, lc: LoopContext, attempt: int,
+                      outcome: LoopOutcome | None) -> None:
         self._record_attempt(lc, attempt, False, ["aborted"], None, "aborted")
-        lc.llm_seq = self._emit_llm_calls(
+        lc.llm_seq = emit_llm_calls(
             outcome, lc.llm_seq, "aborted", ["aborted"])
         lc.stop_reason = "aborted"
         lc.aborted = True
         lc.error = "aborted"
-        self.logger.warning("[AgentLoop] attempt=%d/%d aborted",
-                            attempt, self.max_attempts)
+        logger.warning("[DecisionLoop] attempt=%d/%d aborted",
+                       attempt, self.max_attempts)
 
-    def _mark_lc_provider_error(self, lc: LoopContext, attempt: int,
-                                outcome: LoopOutcome, code: str, *,
-                                op_name: str | None) -> None:
+    def _mark_provider_error(self, lc: LoopContext, attempt: int,
+                             outcome: LoopOutcome | None, code: str) -> None:
         self._record_attempt(lc, attempt, False, [code], None, "provider_error")
-        lc.llm_seq = self._emit_llm_calls(outcome, lc.llm_seq, "error", [code])
-        lc.stop_reason = code
-        lc.error = code
-        lc.refuse_reason = code
-        lc.validation = {"ok": False, "state": "invalid", "errors": [code]}
-        self.logger.warning("[AgentLoop] attempt=%d/%d provider error: %s",
-                            attempt, self.max_attempts, code)
+        lc.llm_seq = emit_llm_calls(outcome, lc.llm_seq, "error", [code])
+        fail_lc(
+            lc, code, refuse_reason=code, error=code,
+            validation={"ok": False, "state": "invalid", "errors": [code]},
+        )
+        logger.warning("[DecisionLoop] attempt=%d/%d provider error: %s",
+                       attempt, self.max_attempts, code)
 
-    def _compute_refuse_reason(self, stop_reason: str, last_status: str,
-                               errors: list[str]) -> str:
-        if stop_reason == "max_attempts":
-            if last_status in ("invalid_json", "invalid_schema",
-                               "invalid_state", "invalid_args"):
-                return last_status
-            return "max_attempts"
-        if stop_reason == "validation_error":
-            first = str(errors[0]) if errors else ""
-            if first == "unknown_op":
-                return "op_not_recognized"
-            if first in ("invalid_args", "validation_error"):
-                return first
-            return "validation_error"
-        return stop_reason or "invalid_state"
-
-    def _write_aborted_trace(self, loop_result: LoopResult, max_turns: int, *,
-                             op_name: str | None) -> None:
-        trace_store.agent_loop({
+    def _write_aborted_trace(self, loop_result: LoopResult) -> None:
+        trace_store.decision_loop({
             "provider": "loop",
             "model": loop_result.last_model,
-            "stage": "agent_loop",
-            "max_attempts": max_turns,
+            "stage": "decision_loop",
+            "max_attempts": self.max_attempts,
             "attempts": len(loop_result.attempts),
             "attempt_log": list(loop_result.attempts),
             "stop_reason": "aborted",
@@ -237,11 +259,11 @@ class AgentLoopStage(LoopStageBase):
             "errors": [],
         })
         trace_store.node(
-            "agent_loop.decision", kind="decision", status="degraded",
+            "decision_loop.decision", kind="decision", status="degraded",
             out={"state": "aborted", "attempts": len(loop_result.attempts)})
 
-    def _write_success_trace(self, ctx: TurnContext, loop_result: LoopResult,
-                             max_turns: int, *, op_name: str | None) -> None:
+    def _write_success_trace(self, ctx: TurnContext,
+                             loop_result: LoopResult) -> None:
         state = str((ctx.validation or {}).get("state") or "")
         understanding = (ctx.understanding
                          if isinstance(ctx.understanding, dict) else {})
@@ -249,7 +271,7 @@ class AgentLoopStage(LoopStageBase):
         rewrite = understanding.get("rewrite")
         ops = ctx.ops if isinstance(ctx.ops, dict) else {}
         trace_store.set_understanding({
-            "source": "agent_loop",
+            "source": "decision_loop",
             "domain": understanding.get("domain"),
             "safety": safety.get("level") if isinstance(safety, dict) else None,
             "emotion": understanding.get("emotion"),
@@ -259,11 +281,11 @@ class AgentLoopStage(LoopStageBase):
             "reason": (understanding.get("reason")
                        if isinstance(understanding.get("reason"), dict) else {}),
         })
-        trace_store.agent_loop({
+        trace_store.decision_loop({
             "provider": "loop",
             "model": loop_result.last_model,
-            "stage": "agent_loop",
-            "max_attempts": max_turns,
+            "stage": "decision_loop",
+            "max_attempts": self.max_attempts,
             "attempts": len(loop_result.attempts),
             "attempt_log": list(loop_result.attempts),
             "stop_reason": "sufficient",
@@ -271,21 +293,20 @@ class AgentLoopStage(LoopStageBase):
             "errors": [],
         })
         trace_store.node(
-            "agent_loop.decision", kind="decision", status="ok",
+            "decision_loop.decision", kind="decision", status="ok",
             out={"state": state, "attempts": len(loop_result.attempts)})
 
-    def _write_failure_trace(self, loop_result: LoopResult, max_turns: int, *,
-                             op_name: str | None) -> None:
+    def _write_failure_trace(self, loop_result: LoopResult) -> None:
         stop_reason = loop_result.stop_reason or "invalid_state"
         refuse_reason = loop_result.refuse_reason or stop_reason
         errors = (loop_result.validation or {}).get("errors") or (
             [loop_result.error] if loop_result.error else [])
         clean_errors = [str(e)[:200] for e in errors[:8]]
-        trace_store.agent_loop({
+        trace_store.decision_loop({
             "provider": "loop",
             "model": loop_result.last_model,
-            "stage": "agent_loop",
-            "max_attempts": max_turns,
+            "stage": "decision_loop",
+            "max_attempts": self.max_attempts,
             "attempts": len(loop_result.attempts),
             "attempt_log": list(loop_result.attempts),
             "stop_reason": stop_reason,
@@ -295,7 +316,7 @@ class AgentLoopStage(LoopStageBase):
             "refuse_reason": refuse_reason,
         })
         trace_store.node(
-            "agent_loop.decision", kind="decision", status="degraded",
+            "decision_loop.decision", kind="decision", status="degraded",
             out={"state": "invalid", "attempts": len(loop_result.attempts),
                  "refuse_reason": refuse_reason,
                  "errors": clean_errors[:3]})
@@ -306,8 +327,8 @@ class AgentLoopStage(LoopStageBase):
             "reason": refuse_reason,
             "stop_reason": stop_reason,
         })
-        self.logger.warning(
-            "[AgentLoop] refused by fallback: reason=%s stop=%s errors=%s",
+        logger.warning(
+            "[DecisionLoop] refused by fallback: reason=%s stop=%s errors=%s",
             refuse_reason, stop_reason, ", ".join(clean_errors)[:200])
 
     @staticmethod
@@ -317,11 +338,9 @@ class AgentLoopStage(LoopStageBase):
             "text": text or "",
             "citations": list(citations or []),
         }
-        return Continue(handoff=Handoff(target="generation",
-                                        query=ctx.query_text))
+        return Continue(handoff=Handoff(target="generation"))
 
-    def _to_success_outcome(self, ctx: TurnContext,
-                            loop_result: LoopResult) -> StageOutcome:
+    def _to_success_outcome(self, ctx: TurnContext) -> StageOutcome:
         state = str((ctx.validation or {}).get("state") or "")
         if state == "safety_stop":
             trace_store.route("safety", hit=True, source="llm")
@@ -351,9 +370,6 @@ class AgentLoopStage(LoopStageBase):
                 "validation": dict(ctx.validation),
                 "reason": {"selection": "llm_selected"},
             })
-            return Continue(handoff=Handoff(
-                target=HANDOFF_TARGETS.get(state, "ops_loop"),
-                query=ctx.query_text,
-            ))
+            return Continue(handoff=Handoff(target="ops_loop"))
 
         return self._handoff_generation(ctx, REFUSE_REPLY)

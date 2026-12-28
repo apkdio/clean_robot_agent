@@ -291,7 +291,7 @@ class KnowledgeSearchOpsLoopTests(unittest.TestCase):
         self.assertEqual(row["tag"], "retrieve_answer")
         self.assertEqual(len(row["context"]), 3)
         self.assertEqual([(c["stage"], c["attempt"]) for c in row["context"]],
-                         [("agent_loop", 1), ("ops_loop", 1), ("ops_loop", 2)])
+                         [("decision_loop", 1), ("ops_loop", 1), ("ops_loop", 2)])
         self.assertEqual(row["context"][1]["op"], "knowledge_search")
         self.assertGreater(row["context"][2]["est_tokens"],
                            row["context"][1]["est_tokens"])
@@ -352,7 +352,7 @@ class KnowledgeSearchOpsLoopTests(unittest.TestCase):
         self.assertEqual(row["branch"], "answer")
         self.assertEqual(len(row["context"]), 4)
         self.assertEqual([(c["stage"], c["attempt"]) for c in row["context"]],
-                         [("agent_loop", 1), ("ops_loop", 1),
+                         [("decision_loop", 1), ("ops_loop", 1),
                           ("ops_loop", 2), ("ops_loop", 3)])
         self.assertEqual(row["retrieval"]["steps"], 2)
         self.assertEqual(len(row["retrieval"]["rounds"]), 2)

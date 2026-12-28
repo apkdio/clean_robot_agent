@@ -4,10 +4,10 @@ from __future__ import annotations
 import json
 import os
 import time
-from typing import Any, Callable, Iterator
+from typing import Any, Callable
 
 from common.logging import get_logger
-from provider.types import LLMResponse, StreamChunk
+from provider.types import LLMResponse
 
 logger = get_logger("provider.transport")
 
@@ -191,8 +191,7 @@ class OpenRouterTransport:
     def complete(self, messages: list[dict], *, model: str = "",
                  temperature: float = 0.0, max_tokens: int = 2048,
                  timeout_ms: int = 30000,
-                 response_format: dict | None = None,
-                 tools: list[dict] | None = None) -> LLMResponse:
+                 response_format: dict | None = None) -> LLMResponse:
         model_name = model or self.model
         if not model_name:
             raise ProviderConfigError("missing_model")
@@ -206,9 +205,6 @@ class OpenRouterTransport:
         }
         if response_format:
             kwargs["response_format"] = response_format
-        if tools:
-            kwargs["tools"] = tools
-            kwargs["tool_choice"] = "auto"
         started = time.perf_counter()
         try:
             resp = self._call_with_retry(
@@ -237,49 +233,6 @@ class OpenRouterTransport:
         return LLMResponse(text=text, finish_reason=finish_reason, usage=usage,
                            model=model_name, tool_calls=tool_calls,
                            reasoning=reasoning)
-
-    def stream(self, messages: list[dict], *, model: str = "",
-               temperature: float = 0.0, max_tokens: int = 2048,
-               timeout_ms: int = 30000,
-               response_format: dict | None = None) -> Iterator[StreamChunk]:
-        model_name = model or self.model
-        if not model_name:
-            raise ProviderConfigError("missing_model")
-        client = self._client(timeout_ms)
-        kwargs = {
-            "model": model_name,
-            "messages": messages,
-            "temperature": float(temperature),
-            "max_tokens": int(max_tokens),
-            "timeout": max(0.001, timeout_ms / 1000.0),
-            "stream": True,
-            "stream_options": {"include_usage": True},
-        }
-        if response_format:
-            kwargs["response_format"] = response_format
-        try:
-            stream = self._call_with_retry(
-                lambda: client.chat.completions.create(**kwargs),
-                label="stream")
-            for chunk in stream:
-                choice = (getattr(chunk, "choices", None) or [None])[0]
-                delta = getattr(choice, "delta", None) if choice else None
-                text = _content_text(getattr(delta, "content", None)) if delta else ""
-                finish = getattr(choice, "finish_reason", None) if choice else None
-                usage = _usage_of(getattr(chunk, "usage", None))
-                if text or finish or usage:
-                    yield StreamChunk(text=text, finish_reason=finish,
-                                      usage=usage, model=model_name)
-        except Exception as exc:
-            code = _classify_error(exc)
-            if code == "provider_auth":
-                key = self._resolve_api_key() or ""
-                logger.warning(
-                    "[Provider] auth rejected: env=%s key_len=%d "
-                    "(check key value in this process/.env)",
-                    self.api_key_env, len(key))
-            logger.warning("[Provider] stream failed: %s", code)
-            raise ProviderError(code) from exc
 
 
 def _classify_error(exc: BaseException) -> str:

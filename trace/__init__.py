@@ -5,13 +5,13 @@ from trace.sidecar import CHUNK_KIND, EVENT_KIND, FEEDBACK_KIND, events_of
 from trace.store import (
     TraceSink,
     add_ms,
-    agent_loop,
     answer,
     begin_span,
     begin_turn,
     chunks,
     context,
     current_turn,
+    decision_loop,
     end_span,
     end_turn,
     llm_call,
@@ -35,8 +35,8 @@ from trace.store import (
 
 __all__ = [
     "TRACE_VERSION", "CHUNK_KIND", "EVENT_KIND", "FEEDBACK_KIND", "TraceSink",
-    "add_ms", "agent_loop", "answer", "begin_span", "begin_turn", "chunks",
-    "context", "current_turn", "end_span", "end_turn", "events_of",
+    "add_ms", "answer", "begin_span", "begin_turn", "chunks",
+    "context", "current_turn", "decision_loop", "end_span", "end_turn", "events_of",
     "find_turn", "find_turn_by_index", "latest_turn", "llm_call",
     "node", "note_behavior", "note_error", "read_chunks", "read_turn",
     "ops_loop", "read_turns", "record_chunks", "record_context",

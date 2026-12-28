@@ -3,7 +3,7 @@
 四条轨道：
   轨道 0 契约/编排轨：contract（纯规则自检）+ decision（脚本化 LLM + 真实 Stage/工具）
   轨道 1 检索轨：本地 embedding + reranker，无需 LLM
-  轨道 2 context 轨：真实 OpenRouter NVIDIA 模型，只跑 AgentLoop（状态机 + 目标工具）
+  轨道 2 context 轨：真实 OpenRouter NVIDIA 模型，只跑 DecisionLoop（状态机 + 目标工具）
   轨道 3 参数提取轨：真实模型，只跑 OpsLoop（args 抽取）
 
 真实模型两轨共享进程级请求预算（默认上限 40 次，AGENTLOOP_EVAL_REQUEST_CAP 可覆盖），
@@ -26,7 +26,7 @@ MODULES = (
     ("contract", "轨道 0：契约自检（纯规则）", contract),
     ("decision", "轨道 0：契约/编排轨（脚本化决策与工具循环）", decision_eval),
     ("retrieval", "轨道 1：检索质量评测（本地检索）", retrieval_eval),
-    ("context", "轨道 2：context 轨（AgentLoop 状态机 + 目标工具）", context_eval),
+    ("context", "轨道 2：context 轨（DecisionLoop 状态机 + 目标工具）", context_eval),
     ("params", "轨道 3：参数提取轨（OpsLoop args）", params_eval),
 )
 

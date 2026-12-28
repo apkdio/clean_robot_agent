@@ -1,4 +1,4 @@
-"""主 AgentLoop Stage 通用/占位校验器（模块导入时注册）。
+"""主 DecisionLoop Stage 通用/占位校验器（模块导入时注册）。
 
 find_models 等具体服务校验器由对应 service 模块自行维护并注册。
 """
@@ -45,5 +45,5 @@ def pass_validator(args: dict, ctx: Any = None):
     return PASS
 
 
-register("knowledge_search", validate_knowledge_search, stage="agent_loop")
-register("service_point", pass_validator, stage="agent_loop")
+register("knowledge_search", validate_knowledge_search, stage="decision_loop")
+register("service_point", pass_validator, stage="decision_loop")

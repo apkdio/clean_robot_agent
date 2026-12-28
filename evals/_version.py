@@ -37,7 +37,7 @@ _ENV_POLICY_KEYS = (
 _MODEL_KEYS = (
     "provider", "base_url", "api_key_env", "model", "temperature", "max_tokens",
     "timeout_ms", "max_turns", "max_search_turns", "max_tool_calls",
-    "invalid_retries", "max_observation_chars", "agent_max_attempts", "ops_max_turns",
+    "invalid_retries", "max_observation_chars", "decision_max_attempts", "ops_max_turns",
 )
 
 
@@ -118,7 +118,7 @@ def collect_prompts() -> dict:
         from common.prompts import load_prompt, render_text
         from context.decision import render_reason_enums
         from service import get_service_spec, render_tool_menu
-        from stages.agent_loop import DEFAULT_MAIN_SYSTEM_PROMPT
+        from stages.decision_loop import DEFAULT_MAIN_SYSTEM_PROMPT
         from stages.ops_loop import build_ops_loop_system_prompt
 
         allowed = tuple(get_decision_config().get("allowed_ops") or ())
@@ -128,7 +128,7 @@ def collect_prompts() -> dict:
                 "tool_menu": render_tool_menu(allowed),
                 "reason_enums": render_reason_enums(),
             })
-            rendered["agent_loop"] = {
+            rendered["decision_loop"] = {
                 "sha256": hashlib.sha256(main_prompt.encode("utf-8")).hexdigest()[:12],
                 "chars": len(main_prompt),
             }
@@ -366,12 +366,12 @@ def print_env(env: dict) -> None:
         print(
             "  [模型] provider=%s model=%s url=%s temperature=%s max_tokens=%s "
             "timeout_ms=%s max_turns=%s max_search_turns=%s max_tool_calls=%s "
-            "invalid_retries=%s max_observation_chars=%s agent_max_attempts=%s "
+            "invalid_retries=%s max_observation_chars=%s decision_max_attempts=%s "
             "ops_max_turns=%s api_key_env=%s"
             % tuple(model.get(k) for k in (
                 "provider", "model", "url", "temperature", "max_tokens", "timeout_ms",
                 "max_turns", "max_search_turns", "max_tool_calls", "invalid_retries",
-                "max_observation_chars", "agent_max_attempts", "ops_max_turns",
+                "max_observation_chars", "decision_max_attempts", "ops_max_turns",
                 "api_key_env")))
     cfg = env.get("config") or {}
     eff = cfg.get("effective") or {}
@@ -393,7 +393,7 @@ def print_env(env: dict) -> None:
     if rendered.get("error"):
         print(f"  [提示词渲染] ⚠ {rendered['error']}")
     elif rendered:
-        print(f"  [提示词渲染] agent_loop={rendered.get('agent_loop')}"
+        print(f"  [提示词渲染] decision_loop={rendered.get('decision_loop')}"
               f" · ops_loop(max_turns={rendered.get('ops_loop_max_turns')})="
               f"{rendered.get('ops_loop')}")
     kb = env.get("kb") or {}
@@ -476,8 +476,8 @@ def compare_env(cur: dict, base: dict) -> None:
           + ("  ⚠ 已变" if pr_changed else ""))
     if pr_changed:
         cr, br = pr.get("rendered") or {}, bpr.get("rendered") or {}
-        if cr.get("agent_loop") != br.get("agent_loop"):
-            print(f"    ⚠ agent_loop 渲染提示词: {br.get('agent_loop')} → {cr.get('agent_loop')}")
+        if cr.get("decision_loop") != br.get("decision_loop"):
+            print(f"    ⚠ decision_loop 渲染提示词: {br.get('decision_loop')} → {cr.get('decision_loop')}")
         co, bo = cr.get("ops_loop") or {}, br.get("ops_loop") or {}
         for name in sorted(set(co) | set(bo)):
             if co.get(name) != bo.get(name):

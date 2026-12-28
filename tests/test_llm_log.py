@@ -68,7 +68,7 @@ class LLMRawLogTests(unittest.TestCase):
             config={"model": "mock-model", "max_turns": 1,
                     "invalid_retries": 1},
         )
-        spec = LoopSpec(stage="agent_loop", max_turns=1, tools=[])
+        spec = LoopSpec(stage="decision_loop", max_turns=1, tools=[])
         loop = LoopContext(session_id="log-err", turn_index=1)
         outcome = provider.run(
             spec, [{"role": "user", "content": "q"}], loop_context=loop)
@@ -89,7 +89,7 @@ class LLMRawLogTests(unittest.TestCase):
             config={"model": "mock-model", "max_turns": 1,
                     "invalid_retries": 1},
         )
-        spec = LoopSpec(stage="agent_loop", max_turns=1, tools=[])
+        spec = LoopSpec(stage="decision_loop", max_turns=1, tools=[])
         provider.run(spec, [{"role": "user", "content": "q"}],
                      loop_context=LoopContext(session_id="skip", turn_index=1))
         after = os.path.getsize(path) if os.path.isfile(path) else None

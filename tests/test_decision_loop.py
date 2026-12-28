@@ -14,7 +14,7 @@ from context.turn_context import TurnContext
 from provider.loop_provider import LoopProvider
 from provider.mock_client import MockLLMClient
 from provider.transport import ProviderError
-from stages.agent_loop import AgentLoopStage
+from stages.decision_loop import DecisionLoopStage
 from stages.contracts import Continue, Finish
 from stages.generation import GenerationStage
 from stages.guards import InjectGuard, RecordUserGuard
@@ -57,7 +57,7 @@ def _provider(responses=None):
     )
 
 
-class AgentLoopStageTests(unittest.TestCase):
+class DecisionLoopStageTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self._old_trace = os.environ.get("AGENTLOOP_TRACE_DIR")
@@ -86,7 +86,7 @@ class AgentLoopStageTests(unittest.TestCase):
             answer={"text": "你好，我是客服", "citations": []},
             emotion="bad",
         ))])
-        stage = AgentLoopStage(provider=_provider_from_client(client))
+        stage = DecisionLoopStage(provider=_provider_from_client(client))
         trace_store.begin_turn(self.sid, "云顶 X2 多少钱")
         ctx = TurnContext.from_query(self.sid, "云顶 X2 多少钱")
         outcome = stage(ctx)
@@ -109,15 +109,15 @@ class AgentLoopStageTests(unittest.TestCase):
         self.assertNotIn("budget_max", system_content)
         row = self._latest()
         self.assertEqual(row["branch"], "chitchat")
-        self.assertEqual(row["agent_loop"]["attempts"], 1)
-        self.assertEqual(row["agent_loop"]["state"], "chitchat")
-        self.assertEqual(row["agent_loop"]["max_attempts"], 3)
+        self.assertEqual(row["decision_loop"]["attempts"], 1)
+        self.assertEqual(row["decision_loop"]["state"], "chitchat")
+        self.assertEqual(row["decision_loop"]["max_attempts"], 3)
         self.assertEqual(len(row["llm_calls"]), 1)
         self.assertEqual(row["llm_calls"][0]["status"], "ok")
         self.assertEqual(row["understanding"]["domain"], "chitchat")
-        node = next(n for n in row["path"] if n["node"] == "agent_loop.decision")
+        node = next(n for n in row["path"] if n["node"] == "decision_loop.decision")
         self.assertEqual(node["status"], "ok")
-        self.assertIn("agent_loop: attempts=1/3 stop=sufficient state=chitchat",
+        self.assertIn("decision_loop: attempts=1/3 stop=sufficient state=chitchat",
                       report.render_turn(row))
         self.assertEqual(trace_store.events_of(self.sid), [])
 
@@ -126,10 +126,10 @@ class AgentLoopStageTests(unittest.TestCase):
             domain="chitchat", ops={"name": "find_models", "args": {}}))
         good = _json(_decision())
         client = MockLLMClient(responses=[bad, good])
-        stage = AgentLoopStage(provider=_provider_from_client(client))
+        stage = DecisionLoopStage(provider=_provider_from_client(client))
         trace_store.begin_turn(self.sid, "你好")
         ctx = TurnContext.from_query(self.sid, "你好")
-        with self.assertLogs("stages.agent_loop", level="WARNING") as logs:
+        with self.assertLogs("stages.decision_loop", level="WARNING") as logs:
             outcome = stage(ctx)
         trace_store.end_turn(reply="")
 
@@ -144,7 +144,7 @@ class AgentLoopStageTests(unittest.TestCase):
         self.assertIn("[校验反馈]", feedback)
         self.assertIn("state_conflict", feedback)
         row = self._latest()
-        self.assertEqual(row["agent_loop"]["attempts"], 2)
+        self.assertEqual(row["decision_loop"]["attempts"], 2)
         self.assertEqual([c["status"] for c in row["llm_calls"]],
                          ["invalid_state", "ok"])
         self.assertIn("validation failed", logs.output[0])
@@ -156,7 +156,7 @@ class AgentLoopStageTests(unittest.TestCase):
             _json({"domain": "chitchat"}),
             valid,
         ])
-        stage = AgentLoopStage(provider=_provider_from_client(client))
+        stage = DecisionLoopStage(provider=_provider_from_client(client))
         trace_store.begin_turn(self.sid, "你好")
         ctx = TurnContext.from_query(self.sid, "你好")
         outcome = stage(ctx)
@@ -171,14 +171,14 @@ class AgentLoopStageTests(unittest.TestCase):
         row = self._latest()
         self.assertEqual([c["status"] for c in row["llm_calls"]],
                          ["invalid_json", "invalid_schema", "ok"])
-        self.assertEqual(row["agent_loop"]["attempts"], 3)
+        self.assertEqual(row["decision_loop"]["attempts"], 3)
 
     def test_exhausted_attempts_falls_back_and_logs(self):
         client = MockLLMClient(responses=["bad-1", "bad-2", "bad-3"])
-        stage = AgentLoopStage(provider=_provider_from_client(client), max_attempts=3)
+        stage = DecisionLoopStage(provider=_provider_from_client(client), max_attempts=3)
         trace_store.begin_turn(self.sid, "你好")
         ctx = TurnContext.from_query(self.sid, "你好")
-        with self.assertLogs("stages.agent_loop", level="WARNING") as logs:
+        with self.assertLogs("stages.decision_loop", level="WARNING") as logs:
             outcome = stage(ctx)
         trace_store.end_turn(reply="")
 
@@ -190,10 +190,10 @@ class AgentLoopStageTests(unittest.TestCase):
         self.assertEqual(len(client.calls[2]["messages"][-2:]),
                          2)
         row = self._latest()
-        self.assertEqual(row["agent_loop"]["attempts"], 3)
-        self.assertEqual(row["agent_loop"]["stop_reason"], "max_attempts")
-        self.assertEqual(row["agent_loop"]["fallback"], "refuse")
-        self.assertEqual(row["agent_loop"]["refuse_reason"], "invalid_json")
+        self.assertEqual(row["decision_loop"]["attempts"], 3)
+        self.assertEqual(row["decision_loop"]["stop_reason"], "max_attempts")
+        self.assertEqual(row["decision_loop"]["fallback"], "refuse")
+        self.assertEqual(row["decision_loop"]["refuse_reason"], "invalid_json")
         self.assertEqual(row["branch"], "refuse")
         self.assertEqual(row["tag"], "fallback_refuse")
         self.assertEqual(row["route"]["fallback"]["reason"], "invalid_json")
@@ -201,7 +201,7 @@ class AgentLoopStageTests(unittest.TestCase):
         self.assertEqual(row["route"]["fallback"]["attempts"], 3)
         self.assertEqual([c["status"] for c in row["llm_calls"]],
                          ["invalid_json", "invalid_json", "invalid_json"])
-        node = next(n for n in row["path"] if n["node"] == "agent_loop.decision")
+        node = next(n for n in row["path"] if n["node"] == "decision_loop.decision")
         self.assertEqual(node["status"], "degraded")
         self.assertTrue(any("refused by fallback" in line
                             for line in logs.output))
@@ -210,10 +210,10 @@ class AgentLoopStageTests(unittest.TestCase):
 
     def test_provider_error_refuses_with_reason(self):
         client = MockLLMClient(responses=[ProviderError("provider_timeout")])
-        stage = AgentLoopStage(provider=_provider_from_client(client))
+        stage = DecisionLoopStage(provider=_provider_from_client(client))
         trace_store.begin_turn(self.sid, "你好")
         ctx = TurnContext.from_query(self.sid, "你好")
-        with self.assertLogs("stages.agent_loop", level="WARNING"):
+        with self.assertLogs("stages.decision_loop", level="WARNING"):
             outcome = stage(ctx)
         trace_store.end_turn(reply="")
 
@@ -222,8 +222,8 @@ class AgentLoopStageTests(unittest.TestCase):
         self.assertEqual(ctx.direct_answer["text"], REFUSE_REPLY)
         self.assertEqual(len(client.calls), 1)
         row = self._latest()
-        self.assertEqual(row["agent_loop"]["stop_reason"], "provider_timeout")
-        self.assertEqual(row["agent_loop"]["refuse_reason"], "provider_timeout")
+        self.assertEqual(row["decision_loop"]["stop_reason"], "provider_timeout")
+        self.assertEqual(row["decision_loop"]["refuse_reason"], "provider_timeout")
         self.assertEqual(row["route"]["fallback"]["reason"], "provider_timeout")
         self.assertEqual(row["branch"], "refuse")
         self.assertEqual(row["tag"], "fallback_refuse")
@@ -251,7 +251,7 @@ class AgentLoopStageTests(unittest.TestCase):
         for index, (decision, expected_target, expected_text) in enumerate(cases):
             sid = "al-branch-%d" % index
             client = MockLLMClient(responses=[_json(decision)])
-            stage = AgentLoopStage(provider=_provider_from_client(client))
+            stage = DecisionLoopStage(provider=_provider_from_client(client))
             trace_store.begin_turn(sid, "q")
             ctx = TurnContext.from_query(sid, "q")
             outcome = stage(ctx)
@@ -274,7 +274,7 @@ class AgentLoopStageTests(unittest.TestCase):
             ops={"name": "find_models", "args": {"budget": "3000元以内"}},
         )
         client = MockLLMClient(responses=[_json(decision)])
-        stage = AgentLoopStage(provider=_provider_from_client(client))
+        stage = DecisionLoopStage(provider=_provider_from_client(client))
         trace_store.begin_turn(self.sid, "预算3000推荐哪款")
         ctx = TurnContext.from_query(self.sid, "预算3000推荐哪款")
         outcome = stage(ctx)
@@ -286,7 +286,7 @@ class AgentLoopStageTests(unittest.TestCase):
         row = self._latest()
         self.assertEqual(row["route"]["ops"]["op"], "find_models")
         self.assertNotIn("args", row["route"]["ops"])
-        self.assertEqual(row["agent_loop"]["attempts"], 1)
+        self.assertEqual(row["decision_loop"]["attempts"], 1)
 
     def test_workflow_session_only_keeps_real_messages_on_retry(self):
         bad = _json(_decision(
@@ -297,8 +297,8 @@ class AgentLoopStageTests(unittest.TestCase):
             StageSpec("inject_guard", "stage.inject_guard", InjectGuard(session_store)),
             StageSpec("record_user", "stage.record_user",
                       RecordUserGuard(session_store)),
-            StageSpec("agent_loop", "stage.agent_loop",
-                      AgentLoopStage(provider=provider, history_source=session_store)),
+            StageSpec("decision_loop", "stage.decision_loop",
+                      DecisionLoopStage(provider=provider, history_source=session_store)),
             StageSpec("generation", "stage.generate", GenerationStage()),
         ]
         result = Workflow(stages).run(self.sid, "云顶 X2 价格")
@@ -313,24 +313,24 @@ class AgentLoopStageTests(unittest.TestCase):
         row = read.read_turn(self.sid, latest["date"], latest["turn_index"])
         self.assertFalse(row["aborted"])
         self.assertEqual(row["branch"], "chitchat")
-        self.assertEqual(row["agent_loop"]["attempts"], 2)
+        self.assertEqual(row["decision_loop"]["attempts"], 2)
         self.assertEqual(len(row["llm_calls"]), 2)
         self.assertEqual(len(row["context"]), 2)
         self.assertEqual([c["call"] for c in row["context"]], [1, 2])
         self.assertEqual([c["attempt"] for c in row["context"]], [1, 2])
-        self.assertTrue(all(c["stage"] == "agent_loop" for c in row["context"]))
+        self.assertTrue(all(c["stage"] == "decision_loop" for c in row["context"]))
         self.assertGreater(row["context"][1]["msgs"], row["context"][0]["msgs"])
         self.assertGreater(row["context"][1]["est_tokens"],
                            row["context"][0]["est_tokens"])
         nodes = {n["node"]: n["status"] for n in row["path"]}
-        self.assertEqual(nodes["stage.agent_loop"], "ok")
+        self.assertEqual(nodes["stage.decision_loop"], "ok")
         self.assertEqual(nodes["stage.generate"], "hit")
         self.assertEqual(trace_store.events_of(self.sid), [])
 
     def test_pre_call_stop_check_does_not_record_context(self):
         from stages.contracts import TurnStopped
         client = MockLLMClient(responses=[_json(_decision())])
-        stage = AgentLoopStage(provider=_provider_from_client(client))
+        stage = DecisionLoopStage(provider=_provider_from_client(client))
         trace_store.begin_turn(self.sid, "你好")
         ctx = TurnContext.from_query(self.sid, "你好", stop_check=lambda: True)
         with self.assertRaises(TurnStopped):
@@ -339,7 +339,7 @@ class AgentLoopStageTests(unittest.TestCase):
         self.assertEqual(client.calls, [])
         row = self._latest()
         self.assertEqual(row["context"], [])
-        self.assertEqual(row["agent_loop"]["stop_reason"], "aborted")
+        self.assertEqual(row["decision_loop"]["stop_reason"], "aborted")
 
     def test_uses_stage_loop_context_and_clears_on_exit(self):
         from contextlib import contextmanager
@@ -353,21 +353,21 @@ class AgentLoopStageTests(unittest.TestCase):
         sc_captured = []
 
         @contextmanager
-        def spy_sc(turn, *, stage, budgets=None):
-            with real_sc(turn, stage=stage, budgets=budgets) as sc:
+        def spy_sc(turn_ctx, *, stage, budgets=None):
+            with real_sc(turn_ctx, stage=stage, budgets=budgets) as sc:
                 sc_captured.append(sc)
                 yield sc
 
         @contextmanager
-        def spy_lc(turn, *, stage, budgets=None):
-            with real_lc(turn, stage=stage, budgets=budgets) as loop:
+        def spy_lc(turn_ctx, *, stage, budgets=None):
+            with real_lc(turn_ctx, stage=stage, budgets=budgets) as loop:
                 captured.append((stage, dict(budgets or {}), loop))
                 yield loop
 
         client = MockLLMClient(responses=[_json(_decision())])
-        stage = AgentLoopStage(provider=_provider_from_client(client))
+        stage = DecisionLoopStage(provider=_provider_from_client(client))
         trace_store.begin_turn(self.sid, "你好")
-        with patch("stages.loop_base.stage_context", side_effect=spy_sc), \
+        with patch("stages.decision_loop.stage_context", side_effect=spy_sc), \
                 patch("context.lifecycle.stage_loop_context", side_effect=spy_lc):
             stage(TurnContext.from_query(self.sid, "你好"))
         trace_store.end_turn(reply="")
@@ -376,7 +376,7 @@ class AgentLoopStageTests(unittest.TestCase):
         self.assertEqual(sc_captured[0].messages, [])
         self.assertIsNone(sc_captured[0].loop_result)
         self.assertEqual(len(captured), 1)
-        self.assertEqual(captured[0][0], "agent_loop")
+        self.assertEqual(captured[0][0], "decision_loop")
         self.assertEqual(captured[0][1]["max_attempts"], stage.max_attempts)
         loop = captured[0][2]
         self.assertEqual(loop.messages, [])

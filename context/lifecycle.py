@@ -11,12 +11,12 @@ from trace import store as trace_store
 
 
 @contextmanager
-def stage_context(turn: TurnContext, *, stage: str,
+def stage_context(turn_ctx: TurnContext, *, stage: str,
                   budgets: dict | None = None) -> Iterator[StageContext]:
     sc = StageContext(
         stage=stage,
         budgets=dict(budgets or {}),
-        turn=turn,
+        turn_ctx=turn_ctx,
     )
     try:
         yield sc
@@ -25,11 +25,11 @@ def stage_context(turn: TurnContext, *, stage: str,
 
 
 @contextmanager
-def stage_loop_context(turn: TurnContext, *, stage: str,
+def stage_loop_context(turn_ctx: TurnContext, *, stage: str,
                        budgets: dict | None = None) -> Iterator[LoopContext]:
     loop = LoopContext(
-        session_id=turn.session_id,
-        turn_index=turn.turn_index,
+        session_id=turn_ctx.session_id,
+        turn_index=turn_ctx.turn_index,
         stage=stage,
         budgets=dict(budgets or {}),
         trace_anchor=trace_store.turn_anchor(),

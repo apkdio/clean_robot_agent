@@ -7,7 +7,7 @@ from context.turn_context import TurnContext
 from provider.types import LoopContext, LoopSpec, ToolSpec
 
 
-def _spec(stage="agent_loop", *, tools=None, schema=None, max_search_turns=None):
+def _spec(stage="decision_loop", *, tools=None, schema=None, max_search_turns=None):
     return LoopSpec(
         stage=stage,
         system="你是扫地机器人客服。",
@@ -38,7 +38,7 @@ class ContextBuilderTests(unittest.TestCase):
             {"role": "user", "content": "你好"},
             {"role": "assistant", "content": "你好，请问有什么可以帮您"},
         ]
-        phase = builder.build(turn, _spec("agent_loop", schema=schema),
+        phase = builder.build(turn, _spec("decision_loop", schema=schema),
                               history=history)
         self.assertEqual(phase.sections, list(SECTION_ORDER))
         self.assertIn("输出格式", phase.system)
@@ -64,7 +64,7 @@ class ContextBuilderTests(unittest.TestCase):
         self.assertEqual(phase.summary["history_msgs"], 2)
         self.assertFalse(phase.summary["truncated"])
         self.assertNotIn("你是扫地机器人客服", str(phase.summary))
-        self.assertEqual(phase.provider_spec(_spec("agent_loop")).system, phase.system)
+        self.assertEqual(phase.provider_spec(_spec("decision_loop")).system, phase.system)
         self.assertEqual(phase.to_messages()[0]["role"], "system")
 
     def test_history_preserves_tool_role_messages(self):
@@ -136,28 +136,15 @@ class ContextBuilderTests(unittest.TestCase):
         self.assertNotIn("SECRET_THOUGHT", text)
         self.assertNotIn("SECRET_KEY", str(phase.summary))
 
-    def test_stage_inputs_and_tool_whitelist(self):
+    def test_stage_inputs_and_untrusted_boundary(self):
         turn = _turn()
         turn.ops = {"name": "knowledge_search",
                     "args": {"query": "云顶 X2 价格", "domain": "model"}}
-        loop = LoopContext(session_id="s1", turn_index=1)
-        loop.evidence = [
-            {"tool": "search", "cid": "s1-r1", "text": "云顶 X2 参考价 7999"},
-            {"tool": "other", "cid": "s1-r2", "text": "不应注入的其他工具结果"},
-        ]
-        search = ToolSpec("search", lambda args: "ok", counts_as_search=True)
-        phase = ContextBuilder().build(
-            turn, _spec("retrieval", tools=[search], max_search_turns=3),
-            loop=loop, history=[],
-        )
-        content = phase.messages[0]["content"]
-        self.assertIn("云顶 X2 价格", content)
-        self.assertIn("model", content)
-        self.assertIn("云顶 X2 参考价 7999", content)
-        self.assertNotIn("不应注入的其他工具结果", content)
-        self.assertIn("<<<UNTRUSTED_EXTERNAL_DATA>>>", content)
-        self.assertEqual(phase.summary["tools"], ["search"])
-        self.assertIn("剩余检索次数：3/3", content)
+        ops_phase = ContextBuilder().build(turn, _spec("ops_loop"), history=[])
+        ops_content = ops_phase.messages[0]["content"]
+        self.assertIn("knowledge_search", ops_content)
+        self.assertNotIn("## 工具结果", ops_content)
+        self.assertIn("## 预算与停止条件", ops_content)
 
         turn.evidence = [{"cid": "s2-r1", "text": "活动价 6999", "score": 0.9}]
         turn.citations = ["s2-r1"]
@@ -167,7 +154,7 @@ class ContextBuilderTests(unittest.TestCase):
         self.assertIn("活动价 6999", gen_text)
         self.assertIn("s2-r1", gen_text)
         self.assertIn("<<<UNTRUSTED_EXTERNAL_DATA>>>", gen_text)
-        main = ContextBuilder().build(turn, _spec("agent_loop"), history=[])
+        main = ContextBuilder().build(turn, _spec("decision_loop"), history=[])
         self.assertIn("（无额外业务输入）", main.messages[0]["content"])
 
     def test_system_contract_preserves_deep_schema(self):
@@ -186,7 +173,7 @@ class ContextBuilderTests(unittest.TestCase):
             },
         }
         phase = ContextBuilder().build(
-            _turn(), _spec("agent_loop", schema=schema), history=[])
+            _turn(), _spec("decision_loop", schema=schema), history=[])
         self.assertIn('"enum":["a","b"]', phase.system)
         self.assertNotIn('"type":null', phase.system)
         self.assertNotIn('"enum":null', phase.system)
@@ -262,7 +249,7 @@ class ContextBuilderTests(unittest.TestCase):
 
     def test_lifecycle_clears_loop_state(self):
         turn = _turn()
-        with stage_loop_context(turn, stage="agent_loop",
+        with stage_loop_context(turn, stage="decision_loop",
                                 budgets={"max_turns": 1}) as loop:
             loop.search_turns = 1
             loop.steps.append(None)
@@ -305,13 +292,14 @@ class ContextBuilderTests(unittest.TestCase):
         self.assertEqual(result.direct_answer, {"text": "hi", "citations": []})
 
     def test_stage_context_host_prepares_opens_loop_and_clears(self):
-        turn = _turn()
-        turn.ops = {"name": "service_point"}
+        turn_ctx = _turn()
+        turn_ctx.ops = {"name": "service_point"}
         spec = _spec("ops_loop")
         builder = ContextBuilder()
-        with stage_context(turn, stage="ops_loop",
+        with stage_context(turn_ctx, stage="ops_loop",
                            budgets={"max_turns": 3}) as sc:
-            sc.prepare_prompt(builder, turn, spec, history=[])
+            sc.prepare_prompt(builder, turn_ctx, spec, history=[])
+            self.assertIs(sc.turn_ctx, turn_ctx)
             self.assertIn("已选工具：service_point", sc.messages[-1]["content"])
             self.assertEqual(sc.provider_spec().system, sc.system)
             with sc.open_loop(budgets={"max_turns": 3},

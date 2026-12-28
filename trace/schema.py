@@ -1,4 +1,4 @@
-"""Trace v5 闭集：仅覆盖当前 Loop 版本（AgentLoop / OpsLoop / Retrieval / Generation）。"""
+"""Trace v5 闭集：仅覆盖当前 Loop 版本（DecisionLoop / OpsLoop / Retrieval / Generation）。"""
 from __future__ import annotations
 
 TRACE_VERSION = 5
@@ -7,8 +7,8 @@ TRACE_VERSION = 5
 TRACE_NODE_LABELS = {
     "stage.inject_guard": "阶段：注入守卫",
     "stage.record_user": "阶段：记录用户消息",
-    "stage.agent_loop": "阶段：AgentLoop",
-    "agent_loop.decision": "主决策",
+    "stage.decision_loop": "阶段：DecisionLoop",
+    "decision_loop.decision": "主决策",
     "stage.ops_loop": "阶段：OpsLoop",
     "ops_loop.decision": "Ops 决策",
     "ops.exec": "工具执行",
@@ -56,12 +56,12 @@ BEHAVIOR_BY_TAG = {
     "retrieve_answer": "answer",
 }
 
-AGENT_LOOP_STATES = (
+DECISION_LOOP_STATES = (
     "safety_stop", "chitchat", "refuse", "execute_ops",
     "knowledge_search", "invalid",
 )
 
-AGENT_LOOP_ATTEMPT_STATUSES = (
+DECISION_LOOP_ATTEMPT_STATUSES = (
     "ok", "aborted", "invalid_json", "invalid_schema",
     "invalid_state", "provider_error",
 )
@@ -153,8 +153,8 @@ REASON_SETS = {
     "reason_source": REASON_SOURCES,
     "branch": BRANCHES,
     "behavior_tag": BEHAVIOR_TAGS,
-    "agent_loop_state": AGENT_LOOP_STATES,
-    "agent_loop_attempt": AGENT_LOOP_ATTEMPT_STATUSES,
+    "decision_loop_state": DECISION_LOOP_STATES,
+    "decision_loop_attempt": DECISION_LOOP_ATTEMPT_STATUSES,
     "ops_loop_state": OPS_LOOP_STATES,
     "ops_loop_attempt": OPS_LOOP_ATTEMPT_STATUSES,
     "ops_loop_stop": OPS_LOOP_STOP_REASONS,
@@ -163,7 +163,7 @@ REASON_SETS = {
 
 # 主 trace 中允许出现的顶层事实块（Loop 版本）。
 FACT_BLOCKS = (
-    "understanding", "context", "llm_calls", "agent_loop", "ops_loop",
+    "understanding", "context", "llm_calls", "decision_loop", "ops_loop",
     "retrieval", "route", "answer",
 )
 

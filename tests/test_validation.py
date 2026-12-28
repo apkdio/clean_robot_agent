@@ -19,7 +19,7 @@ class ValidationRegistryTests(unittest.TestCase):
         entries = {item["op"]: item for item in VALIDATORS}
         for op in allowed:
             self.assertIn(op, entries)
-            expected_stage = "find_models" if op == "find_models" else "agent_loop"
+            expected_stage = "find_models" if op == "find_models" else "decision_loop"
             self.assertEqual(entries[op]["stage"], expected_stage)
             self.assertTrue(callable(get_validator(op)))
         self.assertEqual(entries["find_models"]["validator"].__module__,
@@ -59,7 +59,7 @@ class ValidationRegistryTests(unittest.TestCase):
         self.assertTrue(bad.retryable)
 
 
-class AgentLoopValidatorTests(unittest.TestCase):
+class DecisionLoopValidatorTests(unittest.TestCase):
     def setUp(self):
         self.harness = OpValidationHarness()
 

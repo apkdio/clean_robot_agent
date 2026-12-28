@@ -9,7 +9,7 @@ from typing import Any, Callable
 from common.config import get_context_config
 from context.stage_context import StageContext
 from context.turn_context import TurnContext
-from provider.types import LoopContext, LoopSpec
+from provider.types import LoopSpec
 
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 _SENSITIVE_KEY_RE = re.compile(
@@ -21,7 +21,7 @@ _UNTRUSTED_END = "<<<END_UNTRUSTED_EXTERNAL_DATA>>>"
 
 SECTION_ORDER = (
     "system", "state", "history", "query",
-    "stage_input", "tool_results", "budget",
+    "stage_input", "budget",
 )
 
 
@@ -235,19 +235,13 @@ class ContextBuilder:
     def __init__(self, budget: ContextBudget | None = None):
         self.budget = budget or ContextBudget.from_config()
 
-    def build(self, turn: TurnContext, spec: LoopSpec, *,
-              loop: LoopContext | None = None,
+    def build(self, turn_ctx: TurnContext, spec: LoopSpec, *,
               history: list[dict] | None = None,
               history_source: Any = None,
               state_summary: dict | None = None) -> StageContext:
-        loop_ctx = loop or LoopContext(
-            session_id=turn.session_id,
-            turn_index=turn.turn_index,
-            stage=spec.stage,
-        )
         if history is None and history_source is not None:
-            history = self._load_history(history_source, turn, spec)
-        entries = _sanitize_history(history or [], turn.raw_query)
+            history = self._load_history(history_source, turn_ctx, spec)
+        entries = _sanitize_history(history or [], turn_ctx.raw_query)
         selected, truncated = _select_history(
             entries, max_msgs=self.budget.max_history_msgs,
             max_tokens=self.budget.max_history_tokens,
@@ -255,28 +249,26 @@ class ContextBuilder:
         selected = _repair_tool_pairs(selected)
 
         tool_names = [t.name for t in spec.tools]
-        state = state_summary if state_summary is not None else turn.state_summary
+        state = state_summary if state_summary is not None else turn_ctx.state_summary
         system = self._system_contract(spec, state)
 
-        def user_content(turn_ctx: TurnContext, loop_ctx: LoopContext) -> str:
+        def user_content(tc: TurnContext) -> str:
             sections = [
                 "## 当前 query\n" + (
                     "原始 query：%s\neffective_query：%s" % (
-                        turn_ctx.raw_query, turn_ctx.effective_query or turn_ctx.raw_query)
+                        tc.raw_query, tc.effective_query or tc.raw_query)
                 ),
-                "## 阶段输入\n" + self._stage_input(turn_ctx, spec),
+                "## 阶段输入\n" + self._stage_input(tc, spec),
             ]
-            # AgentLoop 每次只发一次单轮请求，没有工具/检索预算，预算块只会造成噪声。
-            if spec.stage != "agent_loop":
-                sections.extend([
-                    "## 工具结果\n" + self._tool_results(
-                        loop_ctx, spec, tool_names),
+            # DecisionLoop 每次只发一次单轮请求，没有工具/检索预算，预算块只会造成噪声。
+            if spec.stage != "decision_loop":
+                sections.append(
                     "## 预算与停止条件\n" + self._budget_text(
-                        loop_ctx, spec, tool_names, turn_ctx),
-                ])
+                        spec, tool_names, tc),
+                )
             return "\n\n".join(sections)
 
-        content = user_content(turn, loop_ctx)
+        content = user_content(turn_ctx)
         messages = [dict(item) for item in selected] + [
             {"role": "user", "content": content},
         ]
@@ -319,19 +311,19 @@ class ContextBuilder:
             sections=list(SECTION_ORDER),
         )
 
-    def _load_history(self, source: Any, turn: TurnContext, spec: LoopSpec) -> list[dict]:
+    def _load_history(self, source: Any, turn_ctx: TurnContext, spec: LoopSpec) -> list[dict]:
         try:
             n = self.budget.max_history_msgs
             if hasattr(source, "get_recent"):
                 try:
-                    return list(source.get_recent(turn.session_id, n=n) or [])
+                    return list(source.get_recent(turn_ctx.session_id, n=n) or [])
                 except TypeError:
-                    return list(source.get_recent(turn.session_id) or [])
+                    return list(source.get_recent(turn_ctx.session_id) or [])
             if callable(source):
                 try:
-                    return list(source(turn.session_id, n) or [])
+                    return list(source(turn_ctx.session_id, n) or [])
                 except TypeError:
-                    return list(source(turn.session_id) or [])
+                    return list(source(turn_ctx.session_id) or [])
         except Exception:  # noqa: BLE001
             return []
         return []
@@ -353,62 +345,43 @@ class ContextBuilder:
         ]
         return "\n\n".join(parts)
 
-    def _stage_input(self, turn: TurnContext, spec: LoopSpec) -> str:
-        if spec.stage in ("", "agent_loop"):
+    def _stage_input(self, turn_ctx: TurnContext, spec: LoopSpec) -> str:
+        if spec.stage in ("", "decision_loop"):
             return "（无额外业务输入）"
         if spec.stage == "ops_loop":
-            ops = turn.ops if isinstance(turn.ops, dict) else {}
+            ops = turn_ctx.ops if isinstance(turn_ctx.ops, dict) else {}
             return _safe_json({
                 "ops_name": ops.get("name"),
-                "effective_query": turn.effective_query or turn.raw_query,
+                "effective_query": turn_ctx.effective_query or turn_ctx.raw_query,
             })
         if spec.stage == "retrieval":
-            ops = turn.ops if isinstance(turn.ops, dict) else {}
+            ops = turn_ctx.ops if isinstance(turn_ctx.ops, dict) else {}
             args = ops.get("args") if isinstance(ops.get("args"), dict) else {}
             data = {
                 "ops_name": ops.get("name"),
                 "ops_args": args,
                 "domain": args.get("domain"),
-                "query_hint": turn.effective_query or turn.raw_query,
+                "query_hint": turn_ctx.effective_query or turn_ctx.raw_query,
             }
             return _safe_json(data)
         if spec.stage == "generation":
             evidence = [_evidence_brief(item, self.budget.max_tool_chars)
-                        for item in (turn.evidence or [])[:8]]
+                        for item in (turn_ctx.evidence or [])[:8]]
             data = {
-                "evidence_status": turn.retrieval_result.get("evidence_status"),
-                "citations": list(turn.citations or []),
+                "evidence_status": turn_ctx.retrieval_result.get("evidence_status"),
+                "citations": list(turn_ctx.citations or []),
                 "evidence": evidence,
             }
             return (_UNTRUSTED_BEGIN + "\n" + _safe_json(data) + "\n" + _UNTRUSTED_END)
-        return _safe_json(turn.stage_facts)
+        return _safe_json(turn_ctx.stage_facts)
 
-    def _tool_results(self, loop: LoopContext, spec: LoopSpec,
-                      tool_names: list[str]) -> str:
-        if not tool_names or not loop.evidence:
-            return "（无）"
-        allowed = set(tool_names)
-        rows = []
-        for item in loop.evidence[:8]:
-            if not isinstance(item, dict):
-                continue
-            tool = item.get("tool")
-            if tool and tool not in allowed:
-                continue
-            brief = _evidence_brief(item, self.budget.max_tool_chars)
-            if brief.get("text"):
-                rows.append(brief)
-        if not rows:
-            return "（无）"
-        return (_UNTRUSTED_BEGIN + "\n" + _safe_json(rows) + "\n" + _UNTRUSTED_END)
-
-    def _budget_text(self, loop: LoopContext, spec: LoopSpec,
+    def _budget_text(self, spec: LoopSpec,
                      tool_names: list[str],
-                     turn: TurnContext | None = None) -> str:
+                     turn_ctx: TurnContext | None = None) -> str:
         max_turns = spec.max_turns if spec.max_turns is not None else 1
         timeout = spec.timeout_ms if spec.timeout_ms is not None else "配置默认"
         if spec.stage == "ops_loop":
-            ops = turn.ops if turn is not None and isinstance(turn.ops, dict) else {}
+            ops = turn_ctx.ops if turn_ctx is not None and isinstance(turn_ctx.ops, dict) else {}
             op_name = str(ops.get("name") or "").strip() or "未选择"
             return "\n".join([
                 "最大轮数：%s（每轮为一次模型输出，含工具调用与最终 answer）；"
@@ -424,12 +397,8 @@ class ContextBuilder:
                 "超时：%sms" % timeout,
                 "必须按 system 中的 schema 返回 JSON。",
             ])
-        max_search = (spec.max_search_turns if spec.max_search_turns is not None
-                      else 0)
-        remaining = max(0, max_search - int(loop.search_turns or 0))
         return "\n".join([
             "最大轮数：%s" % max_turns,
-            "剩余检索次数：%s/%s" % (remaining, max_search),
             "超时：%sms" % timeout,
             "可用工具：%s" % (", ".join(tool_names) or "无"),
             "必须按 system 中的 schema 返回 JSON。",

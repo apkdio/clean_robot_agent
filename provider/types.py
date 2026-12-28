@@ -263,24 +263,10 @@ class LLMResponse:
 
 
 @dataclass
-class StreamChunk:
-    text: str = ""
-    finish_reason: str | None = None
-    usage: dict = field(default_factory=dict)
-    model: str = ""
-
-
-@dataclass
 class LoopOutcome:
     ok: bool = True
-    decision: dict | None = None
-    validation: dict = field(default_factory=lambda: {
-        "ok": True, "state": None, "errors": [],
-    })
     text: str = ""
     stop_reason: str | None = None
-    steps: list[LoopStep] = field(default_factory=list)
-    evidence: list = field(default_factory=list)
     model: str = ""
     provider: str = "loop"
     ms: int = 0
@@ -293,12 +279,8 @@ class LoopOutcome:
     def to_dict(self) -> dict:
         return {
             "ok": self.ok,
-            "decision": self.decision,
-            "validation": self.validation,
             "text": self.text,
             "stop_reason": self.stop_reason,
-            "steps": [s.to_dict() if hasattr(s, "to_dict") else s for s in self.steps],
-            "evidence": self.evidence,
             "model": self.model,
             "provider": self.provider,
             "ms": self.ms,

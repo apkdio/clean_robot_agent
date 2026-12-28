@@ -119,7 +119,7 @@ class PromptTemplateTests(unittest.TestCase):
         self.assertEqual(rendered, "tool=无; skill=无; count=3")
 
     def test_main_and_ops_templates_render_without_dollar_leftovers(self):
-        from stages.agent_loop import _default_system_prompt
+        from stages.decision_loop import _default_system_prompt
         from stages.ops_loop import build_ops_loop_system_prompt
         main = _default_system_prompt(("knowledge_search", "find_models", "service_point"))
         self.assertIn("- knowledge_search：", main)

@@ -12,7 +12,7 @@ clean_robot_agentloop/
 ├── common/          # 配置、日志、词表、embedding、prompt 读取
 ├── provider/        # LoopProvider、LoopSpec、OpenRouter 传输层、mock LLM 会话
 ├── context/         # 上下文管理与会话落盘（context/store.py）
-├── stages/          # AgentLoop / OpsLoop / Generation Stage，以及 guards/runner/contracts
+├── stages/          # DecisionLoop / OpsLoop / Generation Stage，以及 guards/runner/contracts
 ├── validation/      # 各 Stage 注册的 op 参数校验器与 OpValidationHarness
 ├── ops/             # Ops 执行器契约、注册表与业务 executor 模块
 ├── service/         # 业务服务目录：各服务维护自己的 schema / prompt / executor（find_models、knowledge_search、service_point），OpsLoop 按选中工具懒加载
@@ -20,7 +20,7 @@ clean_robot_agentloop/
 ├── trace/           # Trace v5 读写、events/chunks 旁路、report
 ├── webapp/          # 独立 Flask/SSE 服务（chat stream/stop、sessions、config、health）
 ├── workflow.py      # 单轮 workflow 入口：trace 开闭 + StageRunner 编排
-├── evals/           # 评测体系：契约/编排、检索、context（AgentLoop 状态机+目标工具）、参数提取四条轨
+├── evals/           # 评测体系：契约/编排、检索、context（DecisionLoop 状态机+目标工具）、参数提取四条轨
 └── tests/           # 单元测试
 ```
 
@@ -99,15 +99,15 @@ Copy-Item config\rag_template.yaml config\rag.yaml
 Copy-Item config\chroma_template.yaml config\chroma.yaml
 ```
 
-`common/config.py` 按文件 `(mtime_ns, size)` 缓存 YAML 并返回副本，解析失败会记录 error 日志；修改文件后自动失效，也可调用 `reset_config_cache()`。`agent_template.yaml` 中 `loop.agent_max_attempts` / `loop.ops_max_turns` 分别控制主 AgentLoop 修复次数与 OpsLoop 模型输出轮数；`AGENTLOOP_PROVIDER_MAX_RETRIES` / `AGENTLOOP_PROVIDER_RETRY_DELAY` 控制 Provider 对 time/network/429 的退避重试（默认 2 次、1s 基数）。
+`common/config.py` 按文件 `(mtime_ns, size)` 缓存 YAML 并返回副本，解析失败会记录 error 日志；修改文件后自动失效，也可调用 `reset_config_cache()`。`agent_template.yaml` 中 `loop.decision_max_attempts` / `loop.ops_max_turns` 分别控制主 DecisionLoop 修复次数与 OpsLoop 模型输出轮数；`AGENTLOOP_PROVIDER_MAX_RETRIES` / `AGENTLOOP_PROVIDER_RETRY_DELAY` 控制 Provider 对 time/network/429 的退避重试（默认 2 次、1s 基数）。
 
 ## 运行 workflow
 
-当前 MVP 的 Stage 链：`inject_guard` → `record_user` → `agent_loop` → `ops_loop` → `generation`。
+当前 MVP 的 Stage 链：`inject_guard` → `record_user` → `decision_loop` → `ops_loop` → `generation`。
 主决策 prompt 在 `prompts/main_decision.md`，动态内容用 `$tool_menu`、`$reason_enums` 占位，由 `common/prompts.py` 的 `string.Template` 风格渲染（`$var`/`${var}`，缺参/多余参数报错，空值显式渲染为 `无`）；完整 MainDecision schema 由 `context/decision.py::build_main_decision_schema` 按配置生成（`ops` 只含 `name` 闭集）；Ops Loop 模板在 `prompts/ops_loop.md`，内嵌 `$tool_skill`；各 service 不再手写 `prompt.md`，而是继承 `service/tool_template.py::ToolTemplate`，由 DTO 声明动态生成 Tool prompt；`service/__init__.py` 的 `SERVICE_MANIFEST` 为每个服务绑定 `ToolTemplate`、executor 与 validator，`bootstrap_services(allowed_ops)` 显式注册 executor 并校验 `decision.allowed_ops == manifest`（不一致直接 fail-fast）；
-主 AgentLoop Stage 只做理解、场景判断和工具选择：由代码完成 JSON/schema 校验、互斥状态机校验（场景 + 工具）和最多 3 次尝试（1 次正常 + 2 次修复），不提取/校验 `args`，也不加载各服务参数 prompt；校验失败时只把 `assistant(上次原文) + user(校验反馈)` 放进 Stage 内存工作消息重试，不写入会话历史。
-`domain=robot` 的 `knowledge_search` / `execute_ops` 都会 Handoff 给 `ops_loop`。AgentLoop 只把选中的工具名写入 `ctx.ops={"name": ...}`，并在 `route.ops` 记录选择来源与 `agent_loop` 校验结果。
-`OpsLoopStage` 按 `ctx.ops.name` 懒加载 `service/<service>/` 的 prompt / args schema，并与 `AgentLoopStage` 共用 `stages/loop_base.py` 的 `TC -> SC -> LC` 三段式骨架（`stage_context` 托管 Stage 周期、`open_loop` 托管 `LoopContext`，仅成功收敛时结算回 `TurnContext`）；模型返回 `{"answer": str|null, "args": object|null}`：
+主 DecisionLoop Stage 只做理解、场景判断和工具选择：由代码完成 JSON/schema 校验、互斥状态机校验（场景 + 工具）和最多 3 次尝试（1 次正常 + 2 次修复），不提取/校验 `args`，也不加载各服务参数 prompt；校验失败时只把 `assistant(上次原文) + user(校验反馈)` 放进 Stage 内存工作消息重试，不写入会话历史。
+`domain=robot` 的 `knowledge_search` / `execute_ops` 都会 Handoff 给 `ops_loop`。DecisionLoop 只把选中的工具名写入 `ctx.ops={"name": ...}`，并在 `route.ops` 记录选择来源与 `decision_loop` 校验结果。
+`OpsLoopStage` 按 `ctx.ops.name` 懒加载 `service/<service>/` 的 prompt / args schema，并与 `DecisionLoopStage` 各自独立运行 `TC -> SC -> LC` 三段式流程（通过 `stage_context`、`open_loop` 与 `stages/loop_helpers.py` 组合复用，仅成功收敛时结算回 `TurnContext`）；模型返回 `{"answer": str|null, "args": object|null}`：
 - `args` 为对象且 `answer` 为空时，由 `LC` 开启 `ops.exec`（`kind="action"`）父 span 并以只读 `TurnContext` 视图调用对应 executor；executor 内部可记录受控子步骤 `node`（如 `retrieval.search`、`ops.step`），自动挂到 `ops.exec` 下；未触达执行器（`missing_ops`、`op_not_recognized`、末轮跳过、中止）记 `ops.exec [skipped]`，以明确区分「不可达」与「执行器内部报错」；
 - 可重试 `OpError` 会把错误作为 observation 回填进 `LC` 内存消息，让模型在预算内修正 args 后重试；`OpReply(need_llm=True)` 的文本作为 observation 回填由模型组织最终 answer，`OpReply(need_llm=False)`（`service_point` 命中、`find_models` 非零匹配）则记 `attempt_log` 状态 `direct_reply` 并跳过下一轮 LLM 直接走 `structured` 输出；
 - `max_turns` 计模型输出总轮数：最后一轮仍输出 `args` 时，依据 `ServiceManifest.supports_direct_reply` 决定——不支持直出的服务（`knowledge_search`）跳过执行并记 `last_turn_args` 拒答，支持直出的服务（`service_point`、`find_models`）允许末轮执行一次，若返回 `need_llm=False` 则直接直出成功，否则因无余量交回模型而按 `max_attempts` 拒答；
@@ -115,10 +115,10 @@ Copy-Item config\chroma_template.yaml config\chroma.yaml
 - `GenerationStage` 不调用 LLM，只应用 `reply_policy` prefix 后按块节流 yield（`Finish(stream=...)`；默认 `chunk_size=4`、`chunk_delay_ms=25`，可通过构造参数调整或设 `chunk_delay_ms=0` 关闭），由 `Workflow.iter_run` 逐块输出、全部消费后落 assistant 会话。trace 记录 `route.ops`（op/args/outcome/next/executor facts）、`ops_loop` 事实块（attempt_log/stop_reason/state/refuse_reason）、`ops_loop.decision` 节点、`route.generation`（source/chars/chunks/prefix_kind）、`generate` 节点和 `stage.generate` span（含 `stream_completed`）。
 OpsLoop 的工具结果会包在 `<<<UNTRUSTED_EXTERNAL_DATA>>>` / `<<<END_UNTRUSTED_EXTERNAL_DATA>>>` 中，按 `max_observation_chars`（默认 4000，可由 provider 配置或 `OpsLoopStage` 参数覆盖）做结构化截断：JSON observation 优先删减 `usable` 并收缩长字符串，保持合法 JSON 并标记 `observation_truncated`；`OpError.details` 只回填白名单字段。
 `ContextBuilder` 历史截断后会修复 assistant `tool_calls` 与 `tool` 消息配对，丢弃孤立 tool；OpsLoop 初始预算块不再写静态当前轮次，动态进度由每条新消息末尾的 `[轮次进度]` 提供；超预算时依次裁剪历史、最后 user 内容和 system 并标记 `truncated`。
-主 AgentLoop 与 OpsLoop 的 provider 故障 / 尝试耗尽 / 非法输出统一返回固定拒答 `REFUSE_REPLY`，不接旧危险词算法兜底；trace 分别写 `agent_loop` / `ops_loop` 的 `refuse_reason`、`route.fallback{kind,reason,stop_reason,attempts}`，通过 `set_outcome("refuse", tag="fallback_refuse")` 落 `branch=refuse`，并在报告里打印 `refuse: reason=...` / `ops_refuse: reason=...`。
+主 DecisionLoop 与 OpsLoop 的 provider 故障 / 尝试耗尽 / 非法输出统一返回固定拒答 `REFUSE_REPLY`，不接旧危险词算法兜底；trace 分别写 `decision_loop` / `ops_loop` 的 `refuse_reason`、`route.fallback{kind,reason,stop_reason,attempts}`，通过 `set_outcome("refuse", tag="fallback_refuse")` 落 `branch=refuse`，并在报告里打印 `refuse: reason=...` / `ops_refuse: reason=...`。
 用户停止通过 `TurnContext.stop_check` 贯通 `chat_service -> workflow.iter_run -> StageRunner/TurnContext -> Stage -> LoopProvider`：在 attempt 前、provider 调用后、executor 前后和 Generation 分块间隔检查；命中后以 `TurnStopped` 退出，不落拒答/assistant，Workflow 收尾写 `aborted=true`，`chat_service` 回滚并输出 `[STOPPED]`。
 
-原始 LLM 请求/响应单独落盘到 `data/logs/llm_raw.jsonl`（JSONL，可在 `config/agent.yaml -> llm_raw_log` 配置，或用 `AGENTLOOP_LLM_RAW_LOG` 覆盖路径）：每次调用记录 `stage/session_id/turn_index/model/request.messages/request.params/response.text/response.reasoning/response.finish_reason/response.usage/error/ms`，且 `request.messages` 中每条消息在 `role` 后附带 `loop_stage`（`agent_loop` / `ops_loop`）便于区分阶段；不记录 API Key，mock transport 默认不写。
+原始 LLM 请求/响应单独落盘到 `data/logs/llm_raw.jsonl`（JSONL，可在 `config/agent.yaml -> llm_raw_log` 配置，或用 `AGENTLOOP_LLM_RAW_LOG` 覆盖路径）：每次调用记录 `stage/session_id/turn_index/model/request.messages/request.params/response.text/response.reasoning/response.finish_reason/response.usage/error/ms`，且 `request.messages` 中每条消息在 `role` 后附带 `loop_stage`（`decision_loop` / `ops_loop`）便于区分阶段；不记录 API Key，mock transport 默认不写。
 JSON 解析使用增强版 `parse_json_object`：支持纯 JSON、Markdown 代码块、前后解释文本、多个对象以及对象尾逗号；同时将默认 `max_tokens` 提升到 2048，避免 reasoning 模型把输出预算耗在 reasoning_tokens 上导致 content 为空。
 
 Trace 闭集已按 Loop 版本收敛（见 `trace/schema.py`）：

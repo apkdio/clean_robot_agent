@@ -141,20 +141,17 @@ class SingleCallProvider:
         self.config = getattr(inner, "config", None)
         self.provider_name = getattr(inner, "provider_name", "loop")
 
-    def run(self, spec, messages=None, *, loop_context=None, stop_check=None,
-            on_chunk=None):
+    def run(self, spec, messages=None, *, loop_context=None, stop_check=None):
         if self.calls >= 1:
             from provider.types import LoopOutcome
 
             return LoopOutcome(
                 ok=False, error="eval_single_call_limit",
                 stop_reason="invalid_state", degraded=True,
-                validation={"ok": False, "state": "invalid",
-                            "errors": ["eval_single_call_limit"]},
             )
         self.calls += 1
         return self.inner.run(spec, messages, loop_context=loop_context,
-                              stop_check=stop_check, on_chunk=on_chunk)
+                              stop_check=stop_check)
 
 
 def real_eval_overrides(track: str, planned_requests: int,
@@ -210,11 +207,11 @@ def classify_agent_failure(record: dict, problems: list[str], *,
         return "exception"
     if aborted:
         return "exception"
-    agent = record.get("agent_loop") or {}
-    refuse = agent.get("refuse_reason")
+    decision = record.get("decision_loop") or {}
+    refuse = decision.get("refuse_reason")
     if refuse in INFRA_REFUSE_CODES:
         return "infra_error"
-    if agent.get("state") == "invalid":
+    if decision.get("state") == "invalid":
         return "model_fail"       # invalid_json/schema/state/max_attempts：模型输出没接住
     if problems:
         return "semantic_fail"    # 状态机合法但状态/工具与期望不符（含分支选错）

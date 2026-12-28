@@ -222,7 +222,7 @@ class ChatServiceTests(unittest.TestCase):
         latest = read.latest_turn(self.sid)
         self.assertTrue(latest["aborted"])
         row = read.read_turn(self.sid, latest["date"], latest["turn_index"])
-        self.assertEqual(row["agent_loop"]["stop_reason"], "aborted")
+        self.assertEqual(row["decision_loop"]["stop_reason"], "aborted")
         self.assertFalse(cs.is_stopped(self.sid))
 
 

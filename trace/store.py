@@ -12,8 +12,8 @@ from common.logging import get_logger
 from trace import facts as fact_utils
 from trace import paths, sidecar
 from trace.schema import (
-    AGENT_LOOP_ATTEMPT_STATUSES,
-    AGENT_LOOP_STATES,
+    DECISION_LOOP_ATTEMPT_STATUSES,
+    DECISION_LOOP_STATES,
     BEHAVIOR_TAGS,
     BRANCHES,
     OPS_LOOP_ATTEMPT_STATUSES,
@@ -96,7 +96,7 @@ def begin_turn(session_id: str, query: str, retry: bool | None = None,
         "understanding": {},
         "context": [],
         "llm_calls": [],
-        "agent_loop": {},
+        "decision_loop": {},
         "ops_loop": {},
         "span_seq": 0,
         "span_stack": [],
@@ -292,26 +292,26 @@ def llm_call(record: dict) -> None:
                "max_turns", "max_search_turns", "search_turns", "tools",
                "stream", "degraded", "error", "usage")
     clean = {k: fact_utils.trim(v) for k, v in (record or {}).items() if k in allowed}
-    # 同一轮里各 Stage 的调用统一按顺序编号，避免 agent_loop / ops_loop 都出现 call=1。
+    # 同一轮里各 Stage 的调用统一按顺序编号，避免 decision_loop / ops_loop 都出现 call=1。
     clean["call"] = len(turn["llm_calls"]) + 1
     turn["llm_calls"].append(clean)
     sidecar.event("llm_call", **{k: v for k, v in clean.items() if k != "usage"})
 
 
-def agent_loop(data: dict) -> None:
+def decision_loop(data: dict) -> None:
     turn = _require_turn()
     if not turn:
         return
     payload = dict(data or {})
     state = payload.get("state")
-    if state is not None and state not in AGENT_LOOP_STATES:
-        raise ValueError("未登记的 agent_loop.state：%s" % state)
+    if state is not None and state not in DECISION_LOOP_STATES:
+        raise ValueError("未登记的 decision_loop.state：%s" % state)
     for item in payload.get("attempt_log") or []:
         status = item.get("status") if isinstance(item, dict) else None
-        if status is not None and status not in AGENT_LOOP_ATTEMPT_STATUSES:
-            raise ValueError("未登记的 agent_loop attempt.status：%s" % status)
-    turn["agent_loop"] = fact_utils.trim(payload)
-    sidecar.event("agent_loop", **fact_utils.to_facts(payload))
+        if status is not None and status not in DECISION_LOOP_ATTEMPT_STATUSES:
+            raise ValueError("未登记的 decision_loop attempt.status：%s" % status)
+    turn["decision_loop"] = fact_utils.trim(payload)
+    sidecar.event("decision_loop", **fact_utils.to_facts(payload))
 
 
 def ops_loop(data: dict) -> None:

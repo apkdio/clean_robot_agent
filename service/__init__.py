@@ -8,7 +8,7 @@ from .find_models.executor import execute_find_models
 from .find_models.validator import validate_find_models
 from .knowledge_search.executor import execute_knowledge_search
 from .service_point.executor import execute_service_point
-from validation.agent_loop import pass_validator, validate_knowledge_search
+from validation.decision_loop import pass_validator, validate_knowledge_search
 
 SERVICE_MANIFEST: dict[str, ServiceManifest] = {
     "find_models": ServiceManifest(

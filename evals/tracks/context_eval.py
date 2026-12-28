@@ -1,12 +1,12 @@
-"""轨道 2：context 轨（真实模型，只跑 AgentLoop 主决策）。
+"""轨道 2：context 轨（真实模型，只跑 DecisionLoop 主决策）。
 
-判定 AgentLoop 的最终输出：
+判定 DecisionLoop 的最终输出：
   - 是否通过状态机（DecisionValidator 输出合法 state，非 invalid）；
   - 是否命中目标状态（safety_stop / chitchat / refuse / knowledge_search / execute_ops）；
   - 是否命中目标工具（ops.name：knowledge_search / find_models / service_point / null）。
 
 多轮上下文使用静态 history 夹具（不回放前缀）；每条用例一个 SingleCallProvider，
-AgentLoopStage max_attempts=1 —— 一条用例严格 1 次真实请求。
+DecisionLoopStage max_attempts=1 —— 一条用例严格 1 次真实请求。
 
 数据集：data/eval/context/golden.jsonl
 基线：  data/eval/context/baseline.json（--save-baseline 要求工作区干净 / --compare）
@@ -45,10 +45,10 @@ def _expected_ops(expect: dict) -> list | None:
 
 
 def _actual_of(record: dict) -> dict:
-    agent = record.get("agent_loop") or {}
+    decision = record.get("decision_loop") or {}
     understanding = record.get("understanding") or {}
     route_ops = (record.get("route") or {}).get("ops") or {}
-    state = agent.get("state") if agent else None
+    state = decision.get("state") if decision else None
     op = route_ops.get("op") or understanding.get("ops") or None
     return {
         "state": state,
@@ -57,9 +57,9 @@ def _actual_of(record: dict) -> dict:
         "op": op,
         "domain": understanding.get("domain"),
         "safety": understanding.get("safety"),
-        "attempts": len(agent.get("attempt_log") or []),
-        "refuse_reason": (agent.get("refuse_reason")
-                          if agent.get("refuse_reason") else None),
+        "attempts": len(decision.get("attempt_log") or []),
+        "refuse_reason": (decision.get("refuse_reason")
+                          if decision.get("refuse_reason") else None),
     }
 
 
@@ -96,7 +96,7 @@ def _expect_ref(expect: dict) -> str:
 
 def _run_row(row: dict, provider) -> tuple[list[str], dict, dict]:
     from context.turn_context import TurnContext
-    from stages.agent_loop import AgentLoopStage
+    from stages.decision_loop import DecisionLoopStage
     from trace import store as trace_store
 
     sid = "evals-ctx-" + str(row["id"]).lower()
@@ -107,8 +107,8 @@ def _run_row(row: dict, provider) -> tuple[list[str], dict, dict]:
     record: dict = {}
     problems: list[str] = []
     try:
-        stage = AgentLoopStage(provider=wrapped, history_source=sink,
-                               max_attempts=1)
+        stage = DecisionLoopStage(provider=wrapped, history_source=sink,
+                                  max_attempts=1)
         trace_store.begin_turn(sid, row.get("query") or "")
         aborted = True
         try:
@@ -238,7 +238,7 @@ def run():
     H.ensure_isolation()
     print()
     print("=" * 72)
-    print("轨道 2：context 轨（真实模型 · AgentLoop 状态机 + 目标工具）")
+    print("轨道 2：context 轨（真实模型 · DecisionLoop 状态机 + 目标工具）")
     print("=" * 72)
     if R.skip_if_unavailable("context 轨"):
         return H.stats()
@@ -279,7 +279,7 @@ def run():
         print(f"  [随机] ⚠ {warn}")
 
     overrides = R.real_eval_overrides(
-        "context", planned, budget, agent_max_attempts=1,
+        "context", planned, budget, decision_max_attempts=1,
         max_calls_per_case=1, history_mode="static_fixture", repeat=repeat)
     env = V.collect_env(("context",), eval_overrides=overrides)
     V.print_env(env)
@@ -326,7 +326,7 @@ def run():
     counts = _counts(results)
     print()
     print("=" * 72)
-    print("context 轨汇总（AgentLoop 输出）")
+    print("context 轨汇总（DecisionLoop 输出）")
     print("=" * 72)
     print(f"  用例 {counts['cases']} 条 · 真实请求 {requests_used} 次"
           f"（预算剩余 {budget.remaining}/{budget.cap}）")

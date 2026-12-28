@@ -381,7 +381,7 @@ class FindModelsOpsLoopTests(unittest.TestCase):
 
         row = self._latest("fm-wf")
         nodes = {n["node"]: n["status"] for n in row["path"]}
-        self.assertEqual(nodes["stage.agent_loop"], "ok")
+        self.assertEqual(nodes["stage.decision_loop"], "ok")
         self.assertEqual(nodes["stage.ops_loop"], "ok")
         self.assertEqual(nodes["stage.generate"], "hit")
         self.assertEqual(row["route"]["ops"]["op"], "find_models")

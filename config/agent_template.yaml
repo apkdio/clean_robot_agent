@@ -14,7 +14,7 @@ loop:
   max_tool_calls: 5
   invalid_retries: 1
   max_observation_chars: 4000
-  agent_max_attempts: 3
+  decision_max_attempts: 3
   ops_max_turns: 3
 
 trace:

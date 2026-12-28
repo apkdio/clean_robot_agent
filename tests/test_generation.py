@@ -127,7 +127,7 @@ class GenerationStageTests(unittest.TestCase):
         latest = read.latest_turn(sid)
         row = read.read_turn(sid, latest["date"], latest["turn_index"])
         nodes = {n["node"]: n for n in row["path"]}
-        self.assertEqual(nodes["stage.agent_loop"]["status"], "ok")
+        self.assertEqual(nodes["stage.decision_loop"]["status"], "ok")
         self.assertEqual(nodes["stage.ops_loop"]["status"], "ok")
         self.assertEqual(nodes["stage.generate"]["status"], "hit")
         self.assertTrue(nodes["stage.generate"]["out"]["stream_completed"])

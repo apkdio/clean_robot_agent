@@ -66,7 +66,7 @@ class StageRunnerTests(unittest.TestCase):
             StageSpec("a", "stage.inject_guard", a),
             StageSpec("b", "stage.record_user", b),
             StageSpec("skipped", "stage.ops_loop", skipped),
-            StageSpec("c", "stage.agent_loop", c),
+            StageSpec("c", "stage.decision_loop", c),
         ])
         text = runner.run(TurnContext.from_query(self.sid, "q"))
         self.assertEqual(order, ["a", "b", "c"])
@@ -79,7 +79,7 @@ class StageRunnerTests(unittest.TestCase):
         self.assertEqual(by_id["stage.record_user"]["status"], "ok")
         self.assertEqual(by_id["stage.ops_loop"]["status"], "skipped")
         self.assertEqual(by_id["stage.ops_loop"]["by"], "jump:b")
-        self.assertEqual(by_id["stage.agent_loop"]["status"], "hit")
+        self.assertEqual(by_id["stage.decision_loop"]["status"], "hit")
 
     def test_stream_prefix_and_completion(self):
         def stream():

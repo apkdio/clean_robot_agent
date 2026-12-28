@@ -45,11 +45,11 @@ class WorkflowTests(unittest.TestCase):
     def test_default_stages_chain(self):
         stages = default_stages()
         self.assertEqual([s.id for s in stages],
-                         ["inject_guard", "record_user", "agent_loop",
+                         ["inject_guard", "record_user", "decision_loop",
                           "ops_loop", "generation"])
         self.assertEqual([s.node for s in stages],
                          ["stage.inject_guard", "stage.record_user",
-                          "stage.agent_loop", "stage.ops_loop",
+                          "stage.decision_loop", "stage.ops_loop",
                           "stage.generate"])
 
     def test_default_turn_persists_user_and_assistant(self):
@@ -65,11 +65,11 @@ class WorkflowTests(unittest.TestCase):
         nodes = {n["node"]: n["status"] for n in row["path"]}
         self.assertEqual(nodes["stage.inject_guard"], "skipped")
         self.assertEqual(nodes["stage.record_user"], "ok")
-        self.assertEqual(nodes["stage.agent_loop"], "ok")
+        self.assertEqual(nodes["stage.decision_loop"], "ok")
         self.assertEqual(nodes["stage.ops_loop"], "skipped")
         self.assertEqual(nodes["stage.generate"], "hit")
         self.assertEqual(row["branch"], "chitchat")
-        self.assertEqual(row["agent_loop"]["attempts"], 1)
+        self.assertEqual(row["decision_loop"]["attempts"], 1)
         self.assertEqual(trace_store.events_of("wf-roles"), [])
 
     def test_inject_blocked_turn_writes_trace_and_session(self):

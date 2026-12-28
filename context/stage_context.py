@@ -19,7 +19,7 @@ class StageContext:
     budgets: dict = field(default_factory=dict)
     summary: dict = field(default_factory=dict)
     sections: list[str] = field(default_factory=list)
-    turn: Any = field(default=None, repr=False, compare=False)
+    turn_ctx: Any = field(default=None, repr=False, compare=False)
     spec: Any = field(default=None, repr=False, compare=False)
     loop_result: LoopResult | None = field(default=None, repr=False, compare=False)
 
@@ -37,16 +37,16 @@ class StageContext:
             raise ValueError("StageContext.provider_spec 缺少 LoopSpec")
         return dataclasses.replace(target, system=self.system)
 
-    def prepare_prompt(self, builder: Any, turn: Any, spec: Any, *,
+    def prepare_prompt(self, builder: Any, turn_ctx: Any, spec: Any, *,
                        history: list[dict] | None = None,
                        history_source: Any = None,
                        state_summary: dict | None = None) -> "StageContext":
         """用 ContextBuilder 构造本 Stage 的系统契约、初始消息与裁剪摘要。"""
         built = builder.build(
-            turn, spec, history=history, history_source=history_source,
+            turn_ctx, spec, history=history, history_source=history_source,
             state_summary=state_summary,
         )
-        self.turn = turn
+        self.turn_ctx = turn_ctx
         self.spec = spec
         self.system = built.system
         self.messages = list(built.messages)
@@ -61,14 +61,14 @@ class StageContext:
     def open_loop(self, *, budgets: dict | None = None,
                   max_observation_chars: int | None = None) -> Iterator[LoopContext]:
         """开启 Stage 内的 LoopContext，并在退出时保留结果快照与清空运行态。"""
-        if self.turn is None:
+        if self.turn_ctx is None:
             raise ValueError("StageContext.open_loop 需要绑定 TurnContext")
         from context.lifecycle import stage_loop_context
 
         merged_budgets = dict(self.budgets)
         if budgets:
             merged_budgets.update(budgets)
-        with stage_loop_context(self.turn, stage=self.stage,
+        with stage_loop_context(self.turn_ctx, stage=self.stage,
                                 budgets=merged_budgets) as loop:
             if self.messages:
                 loop.messages = list(self.messages)

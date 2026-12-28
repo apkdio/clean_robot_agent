@@ -5,7 +5,7 @@
 |---|---|---|---|---:|
 | 0 契约/编排轨 | `tracks/contract.py` + `tracks/decision_eval.py` | trace 闭集、决策校验器、Stage 链、MainDecision 校验-修复、OpsLoop 参数纠错/直出/末轮拒答/兜底拒答 | 纯规则 + 脚本化 LLM（MockLLMClient）+ 真实 Stage/executor | 0 |
 | 1 检索轨 | `tracks/retrieval_eval.py` | `search_knowledge` 的 hit@1/3/5、MRR、领域外无召回 | 本地 embedding(bge-m3) + reranker(bge-reranker-v2-m3) | 0 |
-| 2 context 轨 | `tracks/context_eval.py` | AgentLoop 主决策最终输出：是否通过状态机、是否命中目标状态与目标工具 | OpenRouter NVIDIA 模型，只跑 `AgentLoopStage` | 1 次/条 |
+| 2 context 轨 | `tracks/context_eval.py` | DecisionLoop 主决策最终输出：是否通过状态机、是否命中目标状态与目标工具 | OpenRouter NVIDIA 模型，只跑 `DecisionLoopStage` | 1 次/条 |
 | 3 参数提取轨 | `tracks/params_eval.py` | 目标工具已定时，OpsLoop 的 `args` 抽取、执行效果、缺参追问 | OpenRouter NVIDIA 模型，只跑 `OpsLoopStage` | 1 次/条 |
 
 ## 目录
@@ -62,7 +62,7 @@ data/eval/                 # 评测数据与运行产物（本地，已 gitignor
   1. `temperature` 应为 0（配置非 0 时轨道打印 `[随机] ⚠` 警告）；`max_tokens/timeout` 固定；静态 history 夹具不回放前缀；每条严格 1 次请求。
   2. 超时/429/网络类 `infra_error` 不自动重试（避免吃预算），计入 `infra_errors`、不进必过分母、基线对比单列 `基础设施波动` 桶，不判回归。
   3. 可选 `--repeat N`（1–5，N>1 消耗 N 倍预算、不能存基线）：同一用例重复 N 次观察稳定性；任一次语义失败该条即失败，多次结果不一致标 `unstable` 并在汇总单列。
-  4. 离线契约/编排轨用 `DEC-021/022` 脚本化 `{"$error":"provider_timeout"}` 覆盖 AgentLoop / OpsLoop 的模型传输失败路径，不花真实请求。
+  4. 离线契约/编排轨用 `DEC-021/022` 脚本化 `{"$error":"provider_timeout"}` 覆盖 DecisionLoop / OpsLoop 的模型传输失败路径，不花真实请求。
   5. 模型/URL/温度/提示词/配置/知识库/评测集全部进基线 env，换模型或改配置时 `--compare` 显式提示。
 
 ## 版本快照（写进每条轨的环境与基线）
@@ -72,9 +72,9 @@ data/eval/                 # 评测数据与运行产物（本地，已 gitignor
 | 字段 | 内容 |
 |---|---|
 | `code` | 短 commit、分支、`clean`（工作区是否干净）、未提交/未跟踪文件清单、dirty diff 短指纹 |
-| `model` | `provider / base_url(url) / model / api_key_env`（只记变量名不记密钥）、`temperature / max_tokens / timeout_ms / max_turns / max_search_turns / max_tool_calls / invalid_retries / max_observation_chars / agent_max_attempts / ops_max_turns` |
+| `model` | `provider / base_url(url) / model / api_key_env`（只记变量名不记密钥）、`temperature / max_tokens / timeout_ms / max_turns / max_search_turns / max_tool_calls / invalid_retries / max_observation_chars / decision_max_attempts / ops_max_turns` |
 | `config` | `config/{agent,rag,chroma}.yaml` 逐文件 sha 与组合指纹 + `effective`（loop/context/decision/rag/rerank/chroma 生效值） |
-| `prompts` | `prompts/*` 逐文件 sha 与 `raw_fingerprint`；影响系统提示词的契约文件（`common/word_dict.py`、`context/decision.py`、`trace/schema.py`、`service/*/tool.py`、`service/*/schema.py` 等）与 `contract_fingerprint`；**实际渲染结果** `rendered.agent_loop` 与 `rendered.ops_loop[op]`（sha256/chars/max_turns）；三项合成 `fingerprint` |
+| `prompts` | `prompts/*` 逐文件 sha 与 `raw_fingerprint`；影响系统提示词的契约文件（`common/word_dict.py`、`context/decision.py`、`trace/schema.py`、`service/*/tool.py`、`service/*/schema.py` 等）与 `contract_fingerprint`；**实际渲染结果** `rendered.decision_loop` 与 `rendered.ops_loop[op]`（sha256/chars/max_turns）；三项合成 `fingerprint` |
 | `kb` | 知识库目录逐文件 sha256 + `content_fingerprint` + `runtime_version`；热更新版本记录 `schema_v/ts/fingerprint/可复算/chunks`；`index` 是否同步（文件增删改 + 可选的 chunk 数核对） |
 | `data` | `data/find_models/models.json`、`data/service_point/service_points.json` 的 sha 与条数 |
 | `evalsets` | 各评测集文件、短哈希、条数、数据集 version |
@@ -116,7 +116,7 @@ data/eval/                 # 评测数据与运行产物（本地，已 gitignor
 
 ## 与外层原项目轨道的对应
 
-- 原「意图分类轨 + 操作判别轨」→ 合并为 context 轨（AgentLoop 一次输出 `domain/safety/ops`）。
+- 原「意图分类轨 + 操作判别轨」→ 合并为 context 轨（DecisionLoop 一次输出 `domain/safety/ops`）。
 - 原「SOP 行为轨 / 部分 context 行为轨」→ 离线契约/编排轨的脚本化场景。
 - 原「检索轨」→ 保持，改为直接评测 `retrieval.service.search_knowledge`。
 - 原「公共词表 match 轨」→ AgentLoop 无对应模块，取消。

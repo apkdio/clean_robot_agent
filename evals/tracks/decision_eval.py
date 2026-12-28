@@ -1,7 +1,7 @@
 """轨道 2：确定性决策 / 工具循环轨（离线、无需 LLM 与 Ollama）。
 
-AgentLoop 的「脑子」是模型，但模型之外的编排必须可确定性地验证：
-用脚本化 LLM 输出（MockLLMClient）驱动真实 Workflow（注入守卫 → AgentLoop → OpsLoop → Generation），
+DecisionLoop 的「脑子」是模型，但模型之外的编排必须可确定性地验证：
+用脚本化 LLM 输出（MockLLMClient）驱动真实 Workflow（注入守卫 → DecisionLoop → OpsLoop → Generation），
 工具执行器除 knowledge_search 用确定性检索桩外全部走真实实现（find_models / service_point）。
 覆盖：注入拦截、闲聊/拒答/安全停止、校验失败修复、OpsLoop 参数纠错与直出、
 last_turn_args 拒答、max_attempts 兜底拒答、多轮历史注入。
@@ -72,12 +72,12 @@ def _check_expect(expect: dict, record: dict, reply: str, client) -> list[str]:
     route = record.get("route") or {}
     route_ops = route.get("ops") or {}
     understanding = record.get("understanding") or {}
-    agent = record.get("agent_loop") or {}
+    decision = record.get("decision_loop") or {}
     ops = record.get("ops_loop") or {}
     path = record.get("path") or []
     context = record.get("context") or []
     actual_op = route_ops.get("op") or understanding.get("ops") or None
-    agent_statuses = [a.get("status") for a in (agent.get("attempt_log") or [])]
+    decision_statuses = [a.get("status") for a in (decision.get("attempt_log") or [])]
     ops_statuses = [a.get("status") for a in (ops.get("attempt_log") or [])]
     rounds = (record.get("retrieval") or {}).get("rounds") or []
     exec_nodes = [n for n in path if n.get("node") == "ops.exec"]
@@ -91,10 +91,10 @@ def _check_expect(expect: dict, record: dict, reply: str, client) -> list[str]:
         "emotion": lambda v: understanding.get("emotion"),
         "rewrite_changed": lambda v: bool(understanding.get("rewrite_changed")),
         "op": lambda v: actual_op,
-        "agent_loop_state": lambda v: agent.get("state"),
-        "agent_loop_stop_reason": lambda v: agent.get("stop_reason"),
-        "agent_loop_attempts": lambda v: int(agent.get("attempts") or 0),
-        "agent_loop_statuses": lambda v: agent_statuses,
+        "decision_loop_state": lambda v: decision.get("state"),
+        "decision_loop_stop_reason": lambda v: decision.get("stop_reason"),
+        "decision_loop_attempts": lambda v: int(decision.get("attempts") or 0),
+        "decision_loop_statuses": lambda v: decision_statuses,
         "ops_loop_state": lambda v: ops.get("state"),
         "ops_loop_stop_reason": lambda v: ops.get("stop_reason"),
         "ops_loop_attempts": lambda v: int(ops.get("attempts") or 0),
@@ -103,7 +103,7 @@ def _check_expect(expect: dict, record: dict, reply: str, client) -> list[str]:
         "route_ops_outcome": lambda v: route_ops.get("outcome"),
         "direct_reply": lambda v: bool(route_ops.get("direct_reply")),
         "route_fallback_kind": lambda v: (route.get("fallback") or {}).get("kind"),
-        "refuse_reason": lambda v: (agent.get("refuse_reason")
+        "refuse_reason": lambda v: (decision.get("refuse_reason")
                                     or ops.get("refuse_reason")),
         "llm_calls": lambda v: len(record.get("llm_calls") or []),
         "retrieval_rounds": lambda v: len(rounds),

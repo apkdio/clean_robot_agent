@@ -1,4 +1,4 @@
-"""Op 参数校验 harness：各 Stage 注册校验函数，AgentLoop Stage 统一调用。"""
+"""Op 参数校验 harness：各 Stage 注册校验函数，Stage 统一调用。"""
 from __future__ import annotations
 
 from dataclasses import dataclass, field

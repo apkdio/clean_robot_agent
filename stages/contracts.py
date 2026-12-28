@@ -12,16 +12,10 @@ class TurnStopped(Exception):
 @dataclass(frozen=True)
 class Handoff:
     target: str
-    query: str = ""
-    domain: str = ""
 
     def __post_init__(self):
         if not isinstance(self.target, str) or not self.target.strip():
             raise ValueError("Handoff.target 必须是非空字符串")
-        if not isinstance(self.query, str):
-            raise ValueError("Handoff.query 必须是 str")
-        if not isinstance(self.domain, str):
-            raise ValueError("Handoff.domain 必须是 str")
 
 
 @dataclass(frozen=True)

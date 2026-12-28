@@ -8,23 +8,14 @@ from provider.messages import (
     user_message,
 )
 from provider.transport import ProviderError
-from provider.types import (
-    LLMResponse,
-    LoopContext,
-    LoopSpec,
-    StreamChunk,
-    ToolResult,
-    ToolSpec,
-)
+from provider.types import LLMResponse, LoopSpec
 
 
 class FakeTransport:
-    def __init__(self, responses=None, chunks=None, error=None):
+    def __init__(self, responses=None, error=None):
         self.responses = list(responses or [])
-        self.chunks = list(chunks or [])
         self.error = error
         self.calls = []
-        self.stream_calls = []
 
     def complete(self, messages, **kwargs):
         self.calls.append({"messages": [dict(m) for m in messages], **kwargs})
@@ -38,13 +29,6 @@ class FakeTransport:
         return LLMResponse(text=str(item), model=kwargs.get("model", ""),
                            usage={"prompt_tokens": 3, "completion_tokens": 5,
                                   "total_tokens": 8})
-
-    def stream(self, messages, **kwargs):
-        self.stream_calls.append({"messages": [dict(m) for m in messages], **kwargs})
-        if self.error:
-            raise self.error
-        for text in self.chunks:
-            yield StreamChunk(text=text, usage={"completion_tokens": len(text)})
 
 
 def _provider(transport, trace_sink=None, **cfg):
@@ -112,7 +96,7 @@ class LoopProviderTests(unittest.TestCase):
 
     def test_empty_response_and_transport_content_parts(self):
         outcome = _provider(FakeTransport([""])).run(
-            LoopSpec(stage="agent_loop"), [])
+            LoopSpec(stage="decision_loop"), [])
         self.assertFalse(outcome.ok)
         self.assertEqual(outcome.error, "empty_response")
         self.assertTrue(outcome.degraded)
@@ -127,7 +111,7 @@ class LoopProviderTests(unittest.TestCase):
     def test_single_turn_returns_raw_text_without_validation(self):
         transport = FakeTransport(["not json at all"])
         spec = LoopSpec(
-            stage="agent_loop",
+            stage="decision_loop",
             system="你是客服",
             schema={
                 "type": "object",
@@ -141,83 +125,13 @@ class LoopProviderTests(unittest.TestCase):
         outcome = _provider(transport).run(spec, [{"role": "user", "content": "你好"}])
         self.assertTrue(outcome.ok)
         self.assertEqual(outcome.text, "not json at all")
-        self.assertIsNone(outcome.decision)
         self.assertEqual(outcome.stop_reason, "sufficient")
         self.assertEqual(len(outcome.llm_calls), 1)
-        self.assertEqual(outcome.llm_calls[0]["stage"], "agent_loop")
+        self.assertEqual(outcome.llm_calls[0]["stage"], "decision_loop")
         self.assertEqual(outcome.llm_calls[0]["status"], "ok")
         self.assertEqual(transport.calls[0]["messages"][0]["role"], "system")
         self.assertEqual(transport.calls[0]["model"], "test-model")
         self.assertEqual(outcome.usage["prompt_tokens"], 3)
-
-    def test_tool_loop_executes_search_and_finish(self):
-        seen = []
-
-        def search(args):
-            seen.append(args)
-            return ToolResult("片段 s1-r1: 云顶 X2 参考价 7999 元",
-                              {"hits": 1})
-
-        transport = FakeTransport([
-            '{"action":"search","query":"云顶 X2 价格","reason":"need_evidence"}',
-            '{"action":"finish","stop_reason":"sufficient","reason":"evidence_supported"}',
-        ])
-        spec = LoopSpec(
-            stage="retrieval",
-            tools=[ToolSpec("search", search, counts_as_search=True)],
-            max_search_turns=3,
-        )
-        ctx = LoopContext(session_id="s1", turn_index=1)
-        outcome = _provider(transport).run(spec, [], loop_context=ctx)
-        self.assertTrue(outcome.ok)
-        self.assertEqual(seen, [{"query": "云顶 X2 价格"}])
-        self.assertEqual(outcome.stop_reason, "sufficient")
-        self.assertEqual([s.action for s in outcome.steps], ["search", "finish"])
-        self.assertEqual(ctx.search_turns, 1)
-        self.assertEqual(len(outcome.llm_calls), 2)
-        self.assertEqual(outcome.llm_calls[0]["max_search_turns"], 3)
-        self.assertIn("观察结果", transport.calls[1]["messages"][-1]["content"])
-
-    def test_native_tool_calls_use_tool_role(self):
-        seen = []
-
-        def search(args):
-            seen.append(args)
-            return "云顶 X2 参考价 7999"
-
-        transport = FakeTransport([
-            LLMResponse(tool_calls=[{
-                "id": "call_1",
-                "type": "function",
-                "function": {"name": "search",
-                             "arguments": '{"query":"云顶 X2 价格"}'},
-            }]),
-            '{"action":"finish","stop_reason":"sufficient"}',
-        ])
-        spec = LoopSpec(
-            stage="retrieval",
-            system="sys",
-            tools=[ToolSpec("search", search, counts_as_search=True,
-                            parameters={"type": "object",
-                                        "required": ["query"]})],
-            max_search_turns=3,
-        )
-        ctx = LoopContext(session_id="s1", turn_index=1)
-        outcome = _provider(transport).run(spec, [user_message("q")],
-                                           loop_context=ctx)
-        self.assertTrue(outcome.ok)
-        self.assertEqual(seen, [{"query": "云顶 X2 价格"}])
-        self.assertEqual(ctx.search_turns, 1)
-        self.assertEqual(transport.calls[0]["tools"][0]["function"]["name"], "search")
-        first_messages = transport.calls[0]["messages"]
-        self.assertEqual(first_messages[0]["role"], "system")
-        second_messages = transport.calls[1]["messages"]
-        self.assertEqual([m["role"] for m in second_messages],
-                         ["system", "user", "assistant", "tool"])
-        self.assertEqual(second_messages[2]["tool_calls"][0]["id"], "call_1")
-        self.assertEqual(second_messages[3]["tool_call_id"], "call_1")
-        self.assertEqual(second_messages[3]["name"], "search")
-        self.assertIn("云顶 X2 参考价", second_messages[3]["content"])
 
     def test_message_helpers_and_normalization(self):
         assistant = assistant_message("", [{
@@ -237,71 +151,21 @@ class LoopProviderTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             tool_message("", "bad")
 
-    def test_tool_loop_max_turns(self):
-        transport = FakeTransport([
-            '{"action":"search","query":"q"}',
-        ])
-        spec = LoopSpec(
-            stage="retrieval",
-            tools=[ToolSpec("search", lambda args: "obs", counts_as_search=True)],
-            max_turns=1,
-        )
-        outcome = _provider(transport).run(spec, [])
-        self.assertTrue(outcome.ok)
-        self.assertEqual(outcome.stop_reason, "max_turns")
-        self.assertEqual(len(outcome.steps), 1)
-
-    def test_tool_handler_error(self):
-        transport = FakeTransport(['{"action":"search","query":"q"}'])
-
-        def fail(_args):
-            raise RuntimeError("boom")
-
-        spec = LoopSpec(stage="retrieval", tools=[ToolSpec("search", fail)])
-        outcome = _provider(transport).run(spec, [])
-        self.assertFalse(outcome.ok)
-        self.assertEqual(outcome.error, "tool_error")
-        self.assertEqual(outcome.stop_reason, "tool_error")
-
-    def test_stream_and_abort(self):
-        transport = FakeTransport(chunks=["你", "好"])
-        spec = LoopSpec(stage="generation", stream=True)
-        chunks = []
-        outcome = _provider(transport).run(spec, [], on_chunk=chunks.append)
-        self.assertTrue(outcome.ok)
-        self.assertEqual(outcome.text, "你好")
-        self.assertEqual(chunks, ["你", "好"])
-        self.assertTrue(outcome.llm_calls[0]["stream"])
-        self.assertEqual(outcome.llm_calls[0]["tools"], [])
-
-        transport2 = FakeTransport(chunks=["a", "b"])
-        stop = {"value": False}
-
-        def on_chunk(_text):
-            stop["value"] = True
-
-        outcome2 = _provider(transport2).run(
-            spec, [], stop_check=lambda: stop["value"], on_chunk=on_chunk)
-        self.assertFalse(outcome2.ok)
-        self.assertTrue(outcome2.aborted)
-        self.assertEqual(outcome2.stop_reason, "aborted")
-        self.assertEqual(outcome2.text, "a")
-
     def test_timeout_and_abort_before_start(self):
         transport = FakeTransport(error=ProviderError("provider_timeout"))
-        outcome = _provider(transport).run(LoopSpec(stage="agent_loop"), [])
+        outcome = _provider(transport).run(LoopSpec(stage="decision_loop"), [])
         self.assertFalse(outcome.ok)
         self.assertEqual(outcome.error, "provider_timeout")
         self.assertTrue(outcome.degraded)
 
         transport2 = FakeTransport(['{"domain":"robot"}'])
         outcome2 = _provider(transport2).run(
-            LoopSpec(stage="agent_loop"), [], stop_check=lambda: True)
+            LoopSpec(stage="decision_loop"), [], stop_check=lambda: True)
         self.assertFalse(outcome2.ok)
         self.assertTrue(outcome2.aborted)
         self.assertEqual(len(transport2.calls), 0)
 
-    def test_stop_during_provider_call_aborts_before_tool_execution(self):
+    def test_stop_during_provider_call_aborts_single_turn(self):
         stop = {"value": False}
 
         class StoppingTransport(FakeTransport):
@@ -310,19 +174,14 @@ class LoopProviderTests(unittest.TestCase):
                 stop["value"] = True
                 return result
 
-        transport = StoppingTransport(['{"action":"search","query":"q"}'])
-        called = []
-        spec = LoopSpec(
-            stage="retrieval",
-            tools=[ToolSpec("search", lambda args: called.append(args))],
-        )
+        transport = StoppingTransport(['{"domain":"robot"}'])
         outcome = _provider(transport).run(
-            spec, [], stop_check=lambda: stop["value"])
+            LoopSpec(stage="decision_loop"), [], stop_check=lambda: stop["value"])
         self.assertTrue(outcome.aborted)
         self.assertFalse(outcome.ok)
         self.assertEqual(outcome.stop_reason, "aborted")
         self.assertEqual(len(transport.calls), 1)
-        self.assertEqual(called, [])
+        self.assertEqual(outcome.llm_calls[0]["status"], "aborted")
 
     def test_trace_sink_records_summary_only(self):
         records = []
@@ -333,7 +192,7 @@ class LoopProviderTests(unittest.TestCase):
 
         transport = FakeTransport(['{"domain":"robot","answer":"hi"}'])
         outcome = _provider(transport, trace_sink=Sink()).run(
-            LoopSpec(stage="agent_loop"), [{"role": "user", "content": "hello"}])
+            LoopSpec(stage="decision_loop"), [{"role": "user", "content": "hello"}])
         self.assertTrue(outcome.ok)
         self.assertEqual(outcome.text, '{"domain":"robot","answer":"hi"}')
         self.assertEqual(len(records), 1)

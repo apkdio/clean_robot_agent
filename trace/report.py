@@ -45,9 +45,9 @@ def render_turn(turn: dict) -> str:
             lines.append("  #%s %s %s %sms model=%s" % (
                 call.get("call"), label,
                 call.get("status"), call.get("ms"), call.get("model")))
-    if turn.get("agent_loop"):
-        al = turn["agent_loop"]
-        lines.append("agent_loop: attempts=%s/%s stop=%s state=%s" % (
+    if turn.get("decision_loop"):
+        al = turn["decision_loop"]
+        lines.append("decision_loop: attempts=%s/%s stop=%s state=%s" % (
             al.get("attempts"), al.get("max_attempts"),
             al.get("stop_reason"), al.get("state")))
         if al.get("refuse_reason"):

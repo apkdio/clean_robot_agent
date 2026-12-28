@@ -588,14 +588,14 @@ class OpsLoopStageTests(unittest.TestCase):
         sc_captured = []
 
         @contextmanager
-        def spy_sc(turn, *, stage, budgets=None):
-            with real_sc(turn, stage=stage, budgets=budgets) as sc:
+        def spy_sc(turn_ctx, *, stage, budgets=None):
+            with real_sc(turn_ctx, stage=stage, budgets=budgets) as sc:
                 sc_captured.append(sc)
                 yield sc
 
         @contextmanager
-        def spy_lc(turn, *, stage, budgets=None):
-            with real_lc(turn, stage=stage, budgets=budgets) as loop:
+        def spy_lc(turn_ctx, *, stage, budgets=None):
+            with real_lc(turn_ctx, stage=stage, budgets=budgets) as loop:
                 captured.append((stage, dict(budgets or {}), loop))
                 yield loop
 
@@ -604,7 +604,7 @@ class OpsLoopStageTests(unittest.TestCase):
         ])
         stage = OpsLoopStage(provider=_provider_from_client(client))
         trace_store.begin_turn(self.sid, "有网点吗")
-        with patch("stages.loop_base.stage_context", side_effect=spy_sc), \
+        with patch("stages.ops_loop.stage_context", side_effect=spy_sc), \
                 patch("context.lifecycle.stage_loop_context", side_effect=spy_lc):
             stage(self._ctx(query="有网点吗"))
         trace_store.end_turn(reply="")
