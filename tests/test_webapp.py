@@ -64,6 +64,10 @@ class WebappTests(unittest.TestCase):
         self.assertNotIn("welcome.remove()", html)
         self.assertNotIn('id="typing"', html)
         self.assertIn("m.role !== 'assistant'", html)
+        self.assertIn("makeRetryBtn", html)
+        self.assertIn("sessionLoadSeq", html)
+        self.assertIn("TAB_SESSION_KEY", html)
+        self.assertIn("LAST_SESSION_KEY", html)
         static = client.get("/static/vendor/marked.min.js")
         self.assertEqual(static.status_code, 200)
         static.close()
@@ -294,6 +298,70 @@ class WebappTests(unittest.TestCase):
                  for m in session_store.get_recent(self.sid, n=100)]
         self.assertEqual(roles, [("user", "上一轮问题"),
                                  ("assistant", "上一轮回答")])
+
+    def test_cross_day_retry_reuses_original_session_and_isolates_other_session(self):
+        from datetime import datetime
+        from trace import read as trace_read
+
+        old_day_dir = os.path.join(os.environ["AGENTLOOP_CONTEXT_DIR"], "20261227")
+        os.makedirs(old_day_dir, exist_ok=True)
+        old_jsonl = os.path.join(old_day_dir, "%s_20261227_1400.jsonl" % self.sid)
+        old_meta = os.path.join(old_day_dir, "%s_20261227_1400.meta.json" % self.sid)
+        with open(old_jsonl, "w", encoding="utf-8") as f:
+            for row in (
+                {"role": "user", "content": "不染一尘有什么优势？", "ts": "2026-12-27T14:00:01"},
+                {"role": "assistant", "content": "优势如下", "ts": "2026-12-27T14:00:05"},
+                {"role": "user", "content": "预算5000内吧", "ts": "2026-12-27T14:01:00"},
+                {"role": "assistant", "content": "抱歉，当前触发限流", "ts": "2026-12-27T14:01:02"},
+            ):
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        with open(old_meta, "w", encoding="utf-8") as f:
+            json.dump({"title": "不染一尘有什么优势？"}, f, ensure_ascii=False)
+
+        other_sid = "other-session-isolated"
+        session_store.append_message(other_sid, "user", "另一会话问题")
+        session_store.append_message(other_sid, "assistant", "另一会话回答")
+
+        client = self._client()
+        r = client.post("/api/chat/stream",
+                        json={"query": "预算5000内吧",
+                              "session_id": self.sid,
+                              "retry": True})
+        self.assertEqual(r.status_code, 200)
+        body = r.get_data(as_text=True)
+        self.assertIn("event: meta", body)
+        self.assertIn("data: [DONE]", body)
+
+        rows = session_store.get_recent(self.sid, n=20)
+        self.assertEqual([(m.get("role"), m.get("content")) for m in rows[:3]], [
+            ("user", "不染一尘有什么优势？"),
+            ("assistant", "优势如下"),
+            ("user", "预算5000内吧"),
+        ])
+        self.assertEqual(rows[3].get("role"), "assistant")
+        self.assertNotIn("触发限流", rows[3].get("content") or "")
+        self.assertEqual(len(rows), 4)
+
+        # 不应在今天目录重复生成第二份 session_id 文件
+        today_dir = os.path.join(
+            os.environ["AGENTLOOP_CONTEXT_DIR"],
+            datetime.now().strftime("%Y%m%d"),
+        )
+        today_files = [
+            name for name in (os.listdir(today_dir) if os.path.isdir(today_dir) else [])
+            if name.startswith(self.sid + "_")
+        ]
+        self.assertEqual(today_files, [])
+
+        # 另一会话上下文完全不受影响
+        other_rows = session_store.get_recent(other_sid, n=10)
+        self.assertEqual([(m.get("role"), m.get("content")) for m in other_rows], [
+            ("user", "另一会话问题"),
+            ("assistant", "另一会话回答"),
+        ])
+        turns = trace_read.read_turns(self.sid)
+        self.assertEqual(len(turns), 1)
+        self.assertTrue(turns[0].get("retry"))
 
 
 if __name__ == "__main__":

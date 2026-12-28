@@ -558,6 +558,24 @@ class OpsLoopStageTests(unittest.TestCase):
         self.assertEqual(row["ops_loop"]["refuse_reason"], "provider_timeout")
         self.assertEqual(row["route"]["fallback"]["reason"], "provider_timeout")
 
+    def test_provider_rate_limit_refuses_cleanly_within_closed_set(self):
+        client = MockLLMClient(responses=[ProviderError("provider_rate_limit")])
+        stage = OpsLoopStage(provider=_provider_from_client(client))
+        trace_store.begin_turn(self.sid, "云顶 X2 这一款呢")
+        ctx = self._ctx(op_name="knowledge_search", query="云顶 X2 这一款呢")
+        with self.assertLogs("stages.ops_loop", level="WARNING"):
+            stage(ctx)
+        trace_store.end_turn(reply="")
+
+        self.assertEqual(ctx.direct_answer["text"], REFUSE_REPLY)
+        row = self._latest()
+        self.assertFalse(row["aborted"])
+        self.assertIsNone(row["error"])
+        self.assertEqual(row["ops_loop"]["stop_reason"], "provider_rate_limit")
+        self.assertEqual(row["ops_loop"]["refuse_reason"], "provider_rate_limit")
+        self.assertEqual(row["route"]["fallback"]["reason"], "provider_rate_limit")
+        self.assertEqual(row["branch"], "refuse")
+
     def test_uses_stage_loop_context_and_clears_on_exit(self):
         from contextlib import contextmanager
         from unittest.mock import patch

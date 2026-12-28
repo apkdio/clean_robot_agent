@@ -1,8 +1,10 @@
 """find_models executor：校验参数 + 筛选/排序型号目录 + 格式化结果。"""
 from __future__ import annotations
 
+import difflib
 import json
 import os
+import random
 import re
 from datetime import datetime, timedelta
 from typing import Any
@@ -324,7 +326,126 @@ def _format_constraints(args: dict, total_matched: int,
                   "newer": "更新", "older": "更早发布"}
         parts.append("相对上一轮：" + "、".join(
             labels.get(s, s) for s in args["scope"]))
+    if args.get("exclude_previous"):
+        parts.append("排除上一轮已展示型号")
     return "、".join(parts) or "全部型号"
+
+
+_GENERIC_MODEL_STOPWORDS = ("不染一尘", "扫地机器人", "扫地机", "机器人", "系列", "型号", "款")
+
+
+def _catalog_series(catalog: list[dict]) -> list[str]:
+    seen: list[str] = []
+    for item in catalog:
+        s = str(item.get("series") or "").strip()
+        if s and s not in seen:
+            seen.append(s)
+    return seen
+
+
+def _tokenize_model_text(text: str) -> list[str]:
+    cleaned = str(text or "").strip()
+    for word in _GENERIC_MODEL_STOPWORDS:
+        cleaned = cleaned.replace(word, " ")
+    cleaned = re.sub(r"\bbr[-_]?", "", cleaned, flags=re.I)
+    return re.findall(r"[a-z]+|\d+|[\u4e00-\u9fff]+", cleaned.lower())
+
+
+def _series_profiles(catalog: list[dict]) -> dict[str, dict]:
+    profiles: dict[str, dict] = {}
+    for item in catalog:
+        series = str(item.get("series") or "").strip()
+        if not series or series in profiles:
+            continue
+        profiles[series] = {
+            "codes": set(re.findall(r"[a-z]+", series.lower())),
+            "cjk": set(re.findall(r"[\u4e00-\u9fff]+", series.lower())),
+            "models": [],
+        }
+    for item in catalog:
+        series = str(item.get("series") or "").strip()
+        if series in profiles:
+            profiles[series]["models"].append(item)
+    return profiles
+
+
+def _score_model_similarity(q_compact: str, q_tokens: list[str],
+                            model: dict) -> float:
+    m_compact = _match_key(model.get("name", "")).lower()
+    m_tokens = _tokenize_model_text(model.get("name", ""))
+    seq = difflib.SequenceMatcher(None, q_compact, m_compact).ratio()
+    q_set = set(q_tokens)
+    m_set = set(m_tokens)
+    overlap = len(q_set & m_set) / max(1, len(q_set))
+    fuzzy_tok = 0.0
+    for qt in q_tokens:
+        if qt.isdigit():
+            fuzzy_tok += 1.0 if qt in m_set else 0.0
+        else:
+            best = max(
+                (difflib.SequenceMatcher(None, qt, mt).ratio()
+                 for mt in m_tokens if not mt.isdigit()),
+                default=0.0,
+            )
+            fuzzy_tok += best if best >= 0.7 else 0.0
+    fuzzy_tok /= max(1, len(q_tokens))
+    return round(0.35 * seq + 0.35 * overlap + 0.30 * fuzzy_tok, 4)
+
+
+def _suggest_similar_models(raw_model: str,
+                            catalog: list[dict]) -> tuple[str, list[str], list[dict]]:
+    """对未命中型号做窄化推荐：series 线索直接短路到该系列，否则全库混合打分。"""
+    profiles = _series_profiles(catalog)
+    all_series = list(profiles.keys())
+    all_codes = {c for prof in profiles.values() for c in prof["codes"]}
+    all_cjk = {c for prof in profiles.values() for c in prof["cjk"]}
+
+    q_tokens = _tokenize_model_text(raw_model)
+    cleaned_raw = str(raw_model or "").strip()
+    for word in _GENERIC_MODEL_STOPWORDS:
+        cleaned_raw = cleaned_raw.replace(word, "")
+    cleaned_raw = re.sub(r"^br[-_]?", "", cleaned_raw.strip(), flags=re.I)
+    q_compact = _match_key(cleaned_raw).lower()
+    q_cjk = {t for t in q_tokens if re.fullmatch(r"[\u4e00-\u9fff]+", t)}
+    has_alien_cjk = any(t not in all_cjk for t in q_cjk)
+
+    q_codes = set(re.findall(r"([a-z]+)\s*\d+", q_compact))
+    q_codes.update(t for t in q_tokens if t in all_codes)
+
+    if not has_alien_cjk:
+        matched_series = []
+        for series, prof in profiles.items():
+            hit_cjk = bool(q_cjk & prof["cjk"])
+            hit_code = bool(q_codes & prof["codes"])
+            if hit_cjk or hit_code:
+                matched_series.append((series, 2 if hit_cjk else 1))
+        if matched_series:
+            matched_series.sort(key=lambda item: item[1], reverse=True)
+            top = matched_series[0][1]
+            picked = [s for s, sc in matched_series if sc == top]
+            pool = [m for s in picked for m in profiles[s]["models"]]
+            ranked = sorted(
+                ((_score_model_similarity(q_compact, q_tokens, m), m)
+                 for m in pool),
+                key=lambda item: item[0],
+                reverse=True,
+            )
+            return "series_cue", picked, [m for _sc, m in ranked[:5]]
+
+    if not has_alien_cjk:
+        ranked = sorted(
+            ((_score_model_similarity(q_compact, q_tokens, m), m)
+             for m in catalog),
+            key=lambda item: item[0],
+            reverse=True,
+        )
+        kept = [m for sc, m in ranked if sc >= 0.50][:4]
+        if kept:
+            kept_series = list(dict.fromkeys(
+                str(m.get("series") or "") for m in kept if m.get("series")))
+            return "fuzzy_model", kept_series, kept
+
+    return "no_match", all_series, []
 
 
 def _format_model(model: dict) -> str:
@@ -423,6 +544,25 @@ def execute_find_models(ctx, args: dict | None = None):
             models = sorted(models, key=lambda m: m.get(field) or 0,
                             reverse=desc)
 
+    if normalized.get("exclude_previous"):
+        prev_models = prev_models or _previous_models(ctx)
+        if not prev_models:
+            trace_store.node("ops.step", status="miss", by="scope_no_previous",
+                             in_={"step": "exclude_previous"})
+            return OpError(
+                code="scope_no_previous",
+                message="当前没有上一轮推荐结果，无法排除上一轮已展示型号，请补充预算、系列或特点等条件～",
+                retryable=True,
+            )
+        prev_keys = {
+            str(m.get("model_id") or m.get("name") or "")
+            for m in prev_models
+        }
+        models = [
+            m for m in models
+            if str(m.get("model_id") or m.get("name") or "") not in prev_keys
+        ]
+
     if normalized.get("budget_min") is not None:
         low = float(normalized["budget_min"])
         models = [m for m in models
@@ -477,21 +617,84 @@ def execute_find_models(ctx, args: dict | None = None):
             models = [m for m in models
                       if any(k in _match_key(m.get("name", "")) for k in keys)]
         if not models:
+            mode, sug_series, sug_models = _suggest_similar_models(
+                str(normalized["model"]), catalog)
+            all_series = _catalog_series(catalog)
             trace_store.node("ops.step", status="miss", by="model_not_found",
                              in_={"step": "match_model",
-                                  "model": normalized["model"]})
+                                  "model": normalized["model"],
+                                  "suggest_mode": mode})
+            if mode == "series_cue" and sug_models:
+                series_label = "、".join(sug_series)
+                names_text = "、".join(
+                    "%s（%s元）" % (_match_key(m.get("name", "")), m.get("price", ""))
+                    for m in sug_models
+                )
+                msg = (
+                    "暂未找到相关产品「%s」，以下是可能相近的产品（所属「%s」系列：%s），"
+                    "需要用户澄清，或重新输入相关型号～"
+                    % (normalized["model"], series_label, names_text)
+                )
+            elif mode == "fuzzy_model" and sug_models:
+                names_text = "、".join(
+                    "%s（%s，%s元）" % (
+                        _match_key(m.get("name", "")),
+                        m.get("series", ""),
+                        m.get("price", ""),
+                    )
+                    for m in sug_models
+                )
+                msg = (
+                    "暂未找到相关产品「%s」，以下是可能相近的产品：%s，"
+                    "需要用户澄清，或重新输入相关型号～"
+                    % (normalized["model"], names_text)
+                )
+            else:
+                msg = (
+                    "暂未找到相关产品「%s」，当前支持的产品系列有：%s，"
+                    "需要用户澄清具体系列，或重新输入相关型号～"
+                    % (normalized["model"], "、".join(all_series))
+                )
+            details: dict[str, Any] = {
+                "field": "model",
+                "value": str(normalized["model"]),
+                "allowed": all_series,
+            }
+            if sug_models:
+                details["options"] = [
+                    str(m.get("name") or "") for m in sug_models if m.get("name")
+                ]
             return OpError(
                 code="model_not_found",
-                message="没有找到型号「%s」，可用型号包括：%s～" % (
-                    normalized["model"],
-                    "、".join(_match_key(m["name"]) for m in _load_models()[:6])),
+                message=msg,
                 retryable=True,
+                details=details,
             )
 
     if normalized.get("series"):
+        all_series = _catalog_series(catalog)
         want = _compact(str(normalized["series"]).replace("系列", ""))
-        models = [m for m in models
-                  if want and want in _compact(m.get("series"))]
+        matched_series = [s for s in all_series if want and _compact(s) == want]
+        if not matched_series:
+            trace_store.node("ops.step", status="miss", by="series_not_found",
+                             in_={"step": "resolve_series",
+                                  "series": normalized["series"]})
+            return OpError(
+                code="series_not_found",
+                message=(
+                    "未找到系列「%s」。当前可选系列闭集为：%s。"
+                    "请不要自行改选或扩大系列范围，直接向用户澄清咨询的是哪个具体系列或具体型号～"
+                    % (normalized["series"], "、".join(all_series))
+                ),
+                retryable=True,
+                details={
+                    "field": "series",
+                    "value": str(normalized["series"]),
+                    "allowed": all_series,
+                },
+            )
+        target_series = set(matched_series)
+        models = [m for m in models if str(m.get("series") or "").strip() in target_series]
 
     params = normalized.get("params") or []
     if params:
@@ -505,8 +708,9 @@ def execute_find_models(ctx, args: dict | None = None):
                   if all(t in (m.get("tags") or []) for t in tags)]
 
     sort_by = normalized.get("sort_by")
-    order = normalized.get("order") or "desc"
+    order = normalized.get("order")
     if sort_by:
+        sort_order = order or "desc"
         known = (_known_param_key(catalog, sort_by)
                  or str(sort_by) in ("price", "publish_date", "发布日期", "价格", "参考价")
                  or str(sort_by) in _PARAM_KEY_ALIASES)
@@ -517,7 +721,10 @@ def execute_find_models(ctx, args: dict | None = None):
         numeric = [(m, _sort_value(m, sort_by)) for m in models]
         numeric = [(m, v) for m, v in numeric if v is not None]
         models = [m for m, _v in sorted(
-            numeric, key=lambda item: item[1], reverse=(order != "asc"))]
+            numeric, key=lambda item: item[1], reverse=(sort_order != "asc"))]
+    elif order == "random" or (not normalized.get("scope") and len(models) > 1):
+        models = list(models)
+        random.shuffle(models)
 
     limit = normalized.get("limit")
     limit = int(limit) if limit is not None else 5

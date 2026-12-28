@@ -111,6 +111,83 @@ class FindModelsExecutorTests(unittest.TestCase):
         self.assertIsInstance(missing, OpError)
         self.assertEqual(missing.code, "model_not_found")
         self.assertTrue(missing.retryable)
+        self.assertIn("暂未找到相关产品", missing.message)
+        self.assertNotIn("options", missing.details)
+        self.assertEqual(missing.details["allowed"],
+                         ["净白 S", "净界 P", "天工 T", "云顶 X"])
+
+        x3_pro = execute_find_models(self.ctx, {"model": "X3 PRO"})
+        self.assertIsInstance(x3_pro, OpError)
+        self.assertEqual(x3_pro.code, "model_not_found")
+        self.assertIn("暂未找到相关产品", x3_pro.message)
+        self.assertIn("以下是可能相近的产品", x3_pro.message)
+        self.assertIn("云顶 X", x3_pro.message)
+        self.assertIn("需要用户澄清，或重新输入相关型号", x3_pro.message)
+        self.assertEqual(
+            set(x3_pro.details["options"]),
+            {"不染一尘云顶 X1 Pro", "不染一尘云顶 X1 Pro Max", "不染一尘云顶 X2"},
+        )
+        self.assertNotIn("净白 S1", x3_pro.message)
+
+        fuzzy = execute_find_models(self.ctx, {"model": "Pro Maxx"})
+        self.assertIsInstance(fuzzy, OpError)
+        self.assertEqual(fuzzy.code, "model_not_found")
+        self.assertIn("以下是可能相近的产品", fuzzy.message)
+        self.assertIn("不染一尘云顶 X1 Pro Max", fuzzy.details["options"])
+
+        alien = execute_find_models(self.ctx, {"model": "戴森 V12"})
+        self.assertIsInstance(alien, OpError)
+        self.assertEqual(alien.code, "model_not_found")
+        self.assertNotIn("options", alien.details)
+        self.assertEqual(alien.details["allowed"],
+                         ["净白 S", "净界 P", "天工 T", "云顶 X"])
+
+    def test_series_closed_set_and_clarify_on_unknown(self):
+        bad_series = execute_find_models(self.ctx, {"series": "X2"})
+        self.assertIsInstance(bad_series, OpError)
+        self.assertEqual(bad_series.code, "series_not_found")
+        self.assertTrue(bad_series.retryable)
+        self.assertEqual(bad_series.details["allowed"],
+                         ["净白 S", "净界 P", "天工 T", "云顶 X"])
+        self.assertIn("向用户澄清", bad_series.message)
+
+    def test_default_random_sort_and_exclude_previous_dedup(self):
+        with mock.patch("service.find_models.executor.random.shuffle",
+                        side_effect=lambda items: items.reverse()) as mocked:
+            r1 = execute_find_models(self.ctx, {"budget_max": 5000})
+        self.assertEqual(mocked.call_count, 1)
+        self.assertIsInstance(r1, OpReply)
+        self.assertEqual(r1.trace["n_models"], 5)
+        self.assertEqual(r1.trace["total_matched"], 13)
+        self.assertEqual(r1.trace["models"][0], "不染一尘天工 T2 Ultra")
+
+        rand_only = execute_find_models(
+            self.ctx, {"budget_max": 3000, "order": "random"})
+        self.assertIsInstance(rand_only, OpReply)
+        self.assertEqual(rand_only.trace["n_models"], 5)
+
+        conflict = execute_find_models(
+            self.ctx, {"budget_max": 3000, "sort_by": "price",
+                       "order": "random"})
+        self.assertIsInstance(conflict, OpError)
+        self.assertEqual(conflict.code, "invalid_args")
+
+        session_store.append_message("fm-dedup", "assistant", r1.text)
+        ctx_dedup = TurnContext.from_query("fm-dedup", "其余8款呢？")
+        r2 = execute_find_models(ctx_dedup, {
+            "budget_max": 5000, "exclude_previous": True,
+            "sort_by": "price", "order": "desc", "limit": 20,
+        })
+        self.assertIsInstance(r2, OpReply)
+        self.assertEqual(r2.trace["total_matched"], 8)
+        self.assertEqual(r2.trace["n_models"], 8)
+        self.assertFalse(set(r1.trace["models"]) & set(r2.trace["models"]))
+
+        no_prev = execute_find_models(
+            TurnContext.from_query("fm-dedup-empty", "换一批"),
+            {"exclude_previous": True})
+        self.assertIsInstance(no_prev, OpError)
+        self.assertEqual(no_prev.code, "scope_no_previous")
 
     def test_series_and_publish_range(self):
         series = execute_find_models(self.ctx, {

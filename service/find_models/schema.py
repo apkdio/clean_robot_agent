@@ -3,7 +3,7 @@ from __future__ import annotations
 
 FIND_MODELS_PARAM_OPS = ("含", "=", ">=", "<=")
 FIND_MODELS_SCOPES = ("cheaper", "pricier", "newer", "older")
-FIND_MODELS_ORDERS = ("asc", "desc")
+FIND_MODELS_ORDERS = ("asc", "desc", "random")
 FIND_MODELS_TAG_LABELS = {
     "pet_friendly": "养宠友好",
     "anti_tangle": "防毛发缠绕",
@@ -28,6 +28,7 @@ FIND_MODELS_TAG_ALIASES = {
 FIND_MODELS_FILTER_KEYS = (
     "budget_min", "budget_max", "publish_start", "publish_end",
     "publish_range", "model", "series", "params", "scope", "tags",
+    "exclude_previous",
 )
 
 FIND_MODELS_ARGS_SCHEMA = {
@@ -69,5 +70,27 @@ FIND_MODELS_ARGS_SCHEMA = {
         "sort_by": {"type": ["string", "null"]},
         "order": {"type": "string", "enum": list(FIND_MODELS_ORDERS)},
         "limit": {"type": "integer"},
+        "exclude_previous": {"type": "boolean"},
     },
 }
+
+
+def available_series_from_catalog() -> tuple[str, ...]:
+    """从 models.json 动态提取系列闭集（保序去重），避免代码与目录漂移。"""
+    import json
+    from common.config import resolve_path
+
+    path = resolve_path("data/find_models/models.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:  # noqa: BLE001
+        return ()
+    seen: list[str] = []
+    for item in data or []:
+        if not isinstance(item, dict):
+            continue
+        series = str(item.get("series") or "").strip()
+        if series and series not in seen:
+            seen.append(series)
+    return tuple(seen)

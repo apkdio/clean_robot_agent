@@ -91,6 +91,7 @@ OPS_LOOP_STOP_REASONS = (
     "aborted",
     "invalid_state",
     "provider_timeout",
+    "provider_rate_limit",
     "provider_network",
     "provider_auth",
     "provider_error",
@@ -130,7 +131,8 @@ VALIDATION_ERRORS = (
 )
 
 FALLBACK_REASONS = (
-    "provider_timeout", "provider_network", "provider_auth", "provider_error",
+    "provider_timeout", "provider_rate_limit", "provider_network",
+    "provider_auth", "provider_error",
     "missing_api_key", "missing_base_url", "missing_model",
     "invalid_json", "invalid_schema", "invalid_state", "invalid_args",
     "validation_error", "max_attempts", "aborted", "tool_error",

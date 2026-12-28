@@ -128,9 +128,9 @@ Trace 闭集已按 Loop 版本收敛（见 `trace/schema.py`）：
 - OpsLoop 无工具调用、模型直接输出 answer 时按 `clarify` 处理（`tag=ask_clarify`，`detail.kind=direct_answer`）；
 - `ops_loop.state / attempt_log[].status / stop_reason`、`route.ops.outcome` 均在写入时做闭集校验；旧 SOP/ops_dispatch/安全兼容 Stage 与旧 trace 节点已移除。
 各服务的 ToolTemplate 声明 / schema / 校验函数 / executor 放在 `service/<service>/`（当前已有 `service/find_models/{tool.py,schema.py,validator.py,executor.py}`、`service/knowledge_search/{tool.py,schema.py,executor.py}`、`service/service_point/{tool.py,schema.py,executor.py}`）；`ToolTemplate.render()` 前强制校验服务名/使用说明/入参/入参说明/预期返回形式/返回参数解释，无入参或无返回自动写 `Args 传 null` / `返回为 null`。全局 `ops/` 注册表当前默认注册了 `service_point`、`find_models`、`knowledge_search` executor；
-- `find_models` 使用独立型号目录 `data/find_models/models.json`（16 款型号，由知识文档整理），支持预算、发布年份/日期范围、型号、系列、`params` 规格条件、特点标签、相对上一轮 `scope` 和排序/limit，并返回结构化 observation 给模型。
+- `find_models` 使用独立型号目录 `data/find_models/models.json`（16 款型号，由知识文档整理），支持预算、发布年份/日期范围、型号、动态闭集系列、`params` 规格条件、特点标签、相对上一轮 `scope`、`exclude_previous`（排除上轮已展示型号）和排序/limit（支持 `asc`/`desc`/`random`，未传 `sort_by` 与 `scope` 时默认随机展示）；系列不在闭集时返回 `series_not_found` 附可选系列列表引导模型澄清，型号未找到时返回 `model_not_found`（按系列线索短路或 `SequenceMatcher` + token 混合打分窄化出相近产品供模型澄清）。
 - `knowledge_search` 封装混合检索 `retrieval.service.search_knowledge`（即 search 接口）：每次模型输出 `{answer:null, args:{query,domain}}` 发起一次检索，executor 用 `ctx.effective_query`（改写后/结合上下文的问题）作为 `question` 基线，返回带 `cid/file/score/text` 的 observation、`full_kb` 和 `score_kind`，并写入 `retrieval.search` 节点和 chunks 旁路；模型根据返回片段判断是否足以支撑原始问题：足够则输出 `answer`，不足则改写 query/domain 再检索（最多 3 轮），仍不足则诚实说明未查到。
-- `find_models` 校验器要求 args 非空（任意非空字段组合都是有效查询场景），且 `order` 与 `limit` 必须成对出现或同时省略；各 executor 都自行校验 args 并把 `OpError` 交给 OpsLoop 回填模型。
+- `find_models` 校验器要求 args 非空（任意非空字段组合都是有效查询场景），`order` 为 `asc`/`desc` 时须与 `limit` 成对出现或同时省略，`order="random"` 可单独使用且不与 `sort_by` 同用；各 executor 都自行校验 args 并把 `OpError` 交给 OpsLoop 回填模型。
 
 默认使用 mock LLM 会话；本地配置了 `robot_key` 时可用 `--provider real` 调真实模型（OpenRouter）：
 

@@ -207,6 +207,8 @@ class TraceV5Tests(unittest.TestCase):
                           "refuse", "clarify", "structured", "answer"))
         self.assertTrue(schema.is_valid_reason("branch", "answer"))
         self.assertTrue(schema.is_valid_reason("behavior_tag", "ask_clarify"))
+        self.assertTrue(schema.is_valid_reason("ops_loop_stop", "provider_rate_limit"))
+        self.assertTrue(schema.is_valid_reason("fallback", "provider_rate_limit"))
         self.assertFalse(schema.is_valid_reason("filter", "自由文本"))
         self.assertFalse(schema.is_valid_reason("branch", "start_sop"))
 

@@ -18,8 +18,9 @@ class ServiceFindModelsTests(unittest.TestCase):
         props = FIND_MODELS_ARGS_SCHEMA["properties"]
         for key in ("budget_min", "budget_max", "publish_start", "publish_end",
                     "publish_range", "model", "series", "params", "scope",
-                    "tags", "sort_by", "order", "limit"):
+                    "tags", "sort_by", "order", "limit", "exclude_previous"):
             self.assertIn(key, props)
+        self.assertEqual(FIND_MODELS_ORDERS, ("asc", "desc", "random"))
         self.assertEqual(props["scope"]["items"]["enum"], list(FIND_MODELS_SCOPES))
         self.assertEqual(props["tags"]["items"]["enum"],
                          list(FIND_MODELS_TAG_LABELS.keys()))
@@ -37,7 +38,10 @@ class ServiceFindModelsTests(unittest.TestCase):
         self.assertIn("find_models", prompt)
         self.assertIn("budget_max", prompt)
         self.assertIn("scope", prompt)
-        self.assertIn("order 和 limit 必须同时出现或同时省略", prompt)
+        self.assertIn("exclude_previous", prompt)
+        for series_name in ("净白 S", "净界 P", "天工 T", "云顶 X"):
+            self.assertIn(series_name, prompt)
+        self.assertIn("order 为 asc/desc 时必须与 limit 同时出现或同时省略", prompt)
         prompts = load_service_prompts()
         self.assertIn("find_models", prompts)
         block = service_prompt_block()

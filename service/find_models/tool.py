@@ -9,7 +9,14 @@ from .schema import (
     FIND_MODELS_PARAM_OPS,
     FIND_MODELS_SCOPES,
     FIND_MODELS_TAG_LABELS,
+    available_series_from_catalog,
 )
+
+_DYNAMIC_SERIES = available_series_from_catalog()
+_SERIES_DESC = (
+    "明确的系列名（仅限：" + "、".join(_DYNAMIC_SERIES) + "）；"
+    if _DYNAMIC_SERIES else "明确的系列名；"
+) + "像 X1/X2/P2/T2 这类子代型号名请填在 model 中，不要当成 series。"
 
 
 class FindModelsTool(ToolTemplate):
@@ -17,7 +24,8 @@ class FindModelsTool(ToolTemplate):
     display_name = "型号筛选与推荐"
     menu_description = (
         "用户要求按预算、户型、养宠、需求筛选或推荐具体型号，"
-        "或承接上一轮推荐继续追问更便宜/更新等条件时。"
+        "询问具体型号/系列的价格、档位与配置参数，"
+        "或承接上一轮推荐继续追问更便宜/更新/其余款式时。"
     )
     usage = (
         "按预算、发布时间、型号、系列、规格、特点和相对上一轮条件筛选或推荐型号。"
@@ -28,12 +36,15 @@ class FindModelsTool(ToolTemplate):
     guidance = (
         "使用要求：\n"
         "- 用户只问「最贵/最便宜/最新发布」时用 sort_by + order + limit: 1；"
-        "问「有哪些型号/型号清单」时可用 order: \"desc\", limit: 20。\n"
-        "- 追问「比刚才更便宜/更新」时填 scope，不要自己写筛选后的型号名。\n"
-        "- order 和 limit 必须同时出现或同时省略。\n"
+        "问「比较厉害/高配/主力机型」时优先加 sort_by: \"price\", order: \"desc\", limit: 5；"
+        "问「有哪些型号/型号清单」时可用 order: \"desc\", limit: 20；"
+        "未表达排序偏好时不要填 sort_by，执行器会默认随机展示。\n"
+        "- 追问「比刚才更便宜/更新」时填 scope；追问「其余几款/换一批/还有别的吗」时填 exclude_previous: true（可保留原筛选条件）。\n"
+        "- order 为 asc/desc 时必须与 limit 同时出现或同时省略；order 为 random 时可单独使用且不能与 sort_by 同用。\n"
         "\n示例：\n"
         "- 「3000以内适合养宠的」→ {\"budget_max\":3000,\"tags\":[\"pet_friendly\"]}\n"
         "- 「比刚才那款再便宜点的」→ {\"scope\":[\"cheaper\"]}\n"
+        "- 「其余8款呢」→ {\"budget_max\":5000,\"exclude_previous\":true,\"order\":\"desc\",\"limit\":20}\n"
         "- 「2025年发布的有哪些」→ {\"publish_range\":\"2025年\",\"order\":\"desc\",\"limit\":20}"
     )
     args_schema = FIND_MODELS_ARGS_SCHEMA
@@ -56,9 +67,7 @@ class FindModelsTool(ToolTemplate):
         ToolField("model", "string", False,
                   "用户点名的具体型号名，多个用逗号分隔（如「云顶 X2,净白 S1」）；不要把系列名当型号。",
                   nullable=True),
-        ToolField("series", "string", False,
-                  "明确的系列名（如「云顶 X系列」）；只有系列约束时才填。",
-                  nullable=True),
+        ToolField("series", "string", False, _SERIES_DESC, nullable=True),
         ToolField("params", "array<object>", False,
                   "规格条件数组，元素为 {key, op, value}；op 可选 " + " / ".join(FIND_MODELS_PARAM_OPS) + "。只有用户明确提到且可判断的规格才填。"),
         ToolField("scope", "array<string>", False,
@@ -71,10 +80,12 @@ class FindModelsTool(ToolTemplate):
                   "排序字段，常用 price（价格）或 publish_date（发布时间）。",
                   nullable=True),
         ToolField("order", "string", False,
-                  "排序方向，asc 或 desc；必须与 limit 同时出现或同时省略。",
+                  "排序方向，asc、desc 或 random；asc/desc 必须与 limit 同时出现或同时省略，random 可单独使用。",
                   enum=FIND_MODELS_ORDERS),
         ToolField("limit", "integer", False,
-                  "返回条数，1–50；必须与 order 同时出现或同时省略。"),
+                  "返回条数，1–50；与 asc/desc 同时出现或同时省略。"),
+        ToolField("exclude_previous", "boolean", False,
+                  "是否排除上一轮已展示的型号（用于「其余几款/换一批/还有别的吗」）。"),
     )
     return_mode = "text"
     return_form = "命中型号时返回格式化型号清单（支持直接展示给用户）；0 匹配时返回 observation 由模型结合上文给出放宽条件建议。"

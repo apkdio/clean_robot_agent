@@ -117,9 +117,16 @@ def validate_find_models(args: dict, ctx: Any = None) -> OpValidationResult:
     if isinstance(normalized.get("order"), str):
         normalized["order"] = normalized["order"].strip().lower()
 
-    has_order = normalized.get("order") is not None
+    order_val = normalized.get("order")
+    has_order = order_val is not None
     has_limit = normalized.get("limit") is not None
-    if has_order != has_limit:
+    if order_val == "random" and normalized.get("sort_by"):
+        return _fail(
+            "invalid_args",
+            "order='random' 不能与 sort_by 同时使用",
+            "order",
+        )
+    if order_val != "random" and has_order != has_limit:
         return _fail(
             "invalid_args",
             "order 和 limit 必须同时出现或同时省略",

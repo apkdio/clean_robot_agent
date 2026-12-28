@@ -249,8 +249,34 @@
   }
 
   // ── Session ID ──
-  // 页面加载时用 UUID 生成一次（刷新即新会话）；切换对话时更新
-  let sessionId = genUUID();
+  // 优先恢复当前标签页 sessionStorage，其次恢复上次活跃会话 localStorage（支持跨天重开直接点重答）；
+  // 点击「新建对话」会生成全新 UUID 并覆盖存储。
+  const TAB_SESSION_KEY = 'clean_robot_tab_session_id';
+  const LAST_SESSION_KEY = 'clean_robot_last_session_id';
+  const _VALID_SID_RE = /^[0-9A-Za-z_.-]{1,128}$/;
+
+  function readStoredSessionId() {
+    for (const storage of [window.sessionStorage, window.localStorage]) {
+      try {
+        const val = storage && storage.getItem(
+          storage === window.sessionStorage ? TAB_SESSION_KEY : LAST_SESSION_KEY);
+        if (val && val !== '.' && val !== '..' && _VALID_SID_RE.test(val)) {
+          return val;
+        }
+      } catch (e) { /* 忽略存储受限 */ }
+    }
+    return '';
+  }
+
+  function saveSessionId(sid) {
+    try { window.sessionStorage.setItem(TAB_SESSION_KEY, sid); } catch (e) {}
+    try { window.localStorage.setItem(LAST_SESSION_KEY, sid); } catch (e) {}
+  }
+
+  const _restoredSid = readStoredSessionId();
+  let sessionId = _restoredSid || genUUID();
+  saveSessionId(sessionId);
+  let sessionLoadSeq = 0;
 
   // ── Sessions ──
   const sessionDrawer = document.getElementById('sessionDrawer');
@@ -351,13 +377,17 @@
   }
 
   function newChat() {
+    sessionLoadSeq += 1;
     sessionId = genUUID();
+    saveSessionId(sessionId);
     clearChat();
     loadSessions();
   }
 
   function switchSession(sid) {
+    sessionLoadSeq += 1;
     sessionId = sid;
+    saveSessionId(sid);
     clearChat();
     loadSessionMessages(sid);
     closeSessions();
@@ -372,19 +402,50 @@
     welcome.style.display = 'block';
   }
 
+  function makeRetryBtn(query, botDiv, boundSid) {
+    const retry = document.createElement('div');
+    retry.className = 'retry-btn';
+    retry.innerHTML = '<i class="fa-solid fa-rotate-right"></i> 重新回答';
+    retry.title = '使用相同问题重新回答';
+    // 重发同样要走 isStreaming 状态机：不置位的话，重发期间再发新消息/再点重发
+    // 会撞服务端会话锁（409），且停止按钮对它无效；同时绑定 boundSid 防止切换会话后串发。
+    retry.addEventListener('click', async () => {
+      if (isStreaming || sessionId !== boundSid) return;
+      isStreaming = true;
+      streamingSid = boundSid;
+      setSendBtn(true);
+      try {
+        const bubble = botDiv.querySelector('.bubble');
+        const prev = botDiv.previousElementSibling;
+        const userBubble = (prev && prev.classList.contains('user')) ? prev : null;
+        await streamAnswer(query, botDiv, bubble, retry, true, userBubble, boundSid);
+        if (sessionId === boundSid) loadSessions();
+      } finally {
+        isStreaming = false;
+        streamingSid = null;
+        setSendBtn(false);
+        chatInput.focus();
+      }
+    });
+    return retry;
+  }
+
   async function loadSessionMessages(sid) {
+    const seq = ++sessionLoadSeq;
     try {
       const r = await fetch('/api/sessions/' + encodeURIComponent(sid) + '/messages');
       const data = await r.json();
-      if (sid !== sessionId) return;   // 过期响应：期间已切到别的会话
+      if (seq !== sessionLoadSeq || sid !== sessionId) return;   // 过期响应：期间已切到别的会话或新建对话
       const messages = data.messages || [];
       if (welcome) welcome.style.display = messages.length ? 'none' : 'block';
       if (!messages.length) return;
       let lastUser = '', lastAnchor = null;
+      let lastBotDiv = null, lastTurnUser = '', hasDanglingUser = false;
       messages.forEach(m => {
         if (m.role === 'user') {
           lastUser = m.content || '';
           lastAnchor = m.trace || null;   // 该轮的 trace 锚点：回标时直接定位，不靠 query 猜
+          hasDanglingUser = true;
           appendMessage('user', lastUser);
           return;
         }
@@ -392,7 +453,13 @@
         const div = appendMessage('bot', m.content || '');
         // 历史消息同样可标；栏上带创建时的会话与锚点，切走后再点也不会打到别的会话/别的轮次上
         if (div && lastUser) div.after(makeFeedbackBar(lastUser, sid, lastAnchor));
+        lastBotDiv = div;
+        lastTurnUser = lastUser;
+        hasDanglingUser = false;
       });
+      if (lastBotDiv && lastTurnUser && !hasDanglingUser) {
+        lastBotDiv.after(makeRetryBtn(lastTurnUser, lastBotDiv, sid));
+      }
     } catch (e) { /* 忽略加载失败 */ }
   }
 
@@ -412,8 +479,8 @@
     chatInput.style.height = Math.min(chatInput.scrollHeight, 120) + 'px';
   });
 
-  async function streamAnswer(query, botDiv, bubble, retry, isRetry, userBubble) {
-    const sidAtSend = sessionId;   // 本轮属于哪个会话：回答期间可能被切走
+  async function streamAnswer(query, botDiv, bubble, retry, isRetry, userBubble, boundSid) {
+    const sidAtSend = boundSid || sessionId;   // 本轮属于哪个会话：回答期间可能被切走
     // 重发复用的是同一个气泡：先把该气泡尾随的评价条摘掉——否则新旧两条并排，
     // 旧那条还写着「已记录」，看着像这次重发已经标过了。
     for (let sib = botDiv.nextElementSibling; sib;) {
@@ -437,10 +504,11 @@
       const r = await fetch('/api/chat/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query, session_id: sessionId, retry: !!isRetry })
+        body: JSON.stringify({ query, session_id: sidAtSend, retry: !!isRetry })
       });
       // 非 2xx（如 409 busy）不是 SSE 流，getReader 会解析不出任何帧、气泡永远转圈
       if (!r.ok) {
+        if (sidAtSend !== sessionId) return;
         let msg = `请求失败（${r.status}）`;
         try {
           const j = await r.json();
@@ -487,7 +555,7 @@
             hadError = true;
             streamedText = msg;
             bubble.innerHTML = md(msg);
-            scrollBottom();
+            if (sidAtSend === sessionId) scrollBottom();
             continue;
           }
           if (part.startsWith('data: ')) {
@@ -498,7 +566,7 @@
             try { chunk = JSON.parse(payload); } catch { chunk = payload; }
             streamedText += chunk;
             bubble.innerHTML = md(streamedText);
-            scrollBottom();
+            if (sidAtSend === sessionId) scrollBottom();
           }
         }
         if (stoppedByUser) break;
@@ -507,7 +575,7 @@
       if (stoppedByUser) {
         // 与后端回滚同一语义（「这一轮没发生」）：整对气泡移除，
         // trace 里仍留 aborted 记录做证据；刷新后历史（jsonl 已回滚）与实时视图一致
-        if (sidAtSend === sessionId) userBubble.remove();
+        if (sidAtSend === sessionId && userBubble) userBubble.remove();
         botDiv.remove();
         if (retry) retry.remove();
         return;
@@ -562,8 +630,10 @@
     appendMessage('user', query);
     chatInput.value = '';
     chatInput.style.height = 'auto';
+    const sidAtSend = sessionId;
+    saveSessionId(sidAtSend);
     isStreaming = true;
-    streamingSid = sessionId;
+    streamingSid = sidAtSend;
     setSendBtn(true);
 
     // Create bot bubble with loading dots
@@ -576,32 +646,11 @@
     const userBubble = [...chatMessages.querySelectorAll('.msg.user')].pop() || null;
 
     // Retry button below the bubble
-    const retry = document.createElement('div');
-    retry.className = 'retry-btn';
-    retry.innerHTML = '<i class="fa-solid fa-rotate-right"></i> 重新回答';
-    retry.title = '使用相同问题重新回答';
-    // 重发同样要走 isStreaming 状态机：不置位的话，重发期间再发新消息/再点重发
-    // 会撞服务端会话锁（409），且停止按钮对它无效
-    retry.addEventListener('click', async () => {
-      if (isStreaming) return;
-      isStreaming = true;
-      streamingSid = sessionId;
-      setSendBtn(true);
-      try {
-        await streamAnswer(query, botDiv, bubble, retry, true,
-          botDiv.previousElementSibling && botDiv.previousElementSibling.classList.contains('user')
-            ? botDiv.previousElementSibling : null);
-      } finally {
-        isStreaming = false;
-        streamingSid = null;
-        setSendBtn(false);
-        chatInput.focus();
-      }
-    });
+    const retry = makeRetryBtn(query, botDiv, sidAtSend);
     botDiv.after(retry);
 
     try {
-      await streamAnswer(query, botDiv, bubble, retry, false, userBubble);
+      await streamAnswer(query, botDiv, bubble, retry, false, userBubble, sidAtSend);
       loadSessions();
     } finally {
       isStreaming = false;
@@ -733,6 +782,7 @@
 
   // Init
   loadConfig();
+  if (_restoredSid) loadSessionMessages(sessionId);
 
   async function loadConfig() {
     try {
