@@ -10,7 +10,8 @@ import threading
 import time
 from datetime import datetime
 
-from config.word_dict_config import BEHAVIOR_BY_TAG, TRACE_NODE_LABELS, TRACE_NODE_STATUSES
+from config.trace_contract import BEHAVIOR_BY_TAG, TRACE_NODE_LABELS, TRACE_NODE_STATUSES
+from utils.tracing import NOOP_TRACER, Tracer
 from utils.log_tool import get_logger
 
 from mapper.trace import facts as fact_utils
@@ -176,7 +177,7 @@ def _apply_step(turn: dict, name: str, fields: dict) -> None:
              out={"label": fields.get("intent"),
                   "margin": _num(fields.get("margin"), 6),
                   "retry": retry.get("label"),
-                  "degraded": bool(fields.get("degraded"))})
+                  "degraded": bool(fields.get("degraded"))}, turn=turn)
     elif name == "rewrite":
         rw = turn["retrieval"].setdefault("rewrite", {})
         if fields.get("normalize") is not None:
@@ -185,7 +186,8 @@ def _apply_step(turn: dict, name: str, fields: dict) -> None:
             rw["via"] = fields.get("via")
             rw["effective_query"] = fields.get("effective_query")
             node("rewrite", out={"via": rw.get("via"),
-                                 "normalized": bool((rw.get("normalize") or {}).get("changed"))})
+                                 "normalized": bool((rw.get("normalize") or {}).get("changed"))},
+                 turn=turn)
     elif name == "retrieve":
         turn["_retrieved"] = True
         retried = bool(fields.get("retried"))
@@ -207,14 +209,14 @@ def _apply_step(turn: dict, name: str, fields: dict) -> None:
                 else:
                     node("retrieve", out={"domain": domain, "via": via,
                                           "n": fields.get("n_chunks"),
-                                          "retried": True})
+                                          "retried": True}, turn=turn)
             else:
                 node("retrieve", out={"domain": domain,
                                       "via": via,
-                                      "n": fields.get("n_chunks")})
+                                      "n": fields.get("n_chunks")}, turn=turn)
     elif name == "generate":
         turn["answer"]["model"] = fields.get("model")
-        node("generate", out={"model": fields.get("model")})
+        node("generate", out={"model": fields.get("model")}, turn=turn)
     elif name == "sop":
         turn["sop"].update(_scalars(fields))
         for key in ("slots", "result"):
@@ -225,19 +227,20 @@ def _apply_step(turn: dict, name: str, fields: dict) -> None:
     elif name == "sop_gate":
         turn["sop_gate"].update(_scalars(fields))
         node("sop.gate", status="skipped", by=fields.get("skipped"),
-             in_={"sop": fields.get("sop")})
+             in_={"sop": fields.get("sop")}, turn=turn)
     else:
         logger.warning("[Trace] step '%s' 未登记：只记事件，不写事实块", name)
 
 
-def step(name: str, **fields) -> None:
+def step(name: str, *, turn: dict | None = None, **fields) -> None:
     """记一个环节的事实，并同步到对应分层块。"""
-    turn = getattr(_local, "turn", None)
+    turn = turn if turn is not None else getattr(_local, "turn", None)
     if not turn:
         return
     try:
         _apply_step(turn, name, fields)
-        sidecar._event("step", name=name, facts=fact_utils.to_facts(fields))
+        sidecar._event("step", turn=turn, name=name,
+                       facts=fact_utils.to_facts(fields))
     except Exception:  # noqa: BLE001
         pass
 
@@ -261,59 +264,61 @@ def _current_parent(turn: dict):
 
 
 def begin_span(name: str, kind: str = "step", parent: int | None = None,
-               in_: dict = None):
+               in_: dict = None, *, turn: dict | None = None):
     """开一个 span；返回 id。父节点默认取当前 span 栈顶，in_ 记输入事实。"""
-    turn = getattr(_local, "turn", None)
+    turn = turn if turn is not None else getattr(_local, "turn", None)
     if not turn:
         return None
     if name not in TRACE_NODE_LABELS:
         raise ValueError("未登记的 trace 节点：%s" % name)
     if kind not in ("stage", "step", "action", "decision"):
         raise ValueError("未知 span kind：%s" % kind)
-    parent = _current_parent(turn) if parent is None else parent
-    span_id = _next_span_id(turn)
-    in_facts = fact_utils.to_facts(in_)
-    rec = {"id": span_id, "parent": parent, "node": name,
-           "kind": kind, "status": "running"}
-    if in_facts:
-        rec["in"] = in_facts
-    turn["path"].append(rec)
-    turn["span_stack"].append(span_id)
-    sidecar._event("span.begin", id=span_id, parent=parent, name=name, kind=kind,
-                   facts=in_facts)
+    with _lock:
+        parent = _current_parent(turn) if parent is None else parent
+        span_id = _next_span_id(turn)
+        in_facts = fact_utils.to_facts(in_)
+        rec = {"id": span_id, "parent": parent, "node": name,
+               "kind": kind, "status": "running"}
+        if in_facts:
+            rec["in"] = in_facts
+        turn["path"].append(rec)
+        turn["span_stack"].append(span_id)
+    sidecar._event("span.begin", turn=turn, id=span_id, parent=parent, name=name,
+                   kind=kind, facts=in_facts)
     return span_id
 
 
 def end_span(span_id: int | None, status: str = "ok", by: str = None,
-             out: dict = None, ms: int = None) -> None:
+             out: dict = None, ms: int = None, *, turn: dict | None = None) -> None:
     """关闭 span；主行只保留状态/耗时/短事实，具体事件已在 events 中。"""
-    turn = getattr(_local, "turn", None)
+    turn = turn if turn is not None else getattr(_local, "turn", None)
     if not turn or span_id is None:
         return
     if status not in TRACE_NODE_STATUSES:
         raise ValueError("未知 span status：%s" % status)
-    rec = next((n for n in turn["path"] if n.get("id") == span_id), None)
-    if rec is None:
-        logger.warning("[Trace] end_span 找不到 span：%s", span_id)
-        return
-    rec["status"] = status
-    if by:
-        rec["by"] = by
-    out_facts = fact_utils.to_facts(out)
-    if out_facts:
-        rec["out"] = out_facts
-    if ms is not None:
-        rec["ms"] = int(ms)
-    stack = turn.get("span_stack") or []
-    if span_id in stack:
-        stack[:] = stack[:stack.index(span_id)]
-    sidecar._event("span.end", id=span_id, status=status, by=by, ms=rec.get("ms"),
-                   facts=out_facts)
+    with _lock:
+        rec = next((n for n in turn["path"] if n.get("id") == span_id), None)
+        if rec is None:
+            logger.warning("[Trace] end_span 找不到 span：%s", span_id)
+            return
+        rec["status"] = status
+        if by:
+            rec["by"] = by
+        out_facts = fact_utils.to_facts(out)
+        if out_facts:
+            rec["out"] = out_facts
+        if ms is not None:
+            rec["ms"] = int(ms)
+        stack = turn.get("span_stack") or []
+        if span_id in stack:
+            stack[:] = stack[:stack.index(span_id)]
+    sidecar._event("span.end", turn=turn, id=span_id, status=status, by=by,
+                   ms=rec.get("ms"), facts=out_facts)
 
 
-def route(name: str, **facts) -> None:
+def route(name: str, *, turn: dict | None = None, **facts) -> None:
     """记一条「进门判断」的结论，并顺手落一个路径节点。"""
-    turn = getattr(_local, "turn", None)
+    turn = turn if turn is not None else getattr(_local, "turn", None)
     if not turn:
         return
     try:
@@ -321,35 +326,38 @@ def route(name: str, **facts) -> None:
         turn["route"].setdefault(name, {}).update(route_facts)
         if name not in _ROUTE_MIRRORED:
             node("route.%s" % name, status="hit" if facts.get("hit") else "ok",
-                 out=route_facts, kind="decision")
-        sidecar._event("route", name=name, facts=route_facts)
+                 out=route_facts, kind="decision", turn=turn)
+        sidecar._event("route", turn=turn, name=name, facts=route_facts)
     except Exception:  # noqa: BLE001
         pass
 
 
 def node(name: str, status: str = "ok", by: str = None, in_: dict = None,
-         out: dict = None, kind: str = "step") -> None:
-    """按执行顺序记一个节点；自动挂到当前 span 下。"""
-    turn = getattr(_local, "turn", None)
+         out: dict = None, kind: str = "step", *, parent: int | None = None,
+         turn: dict | None = None) -> None:
+    """按执行顺序记一个节点；可显式绑定 turn/parent，也可挂到当前 span 下。"""
+    turn = turn if turn is not None else getattr(_local, "turn", None)
     if not turn:
         return
     try:
-        rec = {"id": _next_span_id(turn), "parent": _current_parent(turn),
-               "node": name, "kind": kind, "status": status}
-        if by:
-            rec["by"] = by
-        in_facts = fact_utils.to_facts(in_)
-        out_facts = fact_utils.to_facts(out)
-        if in_facts:
-            rec["in"] = in_facts
-        if out_facts:
-            rec["out"] = out_facts
-        if name in turn["ms"]:
-            rec["ms"] = turn["ms"][name]
-        turn["path"].append(rec)
+        with _lock:
+            resolved_parent = _current_parent(turn) if parent is None else parent
+            rec = {"id": _next_span_id(turn), "parent": resolved_parent,
+                   "node": name, "kind": kind, "status": status}
+            if by:
+                rec["by"] = by
+            in_facts = fact_utils.to_facts(in_)
+            out_facts = fact_utils.to_facts(out)
+            if in_facts:
+                rec["in"] = in_facts
+            if out_facts:
+                rec["out"] = out_facts
+            if name in turn["ms"]:
+                rec["ms"] = turn["ms"][name]
+            turn["path"].append(rec)
         node_facts = {**in_facts, **out_facts}
-        sidecar._event("node", id=rec["id"], parent=rec["parent"], name=name,
-                       kind=kind, status=status, by=by,
+        sidecar._event("node", turn=turn, id=rec["id"], parent=rec["parent"],
+                       name=name, kind=kind, status=status, by=by,
                        facts=node_facts, ms=rec.get("ms"))
     except Exception as e:  # noqa: BLE001
         logger.warning("[Trace] node event failed: %s", e)
@@ -362,9 +370,10 @@ def stage(name: str, status: str = "ok", ms: int = None, out: dict = None) -> No
 
 
 def verify(checked: list, missing: list, action: str = "log", exempt: list = None,
-           skipped: list = None, unchecked: list = None) -> None:
+           skipped: list = None, unchecked: list = None, *,
+           turn: dict | None = None) -> None:
     """记答案校验结果：完整清单进 answer 块，路径节点只放计数和短摘要。"""
-    turn = getattr(_local, "turn", None)
+    turn = turn if turn is not None else getattr(_local, "turn", None)
     if not turn:
         return
     try:
@@ -386,78 +395,83 @@ def verify(checked: list, missing: list, action: str = "log", exempt: list = Non
                   "exempt_n": len(exempt), "unchecked_n": len(unchecked),
                   "unchecked": "/".join(unchecked)[:120] or "-",
                   "skipped": "/".join(skipped) or "-",
-                  "action": action})
+                  "action": action}, turn=turn)
     except Exception:  # noqa: BLE001
         pass
 
 
-def retrieval(**facts) -> None:
+def retrieval(*, turn: dict | None = None, **facts) -> None:
     """记检索这一段的控制流事实。"""
-    turn = getattr(_local, "turn", None)
+    turn = turn if turn is not None else getattr(_local, "turn", None)
     if not turn:
         return
     try:
-        turn["retrieval"].update(facts)
-        turn["_retrieved"] = True
-        sidecar._event("retrieval", facts=fact_utils.to_facts(facts))
+        with _lock:
+            turn["retrieval"].update(facts)
+            turn["_retrieved"] = True
+        sidecar._event("retrieval", turn=turn, facts=fact_utils.to_facts(facts))
     except Exception:  # noqa: BLE001
         pass
 
 
-def model_price(**facts) -> None:
+def model_price(*, turn: dict | None = None, **facts) -> None:
     """记录型号实时价格查询的结构化事实块（保留嵌套 counts）。"""
-    turn = getattr(_local, "turn", None)
+    turn = turn if turn is not None else getattr(_local, "turn", None)
     if not turn:
         return
     try:
         turn["model_price"] = dict(facts or {})
-        sidecar._event("model_price", facts=fact_utils.to_facts(facts or {}))
+        sidecar._event("model_price", turn=turn,
+                       facts=fact_utils.to_facts(facts or {}))
     except Exception:  # noqa: BLE001
         pass
 
 
-def note_behavior(tag: str, detail: dict = None) -> None:
+def note_behavior(tag: str, detail: dict = None, *, turn: dict | None = None) -> None:
     """记一个行为标签：tag 取最后一次（主行为），tags 保留全序列。"""
-    turn = getattr(_local, "turn", None)
+    turn = turn if turn is not None else getattr(_local, "turn", None)
     if not turn:
         return
     try:
-        turn["tag"] = tag
-        turn["tags"].append(tag)
-        detail_facts = fact_utils.to_facts(detail or {})
-        if detail_facts:
-            turn["detail"].update(detail_facts)
-        sidecar._event("behavior", tag=tag, facts=detail_facts)
+        with _lock:
+            turn["tag"] = tag
+            turn["tags"].append(tag)
+            detail_facts = fact_utils.to_facts(detail or {})
+            if detail_facts:
+                turn["detail"].update(detail_facts)
+        sidecar._event("behavior", turn=turn, tag=tag, facts=detail_facts)
     except Exception:  # noqa: BLE001
         pass
 
 
-def add_ms(name: str, started_at: float) -> None:
+def add_ms(name: str, started_at: float, *, turn: dict | None = None) -> None:
     """记某个环节耗时（传入 start 时的 time.perf_counter()）。"""
-    turn = getattr(_local, "turn", None)
+    turn = turn if turn is not None else getattr(_local, "turn", None)
     if not turn:
         return
     try:
         spent = int((time.perf_counter() - started_at) * 1000)
-        turn["ms"][name] = spent
-        target = _NODE_OF_STEP.get(name, name)
-        for rec in reversed(turn["path"]):
-            if rec.get("node") == target:
-                rec["ms"] = spent
-                break
-        sidecar._event("ms", name=name, ms=spent)
+        with _lock:
+            turn["ms"][name] = spent
+            target = _NODE_OF_STEP.get(name, name)
+            for rec in reversed(turn["path"]):
+                if rec.get("node") == target:
+                    rec["ms"] = spent
+                    break
+        sidecar._event("ms", turn=turn, name=name, ms=spent)
     except Exception:  # noqa: BLE001
         pass
 
 
-def note_error(exc: BaseException) -> None:
+def note_error(exc: BaseException, *, turn: dict | None = None) -> None:
     """记本轮异常（异常仍照常向上抛，这里只留痕）。"""
-    turn = getattr(_local, "turn", None)
+    turn = turn if turn is not None else getattr(_local, "turn", None)
     if not turn:
         return
     try:
         turn["error"] = "%s: %s" % (type(exc).__name__, exc)
-        sidecar._event("error", type=type(exc).__name__, message=str(exc)[:200])
+        sidecar._event("error", turn=turn, type=type(exc).__name__,
+                       message=str(exc)[:200])
     except Exception:  # noqa: BLE001
         pass
 
@@ -526,13 +540,14 @@ def chunk_records(ranked, max_chars: int = sidecar.CHUNK_MAX_CHARS) -> list:
     return out
 
 
-def chunks(ranked) -> None:
+def chunks(ranked, *, turn: dict | None = None) -> None:
     """记本轮召回的片段（含全文），由 end_turn() 落到 chunks 旁路。"""
-    turn = getattr(_local, "turn", None)
+    turn = turn if turn is not None else getattr(_local, "turn", None)
     if not turn:
         return
     try:
-        turn["_chunks"] = chunk_records(ranked)
+        with _lock:
+            turn["_chunks"] = chunk_records(ranked)
     except Exception:  # noqa: BLE001
         pass
 
@@ -623,3 +638,121 @@ def _finalize(turn: dict, reply: str) -> None:
                                  "parent": _current_parent(turn),
                                  "node": "retrieve", "kind": "step",
                                  "status": "skipped", "by": turn["branch"]})
+
+
+class BoundTracer:
+    """绑定 turn 与父 span 的窄接口实现，可安全跨线程传递。"""
+
+    def __init__(self, turn: dict, parent_span_id: int | None = None) -> None:
+        self._turn = turn
+        self._parent_span_id = parent_span_id
+
+    def node(self, name: str, status: str = "ok", by: str | None = None,
+             in_: dict | None = None, out: dict | None = None,
+             kind: str = "step") -> None:
+        node(name, status=status, by=by, in_=in_, out=out, kind=kind,
+             parent=self._parent_span_id, turn=self._turn)
+
+    def add_ms(self, name: str, started_at: float) -> None:
+        add_ms(name, started_at, turn=self._turn)
+
+    def record_retrieval(self, data: dict) -> None:
+        payload = dict(data or {})
+        retrieval(turn=self._turn, **payload)
+
+    def record_chunks(self, ranked: list) -> None:
+        chunks(ranked, turn=self._turn)
+
+    def step(self, name: str, **fields) -> None:
+        step(name, turn=self._turn, **fields)
+
+    def route(self, name: str, **facts) -> None:
+        route(name, turn=self._turn, **facts)
+
+    def behavior(self, tag: str, detail: dict | None = None) -> None:
+        note_behavior(tag, detail, turn=self._turn)
+
+    def verify(self, checked: list, missing: list, action: str = "log",
+               exempt: list | None = None, skipped: list | None = None,
+               unchecked: list | None = None) -> None:
+        verify(checked, missing, action=action, exempt=exempt,
+               skipped=skipped, unchecked=unchecked, turn=self._turn)
+
+    def note_error(self, exc: BaseException) -> None:
+        note_error(exc, turn=self._turn)
+
+    def begin_span(self, name: str, kind: str = "step",
+                   parent: int | None = None, in_: dict | None = None):
+        return begin_span(name, kind=kind, parent=parent, in_=in_,
+                          turn=self._turn)
+
+    def end_span(self, span_id, status: str = "ok", by: str | None = None,
+                 out: dict | None = None, ms: int | None = None) -> None:
+        end_span(span_id, status=status, by=by, out=out, ms=ms,
+                 turn=self._turn)
+
+    def model_price(self, **facts) -> None:
+        model_price(turn=self._turn, **facts)
+
+
+class ActiveTurnTracer:
+    """动态跟随当前线程活跃 turn；未开启 turn 时自动成为 no-op。"""
+
+    def node(self, name: str, status: str = "ok", by: str | None = None,
+             in_: dict | None = None, out: dict | None = None,
+             kind: str = "step") -> None:
+        node(name, status=status, by=by, in_=in_, out=out, kind=kind)
+
+    def add_ms(self, name: str, started_at: float) -> None:
+        add_ms(name, started_at)
+
+    def record_retrieval(self, data: dict) -> None:
+        retrieval(**dict(data or {}))
+
+    def record_chunks(self, ranked: list) -> None:
+        chunks(ranked)
+
+    def step(self, name: str, **fields) -> None:
+        step(name, **fields)
+
+    def route(self, name: str, **facts) -> None:
+        route(name, **facts)
+
+    def behavior(self, tag: str, detail: dict | None = None) -> None:
+        note_behavior(tag, detail)
+
+    def verify(self, checked: list, missing: list, action: str = "log",
+               exempt: list | None = None, skipped: list | None = None,
+               unchecked: list | None = None) -> None:
+        verify(checked, missing, action=action, exempt=exempt,
+               skipped=skipped, unchecked=unchecked)
+
+    def note_error(self, exc: BaseException) -> None:
+        note_error(exc)
+
+    def begin_span(self, name: str, kind: str = "step",
+                   parent: int | None = None, in_: dict | None = None):
+        return begin_span(name, kind=kind, parent=parent, in_=in_)
+
+    def end_span(self, span_id, status: str = "ok", by: str | None = None,
+                 out: dict | None = None, ms: int | None = None) -> None:
+        end_span(span_id, status=status, by=by, out=out, ms=ms)
+
+    def model_price(self, **facts) -> None:
+        model_price(**facts)
+
+
+_ACTIVE_TRACER = ActiveTurnTracer()
+
+
+def active_tracer() -> Tracer:
+    return _ACTIVE_TRACER
+
+
+def bind_tracer(parent_span_id: int | None = None,
+                turn: dict | None = None) -> Tracer:
+    target = turn if turn is not None else getattr(_local, "turn", None)
+    if not target:
+        return NOOP_TRACER
+    resolved_parent = _current_parent(target) if parent_span_id is None else parent_span_id
+    return BoundTracer(target, resolved_parent)

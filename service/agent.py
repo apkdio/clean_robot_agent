@@ -187,7 +187,8 @@ def _stage_pending_clarify(ctx: TurnContext) -> StageOutcome:
     if not pending:
         return Continue()
     biz = pending.get("biz") or "-"
-    result = _dispatch_clarify(ctx.session_id, biz, ctx.query, ctx.q)
+    result = _dispatch_clarify(ctx.session_id, biz, ctx.query, ctx.q,
+                               tracer=ctx.tracer)
     if result.code == CLARIFY_DONE:
         if result.handoff is not None:
             ctx.handoff = result.handoff
@@ -195,7 +196,8 @@ def _stage_pending_clarify(ctx: TurnContext) -> StageOutcome:
         return Finish(text=result.message)
     if result.code == CLARIFY_RESUME:
         ctx.query, ctx.q, ctx.enter_declined_turn, ctx.prefer_op = apply_resume(
-            result.data, ctx.query, ctx.q, ctx.enter_declined_turn, ctx.prefer_op)
+            result.data, ctx.query, ctx.q, ctx.enter_declined_turn, ctx.prefer_op,
+            tracer=ctx.tracer)
         return Continue(prefix=result.message)
     return Continue()
 
@@ -230,7 +232,8 @@ def _stage_active_sop(ctx: TurnContext) -> StageOutcome:
         _open_clarify(ctx.session_id, pending_store.BIZ_SOP_EXIT,
                       state={"sop_id": sop_id, "step": st.get("step"),
                              "slots": st.get("slots") or {}},
-                      trace_in={"sop": sop_id, "step": st.get("step")})
+                      trace_in={"sop": sop_id, "step": st.get("step")},
+                      tracer=ctx.tracer)
         _log_behavior("ask_clarify",
                       kind="confirm_exit_symbols" if symbols_only else "confirm_exit")
         return Finish(text=_EXIT_CONFIRM.format(sop=name))
@@ -331,7 +334,7 @@ def _stage_ops_decide(ctx: TurnContext) -> StageOutcome:
         from service.operations import note_ops
 
         ctx.op_note = note_ops(ctx.q, intent=ctx.intent, margin=ctx.margin,
-                               prefer=ctx.prefer_op)
+                               prefer=ctx.prefer_op, tracer=ctx.tracer)
     except Exception as e:  # noqa: BLE001
         logger.warning("[Ops] 判别失败，回退原链路：%s", e)
         ctx.op_note = {"usable": []}
@@ -362,7 +365,8 @@ def _stage_ops_clarify(ctx: TurnContext) -> StageOutcome:
     _open_clarify(ctx.session_id, pending_store.BIZ_OPS_CLARIFY,
                   state={"query": ctx.q},
                   options=[usable[0], usable[1]],
-                  trace_in={"top1": usable[0], "top2": usable[1], "gap": round(diff, 3)})
+                  trace_in={"top1": usable[0], "top2": usable[1], "gap": round(diff, 3)},
+                  tracer=ctx.tracer)
     _log_behavior("ask_clarify", kind="ops_clarify")
     from config.word_dict_config import OPERATION_LABELS
 
@@ -418,7 +422,8 @@ def _stage_intent_exit(ctx: TurnContext) -> StageOutcome:
         _log_behavior("chitchat")
         return Finish(stream=casual_stream(
             ctx.query, temperature=_llm_cfg().get("temperature", 0.3),
-            stop_check=ctx.stop_check, stream_chat_func=stream_chat))
+            stop_check=ctx.stop_check, stream_chat_func=stream_chat,
+            tracer=ctx.tracer))
     return Continue()
 
 
@@ -451,10 +456,14 @@ def _stage_retrieve(ctx: TurnContext) -> StageOutcome:
     else:
         domain_value, domain_via = _domain_filter(effective_query)
     retrieve_facts = {}
-    ranked = hr.search_with_scores(
-        effective_query,
-        filter={"file_name": domain_value} if domain_value else None,
-        trace_out=retrieve_facts)
+    from utils.tracing import accepts_kwarg
+    search_kwargs = {
+        "filter": {"file_name": domain_value} if domain_value else None,
+        "trace_out": retrieve_facts,
+    }
+    if accepts_kwarg(hr.search_with_scores, "tracer"):
+        search_kwargs["tracer"] = ctx.tracer
+    ranked = hr.search_with_scores(effective_query, **search_kwargs)
     chunks = [doc for doc, _score, _meta in ranked]
     trace_store.add_ms("retrieve", t0)
     trace_store.retrieval(**retrieve_facts)
@@ -467,7 +476,10 @@ def _stage_retrieve(ctx: TurnContext) -> StageOutcome:
                     rewrite_via, ctx.q[:40])
         retry_facts = {}
         first_n_chunks = len(chunks)
-        ranked = hr.search_with_scores(ctx.q, filter=None, trace_out=retry_facts)
+        retry_kwargs = {"filter": None, "trace_out": retry_facts}
+        if accepts_kwarg(hr.search_with_scores, "tracer"):
+            retry_kwargs["tracer"] = ctx.tracer
+        ranked = hr.search_with_scores(ctx.q, **retry_kwargs)
         chunks = [doc for doc, _score, _meta in ranked]
         # 重检是最终采用的结果：把 merge/passes 覆盖成重检事实，首轮数量留在 retry 里。
         retry_facts.update(
@@ -513,6 +525,7 @@ def _stage_generate(ctx: TurnContext) -> StageOutcome:
         temperature=_llm_cfg().get("temperature", 0.3),
         stop_check=ctx.stop_check,
         stream_chat_func=stream_chat,
+        tracer=ctx.tracer,
     ))
 
 
@@ -679,7 +692,9 @@ def ask_stream(request: ChatRequest, stop_check=None):
     completed = False
     reply_parts = []
     try:
-        for piece in _run_stages(TurnContext.from_request(req, stop_check)):
+        ctx = TurnContext.from_request(req, stop_check)
+        ctx.tracer = trace_store.bind_tracer()
+        for piece in _run_stages(ctx):
             reply_parts.append(piece)
             yield piece
         completed = not (stop_check is not None and stop_check())

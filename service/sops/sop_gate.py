@@ -7,7 +7,6 @@ from config.word_dict_config import (
     SOP_ENTER_FAILED_REPLY,
 )
 from mapper import pending_store
-from mapper import trace_store
 from service.clarify_service import (
     match_yes_no,
     register_clarify_handler,
@@ -16,6 +15,7 @@ from utils.dto.clarify import ClarifyResult
 from utils.log_tool import get_logger
 from service.safety import with_safety_hint
 from service.sops.runtime import enter_sop_result, note_sop, sop_name
+from mapper.tracing import ensure_tracer
 from service.turn_recorder import log_behavior
 
 logger = get_logger(name="sop_gate")
@@ -79,7 +79,7 @@ def _clarify_sop_enter(session_id: str, query: str, _q: str) -> ClarifyResult:
     if not sop_id:
         pending_store.close(session_id, pending_store.BIZ_SOP_ENTER)
         logger.warning("[Clarify] sop.enter 缺 sop，作废 session=%s", session_id)
-        trace_store.node("sop.enter_gate", status="skipped",
+        ensure_tracer().node("sop.enter_gate", status="skipped",
                          out={"decision": "missing_sop"})
         return ClarifyResult.drop()
     if sop_id not in SOPS:
@@ -100,7 +100,7 @@ def _clarify_sop_enter(session_id: str, query: str, _q: str) -> ClarifyResult:
         decision = "timeout"
     else:
         decision = "unknown"
-    trace_store.node("sop.enter_gate",
+    ensure_tracer().node("sop.enter_gate",
                      in_={"answer": query[:40], "entry": entry[:40]},
                      out={"decision": decision})
     if ans is True:

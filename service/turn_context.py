@@ -6,7 +6,7 @@ TurnContext 只放业务状态，不放 trace、不攒日志；阶段返回 Cont
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Any, Callable
 
 from utils.dto.handoff import Handoff
 from utils.dto.request import ChatRequest
@@ -33,12 +33,14 @@ class TurnContext:
     op_note: dict = field(default_factory=dict)
     chunks: list | None = None
     handoff: Handoff | None = None
+    tracer: Any = field(default=None, repr=False, compare=False)
 
     @classmethod
     def from_request(cls, request: ChatRequest,
-                     stop_check: Callable[[], bool] | None = None) -> "TurnContext":
+                     stop_check: Callable[[], bool] | None = None,
+                     tracer: Any = None) -> "TurnContext":
         return cls(request=request, query=request.query, q=request.query,
-                   stop_check=stop_check)
+                   stop_check=stop_check, tracer=tracer)
 
     @property
     def session_id(self) -> str:

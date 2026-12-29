@@ -11,12 +11,12 @@ from langchain_chroma import Chroma
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-from mapper import trace_store
 from utils.config_tool import get_config
 from utils.file_tools import extract_file, get_file_sha256_hex
 from gateway.llm_tool import get_embedding_model
 from utils.log_tool import get_logger
 from utils.path_tool import get_abs_path
+from mapper.tracing import ensure_tracer
 
 logger = get_logger(name="vector_store")
 
@@ -209,9 +209,11 @@ class DenseRetriever:
     """基于项目 Chroma 向量库的稠密检索器，返回 (Document, score) 元组。"""
 
     def search(
-        self, query: str, top_k: int | None = None, filter: dict | None = None
+        self, query: str, top_k: int | None = None, filter: dict | None = None,
+        tracer=None,
     ) -> list[tuple[Document, float]]:
         k = top_k if top_k is not None else _rag_cfg().get("retrieval", {}).get("dense_top_k", 10)
+        tracer = ensure_tracer(tracer)
         store = get_vector_store()
         embedding_fn = getattr(store, "_embedding_function", None)
         if embedding_fn is not None:
@@ -219,17 +221,17 @@ class DenseRetriever:
             # similarity_search_with_relevance_scores 等价，只是把耗时拆开。
             started = time.perf_counter()
             query_embedding = embedding_fn.embed_query(query)
-            trace_store.add_ms("embed_query", started)
+            tracer.add_ms("embed_query", started)
             started = time.perf_counter()
             results = store.similarity_search_by_vector_with_relevance_scores(
                 query_embedding, k=k, filter=filter)
-            trace_store.add_ms("chroma_dense", started)
+            tracer.add_ms("chroma_dense", started)
             relevance = store._select_relevance_score_fn()
             results = [(doc, relevance(score)) for doc, score in results]
         else:
             started = time.perf_counter()
             results = store.similarity_search_with_relevance_scores(query, k=k, filter=filter)
-            trace_store.add_ms("chroma_dense", started)
+            tracer.add_ms("chroma_dense", started)
 
         # 相关性阈值过滤（0 或未配置 = 不过滤）。bge-m3 + cosine 实测：领域内 query 通常
         # 0.36+，领域外（天气/闲聊/乱码）落在 0.16~0.24，0.25 压在噪声底噪之上。

@@ -8,6 +8,7 @@ from utils.dto.sop import SopStepResult
 from mapper import pending_store
 from mapper import trace_store
 from utils.log_tool import get_logger
+from mapper.tracing import ensure_tracer
 from service.turn_recorder import log_behavior
 
 logger = get_logger(name="sop_runtime")
@@ -51,7 +52,7 @@ def note_sop(session_id: str, sop_id: str = None, state: dict = None, **extra) -
     elif sop_id:
         fields.update(id=sop_id, done=True)
     if fields:
-        trace_store.step("sop", **fields)
+        ensure_tracer().step("sop", **fields)
 
 
 def enter_sop_result(session_id: str, sop_id: str, query: str, **detail) -> SopStepResult:
@@ -92,7 +93,7 @@ def reenter_sop_on_retry(session_id: str, query: str) -> tuple:
         return False, ""
     entry = str(get_last_sop(session_id).get("entry_query") or query)
     logger.info("[Retry] 重开 SOP: %s（入口 query=%s）", sop_id, entry[:40])
-    trace_store.node("sop.reenter", in_={"sop": sop_id, "entry": entry[:40]})
+    ensure_tracer().node("sop.reenter", in_={"sop": sop_id, "entry": entry[:40]})
     if sop_needs_enter_confirm(sop_id, entry):
         open_clarify(session_id, pending_store.BIZ_SOP_ENTER,
                      state={"sop": sop_id, "entry": entry},

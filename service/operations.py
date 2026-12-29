@@ -13,8 +13,8 @@ from config.word_dict_config import (
     OPS_CLARIFY_RETRY,
 )
 from mapper import pending_store
-from mapper import trace_store
 from service.clarify_service import match_op_choice, register_clarify_handler
+from mapper.tracing import ensure_tracer
 from service.hybrid_match import match as hybrid_match
 from utils.dto.clarify import ClarifyResult
 from utils.log_tool import get_logger
@@ -324,12 +324,12 @@ def _prefer_structured(usable: list, query: str) -> list:
 
 
 def note_ops(query: str, *, intent: str = None, margin: float = None,
-             prefer: str = None) -> dict:
+             prefer: str = None, tracer=None) -> dict:
     """判定并落 trace 的 route.ops，返回 {ops, usable, state, winner, why}。
 
     usable 是主链路派发顺序：scoring=on 时按分数、否则按表序。
     """
-    from mapper import trace_store
+    tracer = ensure_tracer(tracer)
     mode, floor, gap = _cfg_opts(_ops_cfg())
     raw = probe(query)
     scores, scoring = score_all(query) if mode != "off" else ({}, "off")
@@ -392,7 +392,7 @@ def note_ops(query: str, *, intent: str = None, margin: float = None,
         if below and mode == "on":
             note["not_mine"] = "/".join("%s=%.2f" % (o, scores.get(o, 0.0)) for o in below)
     note["scoring_status"] = scoring
-    trace_store.route("ops", **note)
+    tracer.route("ops", **note)
     # 注意顺序：note 里的 scores 是给 trace 的字符串，返回给主链路的是分数表
     return {"ops": raw, "usable": usable, **note, "scores": scores}
 
@@ -416,23 +416,24 @@ def _clarify_ops(session_id: str, query: str, _q: str) -> ClarifyResult:
     if len(opts) == 1:
         # 单候选不是真正的二选一；直接按唯一候选继续，避免拼出 "1=x，2=-"。
         pending_store.close(session_id, pending_store.BIZ_OPS_CLARIFY)
-        trace_store.node("ops.clarify", status="skipped",
-                         in_={"top1": opts[0]},
-                         out={"pick": opts[0]})
+        ensure_tracer().node("ops.clarify", status="skipped",
+                             in_={"top1": opts[0]},
+                             out={"pick": opts[0]})
         return ClarifyResult.resume(st.get("query") or query, prefer_op=opts[0])
 
     pick = match_op_choice(query, opts)
     if pick:
         pending_store.close(session_id, pending_store.BIZ_OPS_CLARIFY)
-        trace_store.node("ops.clarify",
-                         in_={"top1": opts[0], "top2": opts[1] if len(opts) > 1 else "-"},
-                         out={"pick": pick})
+        ensure_tracer().node(
+            "ops.clarify",
+            in_={"top1": opts[0], "top2": opts[1] if len(opts) > 1 else "-"},
+            out={"pick": pick})
         return ClarifyResult.resume(st.get("query") or query, prefer_op=pick)
     if retry >= 1:
         pending_store.close(session_id, pending_store.BIZ_OPS_CLARIFY)
-        trace_store.node("ops.clarify", status="miss",
-                         in_={"top1": opts[0] if opts else "-"},
-                         out={"pick": opts[0] if opts else "-"})
+        ensure_tracer().node("ops.clarify", status="miss",
+                             in_={"top1": opts[0] if opts else "-"},
+                             out={"pick": opts[0] if opts else "-"})
         return ClarifyResult.resume(
             st.get("query") or query,
             prefix=CLARIFY_GUESS.format(a=_label(opts[0])) + "\n\n" if opts else "",

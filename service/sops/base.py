@@ -7,8 +7,8 @@ import hashlib
 import json
 import time
 
-from mapper import trace_store
 from utils.dto.sop import ExtractResult, SopStepResult
+from mapper.tracing import ensure_tracer
 from utils.log_tool import get_logger
 from utils.prompts_tool import render
 from service.safety import with_safety_hint
@@ -230,7 +230,7 @@ def _load_session(session_id: str):
         logger.warning("[SOP] SOP 定义已变，作废旧状态：sop=%s 状态指纹=%s 现定义=%s（session=%s）",
                        session.get("sop_id"), session.get("def_ver") or "无", cur, session_id)
         # 留下痕（节点与状态都在闭集里；by 的新取值见 notes/TRACE.md）
-        trace_store.node("sop.active", status="skipped", by="stale_def",
+        ensure_tracer().node("sop.active", status="skipped", by="stale_def",
                          in_={"sop": session.get("sop_id"),
                               "def": "%s→%s" % (session.get("def_ver") or "无", cur)})
         _session_store.delete(session_id)
@@ -438,7 +438,7 @@ def _ask_text(step: dict, key: str, ctx: dict,
 def _close_step(span_id, status: str, out: dict) -> None:
     """关闭当前 sop.step span；span_id 为空时 no-op。"""
     if span_id is not None:
-        trace_store.end_span(span_id, status=status, out=out)
+        ensure_tracer().end_span(span_id, status=status, out=out)
 
 
 def _write_extract_trace(result: ExtractResult) -> None:
@@ -449,7 +449,7 @@ def _write_extract_trace(result: ExtractResult) -> None:
     if not isinstance(fact, dict) or not fact.get("node"):
         logger.warning("[SOP] extract trace 缺 node，忽略：%r", fact)
         return
-    trace_store.node(
+    ensure_tracer().node(
         str(fact["node"]),
         status=str(fact.get("status") or "ok"),
         in_=fact.get("in"),
@@ -481,7 +481,7 @@ def _run(session_id: str, user_input: str, session: dict = None) -> SopStepResul
             step_in = {"i": session["step"], "type": step["type"],
                        "slot": step.get("slot"), "retry": session.get("retry_count", 0)}
             step_out = {}
-            step_span = trace_store.begin_span("sop.step", kind="step", in_=step_in)
+            step_span = ensure_tracer().begin_span("sop.step", kind="step", in_=step_in)
             step_status = "ok"
 
             def _record(entry):
@@ -655,14 +655,14 @@ def _run(session_id: str, user_input: str, session: dict = None) -> SopStepResul
         _close_step(step_span, "error", step_out if "step_out" in locals() else {})
         step_span = None
         cur = steps[session["step"]] if session["step"] < len(steps) else {}
-        trace_store.node("sop.step_error", status="error",
+        ensure_tracer().node("sop.step_error", status="error",
                          in_={"step": session["step"], "type": cur.get("type"), "slot": cur.get("slot")})
         ended = True        # 让下面的 finally 不再把状态写回去
         _end(session_id)
         raise
     finally:
         _close_step(step_span, "ok", step_out if "step_out" in locals() else {})
-        trace_store.step("sop", flow=flow)
+        ensure_tracer().step("sop", flow=flow)
         # 会话未结束（停在 ask 等下一轮）→ 保存最新状态
         if not ended:
             _save_session(session_id, session)

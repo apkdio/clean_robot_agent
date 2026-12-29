@@ -9,10 +9,10 @@ import json
 import re
 from dataclasses import asdict
 
-from mapper import trace_store
 from utils.dto.model_query import (FindModelsResult, ModelQueryConstraints,
                                    PriceRange, PublishRange)
 from utils.log_tool import get_logger
+from mapper.tracing import ensure_tracer
 from utils.metadata_rules import format_model_line
 from service.metadata_query import extract_series, resolve_budget_range
 from utils.prompts_tool import render
@@ -209,7 +209,7 @@ def is_model_catalog_intent(query: str) -> bool:
     return hybrid_match(query, words, stage="model:catalog") or bool(MODEL_LIST_RE.search(query or ""))
 
 
-def resolve_model_query(query: str):
+def resolve_model_query(query: str, *, tracer=None):
     """按预算/日期筛选型号；无约束或无结果返回 None，由 agent 回退 RAG。"""
     resolved = resolve_model_constraints(query)
     if resolved is None:
@@ -223,11 +223,12 @@ def resolve_model_query(query: str):
         out["dropped"] = ",".join(result.dropped)
     if result.notes:
         out["notes"] = json.dumps(result.notes, ensure_ascii=False)
-    trace_store.node("find_models", status=status,
-                     in_={"kind": kind,
-                          "constraint_detail": json.dumps(asdict(constraints),
-                                                          ensure_ascii=False, default=str)},
-                     out=out)
+    ensure_tracer(tracer).node(
+        "find_models", status=status,
+        in_={"kind": kind,
+             "constraint_detail": json.dumps(asdict(constraints),
+                                             ensure_ascii=False, default=str)},
+        out=out)
     if result.dropped or not models:
         return None
     return FindModelsResult(models=models, dropped=result.dropped, notes=result.notes,

@@ -15,8 +15,8 @@ from config.word_dict_config import (
     TAG_ORDER,
 )
 from service.model_catalog import find_models_result
-from mapper import trace_store
 from utils.log_tool import get_logger
+from mapper.tracing import ensure_tracer
 from utils.metadata_rules import extract_price_constraint, format_model_line
 from service.metadata_query import extract_series
 from service.model_query import format_constraints, parse_publish
@@ -134,7 +134,7 @@ def _search(slots: dict):
 
     if dropped:
         dropped = list(dict.fromkeys(dropped))
-        trace_store.node("find_models", status="degraded", by="slot_invalid",
+        ensure_tracer().node("find_models", status="degraded", by="slot_invalid",
                          in_={"dropped": ",".join(dropped)}, out={"n": 0})
         logger.warning("[ModelQuery] dropped invalid/abandoned slots: %s", dropped)
         return {"count": 0, "list": "", "models": [],
@@ -142,7 +142,7 @@ def _search(slots: dict):
 
     result = find_models_result(args)
     if result.dropped:
-        trace_store.node("find_models", status="degraded", by="invalid_args",
+        ensure_tracer().node("find_models", status="degraded", by="invalid_args",
                          in_={"dropped": ",".join(result.dropped)},
                          out={"n": 0})
         logger.warning("[ModelQuery] dropped find_models args: %s", result.dropped)

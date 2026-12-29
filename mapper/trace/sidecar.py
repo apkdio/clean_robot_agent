@@ -47,11 +47,12 @@ def _event_lock(path: str) -> threading.Lock:
         return _event_locks.setdefault(path, threading.Lock())
 
 
-def _event(event: str, **facts) -> None:
+def _event(event: str, *, turn=None, **facts) -> None:
     """旁路事件日志：执行中逐条追加，进程崩溃后仍可复原到崩溃前一步。"""
     from mapper.trace import write
 
-    turn = getattr(write._local, "turn", None) or getattr(write._local, "event_turn", None)
+    if turn is None:
+        turn = getattr(write._local, "turn", None) or getattr(write._local, "event_turn", None)
     if not turn:
         return
     try:

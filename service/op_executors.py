@@ -7,9 +7,9 @@ from __future__ import annotations
 import re
 
 from service import turn_recorder
-from mapper import trace_store
 from utils.dto.executor import ExecOutcome, NotMine, Reply
 from utils.log_tool import get_logger
+from mapper.tracing import tracer_from_ctx
 from service.model_query import (format_model_query, is_model_detail_query,
                                resolve_model_query)
 from service.query_rewrite import history_block
@@ -54,7 +54,7 @@ def _models_from_previous_turn(session_id: str):
     return found if 0 < len(found) <= 3 else []
 
 
-def _resolve_model_query(session_id: str, query: str):
+def _resolve_model_query(session_id: str, query: str, *, tracer=None):
     """型号查询兜底：先绑定上一轮推荐，绑定不到再让 LLM 从上下文提取型号名。"""
     if not is_model_detail_query(query):
         return None
@@ -80,7 +80,7 @@ def _resolve_model_query(session_id: str, query: str):
         if models:
             from service.model_price import enrich_models
 
-            models = enrich_models(models)
+            models = enrich_models(models, tracer=tracer)
             set_last_models(session_id, models)
             aspect = extract_model_aspect(query)
             if aspect:
@@ -96,16 +96,16 @@ def exec_followup(ctx: TurnContext) -> ExecOutcome:
 
     reply = handle_followup(ctx.session_id, ctx.q)
     if reply:
-        trace_store.node("followup", status="hit")
+        tracer_from_ctx(ctx).node("followup", status="hit")
         turn_recorder.log_behavior("structured_answer", kind="followup")
         return Reply(reply)
     return NotMine()
 
 
 def exec_model(ctx: TurnContext) -> ExecOutcome:
-    reply = _resolve_model_query(ctx.session_id, ctx.q)
+    reply = _resolve_model_query(ctx.session_id, ctx.q, tracer=tracer_from_ctx(ctx))
     if reply:
-        trace_store.node("model_query", status="hit")
+        tracer_from_ctx(ctx).node("model_query", status="hit")
         turn_recorder.log_behavior("structured_answer", kind="model_detail")
         return Reply(reply)
     return NotMine()
@@ -116,7 +116,8 @@ def exec_find_models(ctx: TurnContext) -> ExecOutcome:
     from service.model_query import (constraints_to_slots, has_unsupported_param,
                                      is_model_catalog_intent)
 
-    result = resolve_model_query(ctx.q)
+    tracer = tracer_from_ctx(ctx)
+    result = resolve_model_query(ctx.q, tracer=tracer)
     if result and not has_unsupported_param(ctx.q):
         set_last_models(ctx.session_id, result.models)
         turn_recorder.log_behavior("structured_answer",
@@ -125,7 +126,7 @@ def exec_find_models(ctx: TurnContext) -> ExecOutcome:
         return Reply(format_model_query(result))
     if is_model_catalog_intent(ctx.q):
         if ctx.enter_declined_turn:
-            trace_store.step("sop_gate", skipped="declined_turn", sop="model_query")
+            tracer.step("sop_gate", skipped="declined_turn", sop="model_query")
             return NotMine()
         result = enter_sop_result(ctx.session_id, "model_query", ctx.q,
                                   slots=constraints_to_slots(ctx.q))
@@ -151,16 +152,17 @@ def exec_service_point(ctx: TurnContext) -> ExecOutcome:
         except Exception as e:  # noqa: BLE001
             logger.warning("[ServicePoint] LLM city extract failed: %s", e)
     query_city = cities[0] if len(cities) == 1 else None
-    trace_store.node("service_point", status="hit",
-                     out={"mode": "llm_city" if query_city and city_via == "llm"
-                          else ("query_city" if query_city else "sop")})
+    tracer = tracer_from_ctx(ctx)
+    tracer.node("service_point", status="hit",
+                out={"mode": "llm_city" if query_city and city_via == "llm"
+                     else ("query_city" if query_city else "sop")})
     if query_city:
         points, _ = search_service_points(lng=query_city["lng"], lat=query_city["lat"])
         origin = query_city.get("cn_name") or query_city.get("name") or ""
         turn_recorder.log_behavior("structured_answer", kind="service_point")
         return Reply(format_service_points(points, origin))
     if ctx.enter_declined_turn:
-        trace_store.step("sop_gate", skipped="declined_turn", sop="service_point")
+        tracer.step("sop_gate", skipped="declined_turn", sop="service_point")
         return NotMine()
     if (sop_needs_enter_confirm("service_point", ctx.q)
             and not enter_declined(ctx.session_id, "service_point")):
@@ -184,18 +186,19 @@ def exec_sop(ctx: TurnContext) -> ExecOutcome:
         return NotMine()
     gate = sop_needs_enter_confirm(sop_id, ctx.q)
     strong = sop_has_strong_trigger(sop_id, ctx.q)
-    trace_store.node("sop.match", status="hit",
-                     out={"sop": sop_id, "gate": gate, "strong": strong})
+    tracer = tracer_from_ctx(ctx)
+    tracer.node("sop.match", status="hit",
+                out={"sop": sop_id, "gate": gate, "strong": strong})
     if gate:
         if ctx.enter_declined_turn:
             # 同一轮刚拒绝进入：先答原问题，强触发也不能反向把用户拉回 SOP。
             logger.info("[SOP] enter declined this turn, skip gate: %s", sop_id)
-            trace_store.step("sop_gate", skipped="declined_turn", sop=sop_id)
+            tracer.step("sop_gate", skipped="declined_turn", sop=sop_id)
             return NotMine()
         if enter_declined(ctx.session_id, sop_id):
             if not strong:
                 logger.info("[SOP] enter declined, skip gate: %s", sop_id)
-                trace_store.step("sop_gate", skipped="declined", sop=sop_id)
+                tracer.step("sop_gate", skipped="declined", sop=sop_id)
                 return NotMine()
             result = enter_sop_result(ctx.session_id, sop_id, ctx.q, via="strong")
             return Reply(result.reply, handoff=result.handoff)

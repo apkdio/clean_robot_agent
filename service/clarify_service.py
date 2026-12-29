@@ -11,11 +11,11 @@ from collections.abc import Callable
 
 from config.word_dict_config import OPERATION_LABELS as _OPERATION_LABELS
 from mapper import pending_store
-from mapper import trace_store
 from utils.dto.clarify import ClarifyData, ClarifyResult
 from utils.dto import clarify as _clarify_dto
 from utils.log_tool import get_logger
 from utils.selection import parse_index
+from mapper.tracing import ensure_tracer
 
 logger = get_logger(name="clarify_service")
 
@@ -66,24 +66,27 @@ def _ensure_builtin_handlers() -> None:
         raise
 
 
-def dispatch_clarify(session_id: str, biz: str, query: str, q: str) -> ClarifyResult:
+def dispatch_clarify(session_id: str, biz: str, query: str, q: str,
+                     *, tracer=None) -> ClarifyResult:
     """按 biz 分派。未知 biz 必须显式消费状态，避免下一轮反复卡在同一条 pending。"""
+    tracer = ensure_tracer(tracer)
     pending = pending_store.peek(session_id) or {}
     facts = {"biz": biz, "retry": int(pending.get("retry") or 0)}
     handler = clarify_handler(biz)
     if handler is None:
         logger.warning("[Clarify] 未登记的业务 %r，关闭状态 session=%s", biz, session_id)
-        trace_store.node("clarify", status="skipped", in_=facts,
-                         out={"by": "no_handler"})
+        tracer.node("clarify", status="skipped", in_=facts,
+                    out={"by": "no_handler"})
         pending_store.close(session_id, biz)
         return ClarifyResult.drop()
-    trace_store.node("clarify", in_=facts)
+    tracer.node("clarify", in_=facts)
     return handler(session_id, query, q)
 
 
 def apply_resume(data: ClarifyData, query: str, q: str, enter_declined_turn: bool,
-                 prefer_op: str | None) -> tuple:
+                 prefer_op: str | None, *, tracer=None) -> tuple:
     """把 resume 载荷应用到本轮状态，返回 (query, q, declined, prefer)。"""
+    tracer = ensure_tracer(tracer)
     if data.enter_declined:
         enter_declined_turn = True
     if data.prefer_op:
@@ -96,7 +99,7 @@ def apply_resume(data: ClarifyData, query: str, q: str, enter_declined_turn: boo
             from utils.query_normalizer import normalize
 
             q = normalize(query)
-            trace_store.step("rewrite", normalize={"changed": q != query, "text": q[:120]})
+            tracer.step("rewrite", normalize={"changed": q != query, "text": q[:120]})
         else:
             q = query
     return query, q, enter_declined_turn, prefer_op
@@ -140,8 +143,9 @@ def match_yes_no(query: str, gate: str = "exit") -> bool | None:
 
 
 def open_clarify(session_id: str, biz: str, state: dict = None,
-                 trace_in: dict = None, **data) -> dict:
+                 trace_in: dict = None, *, tracer=None, **data) -> dict:
     """开澄清并落统一节点：提问轮能追到「开了哪个澄清、覆盖了谁的」。"""
+    tracer = ensure_tracer(tracer)
     prev = pending_store.peek(session_id)
     rec = pending_store.ask(session_id, biz, state=state, **data)
     opts = data.get("options") or []
@@ -149,6 +153,6 @@ def open_clarify(session_id: str, biz: str, state: dict = None,
              "options": "/".join(opts) if opts else "-"}
     if trace_in:
         facts.update(trace_in)
-    trace_store.node("clarify.open", in_=facts,
-                     out={"replaces": (prev or {}).get("biz") or "-"})
+    tracer.node("clarify.open", in_=facts,
+                out={"replaces": (prev or {}).get("biz") or "-"})
     return rec

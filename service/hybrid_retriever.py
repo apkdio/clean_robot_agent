@@ -14,9 +14,10 @@ from typing import Dict, List, Tuple
 
 from langchain_core.documents import Document
 
-from mapper import trace_store
 from utils.config_tool import get_config
 from utils.log_tool import get_logger
+from mapper.tracing import ensure_tracer
+from utils.tracing import accepts_kwarg
 from gateway.reranker import rerank
 from utils.rrf_fusion import reciprocal_rank_fusion
 from mapper.sparse_retriever import SparseRetriever
@@ -51,12 +52,13 @@ class HybridRetriever:
     # ------------------------------------------------------------------
 
     def _retrieve(self, query: str, filter: dict | None,
-                  facts: dict | None = None) -> List[Tuple[Document, float, Dict]]:
+                  facts: dict | None = None, tracer=None) -> List[Tuple[Document, float, Dict]]:
         """一次召回：双路 → RRF → 精排，返回未按阈值过滤的有序候选。
 
         返回 [(doc, score, meta), ...]（分数降序），交给 search() 决定怎么用；
         传入 facts 时把这一遍的各路条数与精排进出写进去（trace 用，不改行为）。
         """
+        tracer = ensure_tracer(tracer)
         cfg = _rag_cfg()
         retrieval_cfg = cfg.get("retrieval", {})
         rerank_cfg = cfg.get("rerank", {})
@@ -66,12 +68,15 @@ class HybridRetriever:
         candidate_top_k = rerank_cfg.get("candidate_top_k", final_top_k) if rerank_on else final_top_k
 
         # 1. 稠密（带 metadata 过滤；内部已按 retrieval.score_threshold 过滤）
-        dense_results = self.dense.search(query, filter=filter)
+        if accepts_kwarg(self.dense.search, "tracer"):
+            dense_results = self.dense.search(query, filter=filter, tracer=tracer)
+        else:
+            dense_results = self.dense.search(query, filter=filter)
 
         # 2. 稀疏（在 BM25 候选之上再套用过滤）
         started = time.perf_counter()
         sparse_results = self.sparse.search(query, filter=filter)
-        trace_store.add_ms("bm25_score", started)
+        tracer.add_ms("bm25_score", started)
 
         # 3. RRF 融合
         fused = reciprocal_rank_fusion(dense_results, sparse_results, top_k=candidate_top_k)
@@ -80,7 +85,7 @@ class HybridRetriever:
         started = time.perf_counter()
         reranked = rerank(query, fused) if rerank_on else None
         if rerank_on:
-            trace_store.add_ms("rerank", started)
+            tracer.add_ms("rerank", started)
         if reranked is not None:
             out, degraded = reranked, False
         else:
@@ -95,15 +100,18 @@ class HybridRetriever:
                                  "in": len(fused), "out": len(out), "degraded": degraded})
         return out
 
-    def search(self, query: str, filter: dict | None = None) -> List[Document]:
+    def search(self, query: str, filter: dict | None = None, *,
+               tracer=None) -> List[Document]:
         """双路召回 + RRF + 精排，返回 Document 列表（数量由 retrieval.final_top_k 控制）。
 
         同上，只要文档；需要分数与来源时用 search_with_scores()。
         """
-        return [doc for doc, _score, _meta in self.search_with_scores(query, filter=filter)]
+        return [doc for doc, _score, _meta in
+                self.search_with_scores(query, filter=filter, tracer=tracer)]
 
     def search_with_scores(
-        self, query: str, filter: dict | None = None, trace_out: dict | None = None
+        self, query: str, filter: dict | None = None, trace_out: dict | None = None,
+        *, tracer=None,
     ) -> List[Tuple[Document, float, Dict]]:
         """与 search() 同一条链路，额外返回每条的分数与来源 meta（供 trace 记录片段）。
 
@@ -124,7 +132,11 @@ class HybridRetriever:
         threshold = rerank_cfg.get("score_threshold", 0) or 0
 
         facts = {}
-        ranked = self._retrieve(query, filter, facts)
+        tracer = ensure_tracer(tracer)
+        if accepts_kwarg(self._retrieve, "tracer"):
+            ranked = self._retrieve(query, filter, facts, tracer=tracer)
+        else:
+            ranked = self._retrieve(query, filter, facts)
         degraded = bool((facts.get("rerank") or {}).get("degraded"))
         facts["pass"] = 1
         passes = [facts]
@@ -143,7 +155,10 @@ class HybridRetriever:
             )
             first_keys = {doc.page_content for doc, _s, _m in ranked}
             facts2 = {}
-            fallback = self._retrieve(query, None, facts2)
+            if accepts_kwarg(self._retrieve, "tracer"):
+                fallback = self._retrieve(query, None, facts2, tracer=tracer)
+            else:
+                fallback = self._retrieve(query, None, facts2)
             facts2["pass"] = 2
             passes.append(facts2)
             ranked = self._merge_pools(ranked, fallback, final_top_k)

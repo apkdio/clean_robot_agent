@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import time
 
-from mapper import trace_store
 from mapper.model_price_repo import fetch_prices
 from mapper.models_repo import match_key
 from utils.config_tool import get_config
 from utils.log_tool import get_logger
 from utils.model_price import resolve_price
+from mapper.tracing import ensure_tracer
 
 logger = get_logger(name="model_price")
 
@@ -35,7 +35,7 @@ def _trace_input(ids: list[str]) -> dict:
     return {"model_id": "*"}
 
 
-def enrich_models(models, *, now=None, trace: bool = True) -> list:
+def enrich_models(models, *, now=None, trace: bool = True, tracer=None) -> list:
     """按 mode 给型号列表补充实时价格概要；off 返回原列表。"""
     items = list(models or [])
     current_mode = mode()
@@ -47,11 +47,12 @@ def enrich_models(models, *, now=None, trace: bool = True) -> list:
     if not unique_ids:
         return items
 
+    tracer = ensure_tracer(tracer)
     span_id = None
     started = time.perf_counter()
     if trace:
-        span_id = trace_store.begin_span("model_price", kind="step",
-                                         in_=_trace_input(unique_ids))
+        span_id = tracer.begin_span("model_price", kind="step",
+                                    in_=_trace_input(unique_ids))
 
     fetched = {}
     fatal = False
@@ -94,8 +95,8 @@ def enrich_models(models, *, now=None, trace: bool = True) -> list:
     }
     status = "degraded" if fatal else ("ok" if hit else "miss")
     if trace:
-        trace_store.model_price(**summary)
-        trace_store.end_span(
+        tracer.model_price(**summary)
+        tracer.end_span(
             span_id,
             status=status,
             out={

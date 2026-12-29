@@ -17,9 +17,9 @@ from config.word_dict_config import (
     SAFETY_HINT as SAFETY_HINT_TEMPLATE,
     SAFETY_STOP_REPLY,
 )
-from mapper import trace_store
 from utils.config_tool import get_config
 from utils.log_tool import get_logger
+from mapper.tracing import ensure_tracer
 
 logger = get_logger(name="safety")
 
@@ -156,7 +156,7 @@ def safety_hint_text(session_id: str) -> str | None:
 
 
 def with_safety_hint(reply: str, session_id: str, *, by: str = "",
-                     sop: str = "") -> str:
+                     sop: str = "", tracer=None) -> str:
     """在重问话术后追加软提醒；不满足条件或已存在时原样返回。"""
     if not reply:
         return reply
@@ -166,8 +166,9 @@ def with_safety_hint(reply: str, session_id: str, *, by: str = "",
     hint = decision.reply
     if hint in reply:
         return reply
-    trace_store.node("guard.safety_hint", status="hit",
-                     in_={"by": by or "-", "sop": sop or "-",
-                          "danger": decision.word or "-"},
-                     out={"chars": len(hint)})
+    ensure_tracer(tracer).node(
+        "guard.safety_hint", status="hit",
+        in_={"by": by or "-", "sop": sop or "-",
+             "danger": decision.word or "-"},
+        out={"chars": len(hint)})
     return reply + "\n\n" + hint

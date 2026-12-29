@@ -51,6 +51,7 @@ clean_robot_agent/
 │   ├── redis.yaml               # Redis 连接与各 TTL（可选，缺失即走本地内存降级）
 │   ├── mysql.yaml               # MySQL 连接（可选，仅型号实时价格使用；缺失时回退静态价格）
 │   ├── word_dict_config.py      # 词表配置中心（情绪/退出/域/触发/症状/型号系列/词表型正则/固定话术等集中管理）
+│   ├── trace_contract.py        # Trace/反馈闭集契约（节点、状态、行为 branch、反馈原因）
 │   └── *_template.yaml          # 对应模板（含注释说明，复制后填值）
 ├── data/
 │   ├── knowledge/               # 知识库源文件（txt/pdf，热更新监控目录）
@@ -169,6 +170,7 @@ clean_robot_agent/
 | `utils/dto/` | 跨层返回体契约（叶子包）：`stage.py` 控制流、`executor.py` 执行体结果、`clarify.py` 澄清结果、`sop.py` SOP 步骤、`model_query.py` 型号查询结果、`request.py` 一轮请求体、`transport.py` 会话事件 |
 | `service/turn_context.py` | 本轮状态单：`TurnContext` 内聚 `ChatRequest`（session / retry），保留可变的 `query / q`；阶段返回体从 `utils/dto/stage.py` 兼容导出 |
 | `service/turn_recorder.py` | 旁路记录门面：行为标签与 trace 节点；不存第二份 trace 状态 |
+| `utils/tracing.py` / `mapper/tracing.py` | 窄接口 `Tracer` / `NoopTracer` 与运行期解析：service / retrieval 只依赖它写 trace 子步骤；Stage 通过 `BoundTracer` 注入当前 turn/span |
 | `service/domain_router.py` | 知识域打分与检索 filter：top1 单域 / top2 双域 / 无域全库兜底 |
 | `service/query_rewrite.py` | 上下文承接与改写：历史挑选、规则拼接、LLM 改写与忠实性校验 |
 | `service/clarify_service.py` | 澄清机制层：按 biz 分派、登记 handler、载荷恢复与 `ClarifyResult`；SOP 门在 `service/sops/sop_gate.py`、操作澄清在 `service/operations.py` 注册，未登记 biz 显式消费并落 `clarify/skipped` |
