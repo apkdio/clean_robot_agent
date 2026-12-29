@@ -6,7 +6,7 @@ from unittest import mock
 
 from context import store as session_store
 from provider.mock_client import build_mock_provider
-from service import chat_service as cs
+from app_service import chat_service as cs
 from trace import store as trace_store
 from webapp.app import create_app
 

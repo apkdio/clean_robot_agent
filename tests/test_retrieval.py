@@ -5,7 +5,6 @@ import unittest
 from common.embedding import EmbeddingClient
 from retrieval.filters import (
     FilterConfig,
-    apply_llm_relevance,
     deterministic_filter,
     filter_candidates,
 )
@@ -146,40 +145,6 @@ class FilterTests(unittest.TestCase):
         self.assertEqual(result.n_chunks if hasattr(result, "n_chunks") else result.n_kept, 1)
         self.assertEqual(result.dropped_reasons,
                          "domain_mismatch:1,duplicate:1,empty:1,inject_filtered:1,low_score:1")
-
-    def test_llm_relevance_can_only_drop_kept_candidates(self):
-        candidates = [
-            _candidate("s1-r1", "云顶 X2 价格", score=0.9, rank=1),
-            _candidate("s1-r2", "不相关", score=0.1, rank=2),
-            _candidate("s1-r3", "部分相关", score=0.8, rank=3),
-        ]
-        # s1-r2 已被确定性分数过滤；LLM 判 relevant 也不能把它放回。
-        result = apply_llm_relevance(
-            deterministic_filter(candidates, config=FilterConfig(score_threshold=0.2)),
-            {"s1-r1": "irrelevant", "s1-r2": "relevant", "s1-r3": "partial",
-             "s9-r1": "irrelevant"},
-        )
-        self.assertEqual([c.cid for c in result.kept], ["s1-r3"])
-        self.assertEqual([c.filter_reason for c in result.dropped
-                          if c.cid == "s1-r1"], ["irrelevant"])
-        self.assertEqual(result.reasons.get("irrelevant"), 1)
-
-    def test_relevance_judge_uses_question_baseline(self):
-        seen = {}
-
-        def judge(question, briefs):
-            seen["question"] = question
-            seen["ids"] = [b["cid"] for b in briefs]
-            return {"s1-r1": "irrelevant"}
-
-        result = filter_candidates(
-            [_candidate("s1-r1", "关键字命中但不回答", rank=1)],
-            relevance_judge=judge, question="用户原始问题",
-        )
-        self.assertEqual(seen["question"], "用户原始问题")
-        self.assertEqual(seen["ids"], ["s1-r1"])
-        self.assertEqual(result.n_kept, 0)
-        self.assertEqual(result.dropped[0].filter_reason, "irrelevant")
 
 
 class RetrievalTraceTests(unittest.TestCase):

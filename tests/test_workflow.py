@@ -5,7 +5,7 @@ import unittest
 from common.word_dict import BLOCK_INJECT_REPLY
 from context import store as session_store
 from stages.contracts import Continue, Finish
-from stages.guards import RecordUserGuard
+from stages.record_user import RecordUserGuard
 from stages.runner import StageSpec
 from trace import read
 from trace import store as trace_store
@@ -44,10 +44,10 @@ class WorkflowTests(unittest.TestCase):
 
     def test_default_stages_chain(self):
         stages = default_stages()
-        self.assertEqual([s.id for s in stages],
+        self.assertEqual([s.stage_id for s in stages],
                          ["inject_guard", "record_user", "decision_loop",
                           "ops_loop", "generation"])
-        self.assertEqual([s.node for s in stages],
+        self.assertEqual([s.trace_node for s in stages],
                          ["stage.inject_guard", "stage.record_user",
                           "stage.decision_loop", "stage.ops_loop",
                           "stage.generate"])
@@ -135,8 +135,7 @@ class WorkflowTests(unittest.TestCase):
         def broken(ctx):
             raise RuntimeError("boom")
 
-        stages = [StageSpec("record_user", "stage.record_user",
-                            RecordUserGuard(session_store)),
+        stages = [RecordUserGuard(session_store),
                   StageSpec("ops_loop", "stage.ops_loop", broken)]
         with self.assertRaises(RuntimeError):
             Workflow(stages).run("wf-error", "q")
@@ -153,8 +152,7 @@ class WorkflowTests(unittest.TestCase):
         def broken(ctx):
             raise RuntimeError("boom")
 
-        stages = [StageSpec("record_user", "stage.record_user",
-                            RecordUserGuard(session_store)),
+        stages = [RecordUserGuard(session_store),
                   StageSpec("ops_loop", "stage.ops_loop", broken)]
         with self.assertRaises(RuntimeError):
             Workflow(stages).run("wf-keep", "第二轮")
@@ -169,8 +167,7 @@ class WorkflowTests(unittest.TestCase):
         def stage(ctx):
             return Finish(stream=stream())
 
-        stages = [StageSpec("record_user", "stage.record_user",
-                            RecordUserGuard(session_store)),
+        stages = [RecordUserGuard(session_store),
                   StageSpec("ops_loop", "stage.ops_loop", stage)]
         gen = Workflow(stages).iter_run("wf-abort", "中途停止")
         self.assertEqual(next(gen), "first")

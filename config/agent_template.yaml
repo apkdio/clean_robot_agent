@@ -9,10 +9,6 @@ loop:
   temperature: 0.0
   max_tokens: 2048
   timeout_ms: 30000
-  max_turns: 1
-  max_search_turns: 3
-  max_tool_calls: 5
-  invalid_retries: 1
   max_observation_chars: 4000
   decision_max_attempts: 3
   ops_max_turns: 3
@@ -28,7 +24,6 @@ context:
   max_history_msgs: 8
   max_history_tokens: 2000
   max_context_tokens: 4000
-  max_tool_chars: 1200
 
 decision:
   allowed_ops:

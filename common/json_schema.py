@@ -1,7 +1,15 @@
-"""LoopProvider 使用的最小 JSON Schema 校验子集。"""
+"""通用最小 JSON Schema 校验子集与紧凑序列化，供 common/provider/service/stages 共用。"""
 from __future__ import annotations
 
+import json
 from typing import Any
+
+
+def schema_json(schema: dict | None) -> str:
+    """将 JSON Schema 序列化为紧凑单行文本；空 schema 显式返回提示。"""
+    if not schema:
+        return "（无固定 schema）"
+    return json.dumps(schema, ensure_ascii=False, separators=(",", ":"))
 
 _TYPES = {
     "object": dict,

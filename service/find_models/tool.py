@@ -1,8 +1,13 @@
 """find_models 的 ToolTemplate 声明与动态提示词契约。"""
 from __future__ import annotations
 
-from service.tool_template import ToolField, ToolTemplate
+from typing import Any
 
+from common.tracing import tracer_from_ctx
+from ops.base import OpError, OpReply
+from service.base import ToolField, ToolTemplate
+
+from .executor import _execute_find_models
 from .schema import (
     FIND_MODELS_ARGS_SCHEMA,
     FIND_MODELS_ORDERS,
@@ -11,6 +16,7 @@ from .schema import (
     FIND_MODELS_TAG_LABELS,
     available_series_from_catalog,
 )
+from .validator import normalize_find_models_args, validate_find_models_business
 
 _DYNAMIC_SERIES = available_series_from_catalog()
 _SERIES_DESC = (
@@ -33,6 +39,7 @@ class FindModelsTool(ToolTemplate):
         "如果用户完全没有提供任何可查询条件，应先向用户确认预算或偏好等关键条件，"
         "不要编造型号、参数、预算或标签。"
     )
+    supports_direct_reply = True
     guidance = (
         "使用要求：\n"
         "- 用户只问「最贵/最便宜/最新发布」时用 sort_by + order + limit: 1；"
@@ -96,3 +103,39 @@ class FindModelsTool(ToolTemplate):
             "命中后可直接作为结构化回复输出，0 匹配时返回提示语供模型引导。",
         ),
     )
+
+    @classmethod
+    def normalize_args(cls, args: dict, ctx: Any = None) -> dict | OpError:
+        return normalize_find_models_args(args, ctx)
+
+    @classmethod
+    def on_schema_error(
+        cls, errors: list[str], normalized: dict, ctx: Any = None,
+    ) -> OpError:
+        if "$: min_properties" in errors:
+            return OpError(
+                code="invalid_args",
+                message="find_models args 不能为空，至少提供一个查询条件",
+                retryable=True,
+            )
+        return super().on_schema_error(errors, normalized, ctx)
+
+    @classmethod
+    def validate_business_args(cls, args: dict, ctx: Any = None) -> dict | OpError:
+        return validate_find_models_business(args, ctx)
+
+    @classmethod
+    def on_validation_error(cls, error: OpError, ctx: Any = None) -> OpError:
+        tracer_from_ctx(ctx).node(
+            "ops.step", status="degraded",
+            by=error.code or "invalid_args",
+            in_={"step": "validate_args"},
+        )
+        return error
+
+    @classmethod
+    def execute(cls, ctx: Any, args: dict, **kwargs: Any) -> OpReply | OpError:
+        return _execute_find_models(
+            ctx, args,
+            previous_assistant_text=kwargs.get("previous_assistant_text"),
+        )

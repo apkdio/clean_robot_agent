@@ -47,7 +47,7 @@ class TraceV5Tests(unittest.TestCase):
             "ms": 12, "max_turns": 1, "tools": [], "degraded": False,
         })
         trace_store.decision_loop({
-            "provider": "loop", "state": "knowledge_search",
+            "provider": "loop", "state": "execute_ops",
             "max_attempts": 3, "attempts": 1,
             "attempt_log": [{"attempt": 1, "status": "ok", "errors": []}],
             "stop_reason": "sufficient", "errors": [],
@@ -177,8 +177,8 @@ class TraceV5Tests(unittest.TestCase):
 
     def test_sidecar_event_protects_envelope_and_flattens_facts(self):
         from trace import sidecar
-        sidecar.event("probe", v=999, ts="fake", session_id="hijack",
-                      event="forged", facts={"domain": "robot", "v": 999})
+        trace_store.event("probe", v=999, ts="fake", session_id="hijack",
+                          event="forged", facts={"domain": "robot", "v": 999})
         rows = trace_store.events_of(self.sid)
         row = next(item for item in rows if item.get("event") == "probe")
         self.assertEqual(row["v"], sidecar.SIDE_VERSION)
@@ -244,6 +244,30 @@ class TraceV5Tests(unittest.TestCase):
         self.assertIn("retrieval: steps=1", text)
         self.assertIn("kept=2/5", text)
         self.assertIn("llm_calls: 1", text)
+
+    def test_bound_tracer_cross_thread_and_reset_session_seq(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        parent_id = trace_store.begin_span("ops.exec", kind="action")
+        tracer = trace_store.bind_tracer(parent_span_id=parent_id)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(
+                tracer.node, "ops.step", status="ok",
+                in_={"step": "worker"},
+            ).result()
+        trace_store.end_span(parent_id, status="ok")
+        trace_store.end_turn(reply="done")
+
+        latest = read.latest_turn(self.sid)
+        row = read.read_turn(self.sid, latest["date"], latest["turn_index"])
+        exec_node = next(n for n in row["path"] if n["node"] == "ops.exec")
+        step_node = next(n for n in row["path"] if n["node"] == "ops.step")
+        self.assertEqual(step_node["parent"], exec_node["id"])
+        self.assertEqual(step_node["in"]["step"], "worker")
+        self.assertIs(trace_store.event_turn()["turn_index"], 1)
+
+        trace_store.reset_session_seq(self.sid)
+        self.assertFalse(any(k[1] == self.sid for k in trace_store._SEQ))
 
 
 if __name__ == "__main__":

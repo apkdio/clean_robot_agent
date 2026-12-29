@@ -212,15 +212,6 @@ def set_session_title(session_id: str, title: str) -> dict:
     return update_meta(session_id, title=str(title or ""))
 
 
-def get_last_models(session_id: str) -> list:
-    value = _load_meta(session_id).get("last_models")
-    return list(value) if isinstance(value, list) else []
-
-
-def set_last_models(session_id: str, models) -> dict:
-    return update_meta(session_id, last_models=list(models or []))
-
-
 def _read_rows(path: str) -> list[tuple[str, dict]]:
     rows: list[tuple[str, dict]] = []
     if not path or not os.path.isfile(path):

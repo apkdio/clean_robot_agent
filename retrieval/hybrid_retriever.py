@@ -7,12 +7,12 @@ from typing import Dict, List, Tuple
 
 from common.config import get_config
 from common.logging import get_logger
+from common.tracing import accepts_kwarg, ensure_tracer
 from retrieval.dense_retriever import DenseRetriever, build_hybrid_index
 from retrieval.reranker import rerank
 from retrieval.rrf import reciprocal_rank_fusion
 from retrieval.sparse_retriever import SparseRetriever
 from retrieval.version import current_version
-from trace import store as trace_store
 
 logger = get_logger("retrieval.hybrid")
 
@@ -22,8 +22,11 @@ def _rag_cfg() -> dict:
 
 
 class HybridRetriever:
-    def __init__(self, dense=None, sparse=None, rerank_fn=None) -> None:
-        self.dense = dense if dense is not None else DenseRetriever()
+    def __init__(self, dense=None, sparse=None, rerank_fn=None,
+                 tracer=None) -> None:
+        self.tracer = tracer
+        self.dense = (dense if dense is not None
+                      else DenseRetriever(tracer=tracer))
         self.sparse = sparse if sparse is not None else SparseRetriever()
         self.rerank_fn = rerank_fn if rerank_fn is not None else rerank
 
@@ -33,7 +36,9 @@ class HybridRetriever:
         return n
 
     def _retrieve(self, query: str, filter: dict | None,
-                  facts: dict | None = None) -> List[Tuple[object, float, Dict]]:
+                  facts: dict | None = None, *,
+                  tracer=None) -> List[Tuple[object, float, Dict]]:
+        active_tracer = ensure_tracer(tracer if tracer is not None else self.tracer)
         cfg = _rag_cfg()
         retrieval_cfg = cfg.get("retrieval", {})
         rerank_cfg = cfg.get("rerank", {})
@@ -43,7 +48,10 @@ class HybridRetriever:
                            if rerank_on else final_top_k)
         dense_degraded = sparse_degraded = False
         try:
-            dense_results = self.dense.search(query, filter=filter)
+            dense_kwargs = {"filter": filter}
+            if accepts_kwarg(self.dense.search, "tracer"):
+                dense_kwargs["tracer"] = active_tracer
+            dense_results = self.dense.search(query, **dense_kwargs)
         except Exception as exc:  # noqa: BLE001
             dense_degraded = True
             dense_results = []
@@ -57,7 +65,7 @@ class HybridRetriever:
             sparse_results = []
             logger.warning("[Hybrid] sparse failed, fall back to dense: %s",
                            type(exc).__name__)
-        trace_store.add_ms("bm25_score", started)
+        active_tracer.add_ms("bm25_score", started)
         if dense_degraded and sparse_degraded:
             raise RuntimeError("both dense and sparse retrieval failed")
         fused = reciprocal_rank_fusion(dense_results, sparse_results,
@@ -65,7 +73,7 @@ class HybridRetriever:
         started = time.perf_counter()
         reranked = self.rerank_fn(query, fused) if rerank_on else None
         if rerank_on:
-            trace_store.add_ms("rerank", started)
+            active_tracer.add_ms("rerank", started)
         if reranked is not None:
             out, degraded = reranked, False
             score_kind = "rerank"
@@ -88,13 +96,15 @@ class HybridRetriever:
             )
         return out
 
-    def search(self, query: str, filter: dict | None = None):
-        return [doc for doc, _score, _meta in self.search_with_scores(query, filter=filter)]
+    def search(self, query: str, filter: dict | None = None, *, tracer=None):
+        return [doc for doc, _score, _meta in self.search_with_scores(
+            query, filter=filter, tracer=tracer)]
 
     def search_with_scores(self, query: str, filter: dict | None = None,
-                           trace_out: dict | None = None):
+                           trace_out: dict | None = None, *, tracer=None):
         if not self.sparse.is_ready:
             self.ensure_sparse_index()
+        active_tracer = ensure_tracer(tracer if tracer is not None else self.tracer)
         cfg = _rag_cfg()
         retrieval_cfg = cfg.get("retrieval", {})
         rerank_cfg = cfg.get("rerank", {})
@@ -103,7 +113,7 @@ class HybridRetriever:
         threshold = rerank_cfg.get("score_threshold", 0) or 0
 
         facts: dict = {}
-        ranked = self._retrieve(query, filter, facts)
+        ranked = self._retrieve(query, filter, facts, tracer=active_tracer)
         degraded = bool((facts.get("rerank") or {}).get("degraded"))
         facts["pass"] = 1
         passes = [facts]
@@ -111,7 +121,7 @@ class HybridRetriever:
         if rerank_on and not degraded and threshold > 0 and top1 < threshold and filter is not None:
             first_keys = {doc.page_content for doc, _s, _m in ranked}
             facts2: dict = {}
-            fallback = self._retrieve(query, None, facts2)
+            fallback = self._retrieve(query, None, facts2, tracer=active_tracer)
             facts2["pass"] = 2
             passes.append(facts2)
             ranked = self._merge_pools(ranked, fallback, final_top_k)

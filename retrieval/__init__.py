@@ -3,10 +3,8 @@ from retrieval.chunking import split_document_text, split_numbered_entries, spli
 from retrieval.filters import (
     FilterConfig,
     FilterResult,
-    apply_llm_relevance,
     deterministic_filter,
     filter_candidates,
-    normalize_relevance_verdicts,
 )
 from retrieval.hybrid_retriever import (
     HybridRetriever,
@@ -16,7 +14,6 @@ from retrieval.hybrid_retriever import (
 from retrieval.search_tool import SearchResult, SearchTool
 from retrieval.service import (
     SearchKnowledgeResult,
-    build_search_tool_spec,
     format_search_observation,
     search_knowledge,
     search_observation_payload,
@@ -27,10 +24,9 @@ from retrieval.types import Candidate, Document
 __all__ = [
     "Candidate", "Document", "FilterConfig", "FilterResult", "HybridRetriever",
     "SearchKnowledgeResult", "SearchResult", "SearchTool",
-    "apply_llm_relevance", "build_search_tool_spec",
     "deterministic_filter", "filter_candidates", "format_search_observation",
     "search_observation_payload", "search_trace_summary",
-    "get_hybrid_retriever", "normalize_relevance_verdicts",
+    "get_hybrid_retriever",
     "reset_hybrid_retriever", "search_knowledge",
     "split_document_text", "split_numbered_entries", "split_text",
 ]

@@ -168,8 +168,10 @@ def reset_session(sid: str) -> None:
             shutil.rmtree(directory, ignore_errors=True)
     except Exception:  # noqa: BLE001
         pass
-    for key in [k for k in list(trace_store._SEQ) if k[1] == sid]:
-        trace_store._SEQ.pop(key, None)
+    try:
+        trace_store.reset_session_seq(sid)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 # ──────────────────────────────────────────────────────────────
@@ -231,24 +233,14 @@ def evalset_meta(path: str | os.PathLike) -> dict:
 
 def build_eval_stages(provider: Any, *, message_sink: Any = None,
                       ops_registry: Any = None):
-    """与 workflow.default_stages 同链，只把 GenerationStage 的节流关掉。"""
-    from context import store as session_store
-    from stages.decision_loop import DecisionLoopStage
-    from stages.generation import GenerationStage
-    from stages.guards import InjectGuard, RecordUserGuard
-    from stages.ops_loop import OpsLoopStage
-    from stages.runner import StageSpec
+    """直接复用 workflow.default_stages，只把 GenerationStage 的节流关掉。"""
+    from workflow import default_stages
 
-    sink = message_sink if message_sink is not None else session_store
-    return (
-        StageSpec("inject_guard", "stage.inject_guard", InjectGuard(sink)),
-        StageSpec("record_user", "stage.record_user", RecordUserGuard(sink)),
-        StageSpec("decision_loop", "stage.decision_loop",
-                  DecisionLoopStage(provider=provider, history_source=sink)),
-        StageSpec("ops_loop", "stage.ops_loop",
-                  OpsLoopStage(provider=provider, history_source=sink,
-                               registry=ops_registry)),
-        StageSpec("generation", "stage.generate", GenerationStage(chunk_delay_ms=0)),
+    return default_stages(
+        message_sink=message_sink,
+        provider=provider,
+        ops_registry=ops_registry,
+        chunk_delay_ms=0,
     )
 
 

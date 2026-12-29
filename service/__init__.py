@@ -1,84 +1,45 @@
-"""业务服务目录：每个服务维护 ToolTemplate 元数据、schema 与 executor。"""
+"""业务服务目录：由 ToolTemplate 子类统一承载契约、入参校验与执行 workflow。"""
 from __future__ import annotations
 
-from .manifest import ServiceManifest
-from .tool_template import ToolContractError, ToolField, ToolTemplate, validate_tool
+from .base import ToolContractError, ToolField, ToolTemplate, validate_tool
 from . import find_models, knowledge_search, service_point
-from .find_models.executor import execute_find_models
-from .find_models.validator import validate_find_models
-from .knowledge_search.executor import execute_knowledge_search
-from .service_point.executor import execute_service_point
-from validation.decision_loop import pass_validator, validate_knowledge_search
+from .find_models.tool import FindModelsTool
+from .knowledge_search.tool import KnowledgeSearchTool
+from .service_point.tool import ServicePointTool
 
-SERVICE_MANIFEST: dict[str, ServiceManifest] = {
-    "find_models": ServiceManifest(
-        name="find_models",
-        module=find_models,
-        tool=find_models.TOOL,
-        executor=execute_find_models,
-        validator=validate_find_models,
-        supports_direct_reply=True,
-    ),
-    "knowledge_search": ServiceManifest(
-        name="knowledge_search",
-        module=knowledge_search,
-        tool=knowledge_search.TOOL,
-        executor=execute_knowledge_search,
-        validator=validate_knowledge_search,
-        supports_direct_reply=False,
-    ),
-    "service_point": ServiceManifest(
-        name="service_point",
-        module=service_point,
-        tool=service_point.TOOL,
-        executor=execute_service_point,
-        validator=pass_validator,
-        supports_direct_reply=True,
-    ),
+SERVICE_MANIFEST: dict[str, type[ToolTemplate]] = {
+    "find_models": FindModelsTool,
+    "knowledge_search": KnowledgeSearchTool,
+    "service_point": ServicePointTool,
 }
-
-SERVICE_MODULES = {name: entry.module for name, entry in SERVICE_MANIFEST.items()}
 
 
 def get_service_tool(op_name: str) -> type[ToolTemplate] | None:
-    entry = SERVICE_MANIFEST.get(str(op_name or "").strip())
-    if entry is None:
-        return None
-    tool = entry.tool
+    tool = SERVICE_MANIFEST.get(str(op_name or "").strip())
     return tool if isinstance(tool, type) and issubclass(tool, ToolTemplate) else None
 
 
 def validate_service_tools() -> None:
-    """启动/测试自检：服务名、ToolTemplate、executor/validator 契约必须完整。"""
-    for name, entry in SERVICE_MANIFEST.items():
-        if entry.name != name:
-            raise ToolContractError(
-                "service %s 的 manifest.name=%r 不一致" % (name, entry.name))
-        tool = get_service_tool(name)
-        if tool is None:
-            raise ToolContractError("service %s 缺少 ToolTemplate" % name)
+    """启动/测试自检：服务名、ToolTemplate 契约与 run 入口必须完整。"""
+    for name, tool in SERVICE_MANIFEST.items():
+        if not isinstance(tool, type) or not issubclass(tool, ToolTemplate):
+            raise ToolContractError("service %s 不是 ToolTemplate 子类" % name)
         if tool.name != name:
             raise ToolContractError(
                 "service %s 的 ToolTemplate.name=%r 不一致" % (name, tool.name))
         validate_tool(tool)
-        if not callable(entry.executor):
-            raise ToolContractError("service %s 的 executor 不可调用" % name)
-        if entry.validator is not None and not callable(entry.validator):
-            raise ToolContractError("service %s 的 validator 不可调用" % name)
+        if not callable(getattr(tool, "run", None)):
+            raise ToolContractError("service %s 的 run 入口不可调用" % name)
 
 
 def validate_service_registry(allowed_ops=None) -> None:
-    """校验 manifest、executor 注册和 decision.allowed_ops 是否一致。"""
+    """校验 manifest、executor 注册（tool.run）和 decision.allowed_ops 是否一致。"""
     validate_service_tools()
     from ops.base import get_executor
-    from validation import get_validator
-    for name, entry in SERVICE_MANIFEST.items():
-        if get_executor(name) is not entry.executor:
+    for name, tool in SERVICE_MANIFEST.items():
+        if get_executor(name) is not tool.run:
             raise ToolContractError(
-                "service %s 的 executor 未按 manifest 注册" % name)
-        if entry.validator is not None and get_validator(name) is not entry.validator:
-            raise ToolContractError(
-                "service %s 的 validator 未按 manifest 注册" % name)
+                "service %s 的 executor 未按 tool.run 注册" % name)
     if allowed_ops is not None:
         allowed = {str(name).strip() for name in allowed_ops if str(name).strip()}
         manifest_names = set(SERVICE_MANIFEST)
@@ -91,16 +52,16 @@ def validate_service_registry(allowed_ops=None) -> None:
 
 
 def bootstrap_services(allowed_ops=None) -> None:
-    """显式注册 manifest 中的 executor，并在传入 allowed_ops 时做启动自检。"""
+    """显式注册每个 ToolTemplate 的 run workflow，并在传入 allowed_ops 时做自检。"""
     validate_service_tools()
     from ops.base import get_executor, register
-    for name, entry in SERVICE_MANIFEST.items():
+    for name, tool in SERVICE_MANIFEST.items():
         current = get_executor(name)
-        if current is not None and current is not entry.executor:
+        if current is not None and current is not tool.run:
             raise ToolContractError(
                 "service %s 的 executor 已被其他实现占用" % name)
         if current is None:
-            register(name, entry.executor, stage=name)
+            register(name, tool.run, stage=name)
     if allowed_ops is not None:
         validate_service_registry(allowed_ops)
 
@@ -132,33 +93,23 @@ def service_prompt_block() -> str:
 
 
 def get_service_spec(op_name: str) -> dict | None:
-    """按选中的 ops.name 懒加载该服务的 ToolTemplate prompt / args schema。"""
-    entry = SERVICE_MANIFEST.get(str(op_name or "").strip())
-    if entry is None:
-        return None
-    tool = get_service_tool(entry.name)
+    """按选中的 ops.name 懒加载该服务的 ToolTemplate prompt / args schema / run 入口。"""
+    tool = get_service_tool(op_name)
     if tool is None:
         return None
     return {
-        "name": entry.name,
-        "module": entry.module,
-        "manifest": entry,
+        "name": tool.name,
         "tool": tool,
-        "executor": entry.executor,
-        "validator": entry.validator,
-        "supports_direct_reply": bool(entry.supports_direct_reply),
+        "run": tool.run,
+        "executor": tool.run,
+        "supports_direct_reply": bool(tool.supports_direct_reply),
         "prompt": tool.render(),
         "args_schema": getattr(tool, "args_schema", None),
     }
 
 
-bootstrap_services()
-
-
 __all__ = [
     "SERVICE_MANIFEST",
-    "SERVICE_MODULES",
-    "ServiceManifest",
     "ToolContractError",
     "ToolField",
     "ToolTemplate",

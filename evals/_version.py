@@ -23,7 +23,8 @@ _DATA_FILES = (
 _PROMPT_CONTRACT_FILES = (
     "common/word_dict.py",
     "common/prompts.py",
-    "context/decision.py",
+    "common/json_schema.py",
+    "stages/decision_loop.py",
     "trace/schema.py",
     "service/tool_template.py",
     "service/manifest.py",
@@ -36,8 +37,8 @@ _ENV_POLICY_KEYS = (
 )
 _MODEL_KEYS = (
     "provider", "base_url", "api_key_env", "model", "temperature", "max_tokens",
-    "timeout_ms", "max_turns", "max_search_turns", "max_tool_calls",
-    "invalid_retries", "max_observation_chars", "decision_max_attempts", "ops_max_turns",
+    "timeout_ms", "max_observation_chars",
+    "decision_max_attempts", "ops_max_turns",
 )
 
 
@@ -116,18 +117,13 @@ def collect_prompts() -> dict:
     try:
         from common.config import get_decision_config, get_loop_config
         from common.prompts import load_prompt, render_text
-        from context.decision import render_reason_enums
         from service import get_service_spec, render_tool_menu
-        from stages.decision_loop import DEFAULT_MAIN_SYSTEM_PROMPT
+        from stages.decision_loop import _default_system_prompt
         from stages.ops_loop import build_ops_loop_system_prompt
 
         allowed = tuple(get_decision_config().get("allowed_ops") or ())
         if allowed:
-            template = load_prompt("main_decision", DEFAULT_MAIN_SYSTEM_PROMPT)
-            main_prompt = render_text("main_decision", template, {
-                "tool_menu": render_tool_menu(allowed),
-                "reason_enums": render_reason_enums(),
-            })
+            main_prompt = _default_system_prompt(allowed)
             rendered["decision_loop"] = {
                 "sha256": hashlib.sha256(main_prompt.encode("utf-8")).hexdigest()[:12],
                 "chars": len(main_prompt),
@@ -365,14 +361,12 @@ def print_env(env: dict) -> None:
     else:
         print(
             "  [模型] provider=%s model=%s url=%s temperature=%s max_tokens=%s "
-            "timeout_ms=%s max_turns=%s max_search_turns=%s max_tool_calls=%s "
-            "invalid_retries=%s max_observation_chars=%s decision_max_attempts=%s "
-            "ops_max_turns=%s api_key_env=%s"
+            "timeout_ms=%s max_observation_chars=%s "
+            "decision_max_attempts=%s ops_max_turns=%s api_key_env=%s"
             % tuple(model.get(k) for k in (
                 "provider", "model", "url", "temperature", "max_tokens", "timeout_ms",
-                "max_turns", "max_search_turns", "max_tool_calls", "invalid_retries",
-                "max_observation_chars", "decision_max_attempts", "ops_max_turns",
-                "api_key_env")))
+                "max_observation_chars", "decision_max_attempts",
+                "ops_max_turns", "api_key_env")))
     cfg = env.get("config") or {}
     eff = cfg.get("effective") or {}
     print(f"  [配置] fp={cfg.get('fingerprint')} · "

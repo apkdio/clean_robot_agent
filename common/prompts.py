@@ -4,6 +4,7 @@ from __future__ import annotations
 import string
 import threading
 from pathlib import Path
+from typing import Any, Callable, Iterable
 
 from common.config import project_root
 from common.logging import get_logger
@@ -53,40 +54,83 @@ def placeholders(text: str) -> set[str]:
     return found
 
 
-def _placeholder_value(value) -> str:
+def format_placeholder_value(value) -> str:
     if value is None:
         return "无"
     text = str(value).strip()
     return text if text else "无"
 
 
-def render_text(name: str, text: str, values: dict | None = None, *,
-                strict: bool = True, allow_extra: bool = False) -> str:
-    """渲染 $var / ${var} 占位；strict 同时拦截缺失和多余占位参数；空值显式写无。"""
+def _placeholder_value(value) -> str:
+    return format_placeholder_value(value)
+
+
+def check_placeholders(
+    name: str,
+    text: str,
+    values: dict | None = None,
+    *,
+    allow_extra: bool = False,
+) -> tuple[bool, list[str], dict[str, str]]:
+    """校验模板占位符与传入变量是否匹配（sign_check），返回 (ok, problems, normalized_values)。"""
     ctx = {key: _placeholder_value(value)
            for key, value in dict(values or {}).items()}
     declared = placeholders(text)
     missing = sorted(declared - set(ctx))
     extra = sorted(set(ctx) - declared)
-    problems = []
+    problems: list[str] = []
     if missing:
         problems.append("缺少占位参数：%s" % ",".join(missing))
     if extra and not allow_extra:
         problems.append("提供了未声明的占位参数：%s" % ",".join(extra))
-    if problems:
+    return (not problems), problems, ctx
+
+
+def fill_placeholders(name: str, text: str, ctx: dict[str, str]) -> str:
+    """用已通过 check_placeholders 的变量填充模板（fill_sign）。"""
+    try:
+        return string.Template(text).substitute(ctx)
+    except (KeyError, ValueError) as exc:
+        raise ValueError("[Prompts] %s 渲染失败：%s" % (name, exc)) from exc
+
+
+def render_with_resolvers(
+    name: str,
+    text: str,
+    steps: Iterable[tuple[str, Callable[[], Any]]],
+) -> str:
+    """按 steps 顺序只对模板声明了的占位符求值并移除，再一次性完成替换。"""
+    pending = sorted(placeholders(text))
+    values: dict[str, str] = {}
+    for key, resolver in steps:
+        if key not in pending:
+            continue
+        values[key] = format_placeholder_value(resolver())
+        pending.remove(key)
+    if pending:
+        raise ValueError(
+            "[Prompts] %s 存在未填充的占位符：%s" % (name, ",".join(pending)))
+    return fill_placeholders(name, text, values)
+
+
+def render_text(name: str, text: str, values: dict | None = None, *,
+                strict: bool = True, allow_extra: bool = False) -> str:
+    """渲染 $var / ${var} 占位；strict 同时拦截缺失和多余占位参数；空值显式写无。"""
+    ok, problems, ctx = check_placeholders(
+        name, text, values, allow_extra=allow_extra)
+    if not ok:
         message = "[Prompts] %s %s" % (name, "；".join(problems))
         if strict:
             raise ValueError(message)
         logger.warning(message)
-        if missing:
+        if any(p.startswith("缺少占位参数") for p in problems):
             return text
     try:
-        return string.Template(text).substitute(ctx)
-    except (KeyError, ValueError) as exc:
-        message = "[Prompts] %s 渲染失败：%s" % (name, exc)
+        return fill_placeholders(name, text, ctx)
+    except ValueError as exc:
         if strict:
-            raise ValueError(message) from exc
-        logger.warning(message)
+            raise
+        logger.warning(str(exc))
         return text
 
 

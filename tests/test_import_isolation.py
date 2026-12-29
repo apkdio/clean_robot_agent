@@ -30,11 +30,14 @@ class ImportIsolationTests(unittest.TestCase):
         self.assertEqual(offenders, [], "发现外层模块 import：\n" + "\n".join(offenders))
 
     def test_local_modules_resolve_inside_project(self):
-        names = ("common.config", "common.embedding", "provider", "provider.types",
+        names = ("common.config", "common.embedding", "common.json_schema",
+                 "provider", "provider.types",
                  "trace", "retrieval", "retrieval.hybrid_retriever",
                  "retrieval.hot_ingest",
-                 "context", "stages", "validation", "ops", "service",
-                 "service.chat_service", "service.find_models",
+                 "context", "context.loop_context", "stages", "ops",
+                 "app_service", "app_service.chat_service",
+                 "app_service.feedback_service",
+                 "service", "service.base", "service.find_models",
                  "webapp", "webapp.app")
         for name in names:
             module = importlib.import_module(name)

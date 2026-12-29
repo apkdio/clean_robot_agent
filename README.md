@@ -9,11 +9,10 @@
 clean_robot_agentloop/
 ├── config/          # agent / rag / chroma 配置
 ├── prompts/         # 主决策等 prompt 文件（UTF-8 Markdown）
-├── common/          # 配置、日志、词表、embedding、prompt 读取
-├── provider/        # LoopProvider、LoopSpec、OpenRouter 传输层、mock LLM 会话
-├── context/         # 上下文管理与会话落盘（context/store.py）
-├── stages/          # DecisionLoop / OpsLoop / Generation Stage，以及 guards/runner/contracts
-├── validation/      # 各 Stage 注册的 op 参数校验器与 OpValidationHarness
+├── common/          # 配置、日志、词表、embedding、prompt 读取、通用 JSON Schema 校验
+├── provider/        # LoopProvider、CallSpec、ProviderConfig、OpenRouter 传输层、mock LLM 会话
+├── context/         # TC / SC / LC 三层上下文运行态、构建裁剪与会话落盘（context/store.py）
+├── stages/          # InjectGuard / RecordUserGuard / DecisionLoop / OpsLoop / Generation Stage，以及 runner/contracts
 ├── ops/             # Ops 执行器契约、注册表与业务 executor 模块
 ├── service/         # 业务服务目录：各服务维护自己的 schema / prompt / executor（find_models、knowledge_search、service_point），OpsLoop 按选中工具懒加载
 ├── retrieval/       # 入库、热更新、search 工具、filter、hybrid retriever、rerank、search_knowledge
@@ -71,7 +70,7 @@ BM25 稀疏索引缓存写入当前项目 `data/cache/bm25_index.pkl`，带 Chro
 
 `retrieval/hot_ingest.py` 周期性扫描 `data/knowledge/` 并增量同步到 Chroma（新增/修改入库、删除按 `file_name` 清理、索引缺块自愈；摄取失败不删旧 chunk 且不推进快照，下轮重试）：
 
-- 随 `python -m webapp.app` / `python webapp/app.py` 启动守护线程，启动时立即扫描一次，之后默认每 30 分钟一次；WSGI/工厂调用 `create_app()` 默认也启动（受 `AGENTLOOP_HOT_INGEST=0/false/off/no` 或 `create_app(hot_ingest=False)` 关闭）；模块级 `app = create_app(hot_ingest=False)` 不产生导入副作用；
+- 随 `python -m webapp.app` / `python webapp/app.py` 启动守护线程，启动时立即扫描一次，之后默认每 30 分钟一次；WSGI/工厂调用 `create_app()` 默认也启动（受 `AGENTLOOP_HOT_INGEST=0/false/off/no` 或 `create_app(hot_ingest=False)` 关闭）；模块级 `app` 通过 `__getattr__` 懒创建，不产生导入副作用；
 - 快照 `data/state/ingest_snapshot.json` 使用唯一临时文件后 `os.replace` 原子写，每次同步后向 `data/state/kb_metadata.jsonl` 追加一行知识库版本记录（逐文件 sha256 + chunk 数 + 指纹）；
 - 变更后失效 BM25 缓存并重置混合检索器单例，下一轮检索自动重建；
 - 可选在 `config/rag.yaml` 配置 `hot_ingest.enabled`（默认 true）、`hot_ingest.interval_seconds`（默认 1800），以及 `snapshot_path` / `metadata_path` 覆盖路径。
@@ -104,17 +103,17 @@ Copy-Item config\chroma_template.yaml config\chroma.yaml
 ## 运行 workflow
 
 当前 MVP 的 Stage 链：`inject_guard` → `record_user` → `decision_loop` → `ops_loop` → `generation`。
-主决策 prompt 在 `prompts/main_decision.md`，动态内容用 `$tool_menu`、`$reason_enums` 占位，由 `common/prompts.py` 的 `string.Template` 风格渲染（`$var`/`${var}`，缺参/多余参数报错，空值显式渲染为 `无`）；完整 MainDecision schema 由 `context/decision.py::build_main_decision_schema` 按配置生成（`ops` 只含 `name` 闭集）；Ops Loop 模板在 `prompts/ops_loop.md`，内嵌 `$tool_skill`；各 service 不再手写 `prompt.md`，而是继承 `service/tool_template.py::ToolTemplate`，由 DTO 声明动态生成 Tool prompt；`service/__init__.py` 的 `SERVICE_MANIFEST` 为每个服务绑定 `ToolTemplate`、executor 与 validator，`bootstrap_services(allowed_ops)` 显式注册 executor 并校验 `decision.allowed_ops == manifest`（不一致直接 fail-fast）；
+主决策提示词在 `prompts/main_decision_system.md` / `prompts/main_decision_user.md`，动态内容用 `$tool_menu`、`$reason_enums`、`$schema`、`$history`、`$raw_query` 占位，由 `common/prompts.py` 的 `string.Template` 风格校验并填充（缺参/残留/多余参数报错，空值显式渲染为 `无`）；完整 MainDecision schema 与互斥状态机由 `stages/decision_loop.py` 内的 `build_main_decision_schema` / `DecisionValidator` 维护；Ops Loop 提示词在 `prompts/ops_loop_system.md` / `prompts/ops_loop_user.md`，内嵌 `$tool_skill`；各 service 不再手写 `prompt.md`，而是继承 `service/base/tool_template.py::ToolTemplate`，由 DTO 声明动态生成 Tool prompt 并通过 `_run`（`validate_args -> execute`）串联校验与执行；`service/__init__.py` 的 `SERVICE_MANIFEST` 直接汇总各 `ToolTemplate` 子类，`bootstrap_services(allowed_ops)` 显式注册 `tool.run` 并校验 `decision.allowed_ops == manifest`（不一致直接 fail-fast）；
 主 DecisionLoop Stage 只做理解、场景判断和工具选择：由代码完成 JSON/schema 校验、互斥状态机校验（场景 + 工具）和最多 3 次尝试（1 次正常 + 2 次修复），不提取/校验 `args`，也不加载各服务参数 prompt；校验失败时只把 `assistant(上次原文) + user(校验反馈)` 放进 Stage 内存工作消息重试，不写入会话历史。
-`domain=robot` 的 `knowledge_search` / `execute_ops` 都会 Handoff 给 `ops_loop`。DecisionLoop 只把选中的工具名写入 `ctx.ops={"name": ...}`，并在 `route.ops` 记录选择来源与 `decision_loop` 校验结果。
-`OpsLoopStage` 按 `ctx.ops.name` 懒加载 `service/<service>/` 的 prompt / args schema，并与 `DecisionLoopStage` 各自独立运行 `TC -> SC -> LC` 三段式流程（通过 `stage_context`、`open_loop` 与 `stages/loop_helpers.py` 组合复用，仅成功收敛时结算回 `TurnContext`）；模型返回 `{"answer": str|null, "args": object|null}`：
+`domain=robot` 选定工具后都会进入 `execute_ops` 状态并 Handoff 给 `ops_loop`。DecisionLoop 只把选中的工具名写入 `ctx.ops={"name": ...}`，并在 `route.ops` 记录选择来源与 `decision_loop` 校验结果。
+`OpsLoopStage` 按 `ctx.ops.name` 懒加载 `service/<service>/` 的 prompt / args schema，并与 `DecisionLoopStage` 各自独立实例化 `StageContext`、通过 `sc.set_context(...)` 传入各自挑选的字段并走 `open_loop` 完成 `TC -> SC -> LC` 三段式流程（组合 `stages/loop_helpers.py`，仅成功收敛时结算回 `TurnContext`）；模型返回 `{"answer": str|null, "args": object|null}`：
 - `args` 为对象且 `answer` 为空时，由 `LC` 开启 `ops.exec`（`kind="action"`）父 span 并以只读 `TurnContext` 视图调用对应 executor；executor 内部可记录受控子步骤 `node`（如 `retrieval.search`、`ops.step`），自动挂到 `ops.exec` 下；未触达执行器（`missing_ops`、`op_not_recognized`、末轮跳过、中止）记 `ops.exec [skipped]`，以明确区分「不可达」与「执行器内部报错」；
 - 可重试 `OpError` 会把错误作为 observation 回填进 `LC` 内存消息，让模型在预算内修正 args 后重试；`OpReply(need_llm=True)` 的文本作为 observation 回填由模型组织最终 answer，`OpReply(need_llm=False)`（`service_point` 命中、`find_models` 非零匹配）则记 `attempt_log` 状态 `direct_reply` 并跳过下一轮 LLM 直接走 `structured` 输出；
-- `max_turns` 计模型输出总轮数：最后一轮仍输出 `args` 时，依据 `ServiceManifest.supports_direct_reply` 决定——不支持直出的服务（`knowledge_search`）跳过执行并记 `last_turn_args` 拒答，支持直出的服务（`service_point`、`find_models`）允许末轮执行一次，若返回 `need_llm=False` 则直接直出成功，否则因无余量交回模型而按 `max_attempts` 拒答；
+- `max_turns` 计模型输出总轮数：最后一轮仍输出 `args` 时，依据 `ToolTemplate.supports_direct_reply` 决定——不支持直出的服务（`knowledge_search`）跳过执行并记 `last_turn_args` 拒答，支持直出的服务（`service_point`、`find_models`）允许末轮执行一次，若返回 `need_llm=False` 则直接直出成功，否则因无余量交回模型而按 `max_attempts` 拒答；
 - `answer` 非空且 `args` 为空时，写入 `ctx.direct_answer` 并 Handoff 给 `generation`；两者同时存在/同时为空按非法格式反馈重试；
 - `GenerationStage` 不调用 LLM，只应用 `reply_policy` prefix 后按块节流 yield（`Finish(stream=...)`；默认 `chunk_size=4`、`chunk_delay_ms=25`，可通过构造参数调整或设 `chunk_delay_ms=0` 关闭），由 `Workflow.iter_run` 逐块输出、全部消费后落 assistant 会话。trace 记录 `route.ops`（op/args/outcome/next/executor facts）、`ops_loop` 事实块（attempt_log/stop_reason/state/refuse_reason）、`ops_loop.decision` 节点、`route.generation`（source/chars/chunks/prefix_kind）、`generate` 节点和 `stage.generate` span（含 `stream_completed`）。
-OpsLoop 的工具结果会包在 `<<<UNTRUSTED_EXTERNAL_DATA>>>` / `<<<END_UNTRUSTED_EXTERNAL_DATA>>>` 中，按 `max_observation_chars`（默认 4000，可由 provider 配置或 `OpsLoopStage` 参数覆盖）做结构化截断：JSON observation 优先删减 `usable` 并收缩长字符串，保持合法 JSON 并标记 `observation_truncated`；`OpError.details` 只回填白名单字段。
-`ContextBuilder` 历史截断后会修复 assistant `tool_calls` 与 `tool` 消息配对，丢弃孤立 tool；OpsLoop 初始预算块不再写静态当前轮次，动态进度由每条新消息末尾的 `[轮次进度]` 提供；超预算时依次裁剪历史、最后 user 内容和 system 并标记 `truncated`。
+OpsLoop 的工具结果会包在 `<<<UNTRUSTED_EXTERNAL_DATA>>>` / `<<<END_UNTRUSTED_EXTERNAL_DATA>>>` 中，按 `max_observation_chars`（来自 `config/agent.yaml` 的 `loop.max_observation_chars` 或 `OpsLoopStage` 参数）做结构化截断：JSON observation 优先删减 `usable` 并收缩长字符串，保持合法 JSON 并标记 `observation_truncated`；`OpError.details` 只回填白名单字段。
+`DecisionLoopStage` 与 `OpsLoopStage` 各自通过 `render_stage_prompt()` 分别读取 `prompts/*_system.md` 与 `prompts/*_user.md` 模板，提取占位符列表后依次调用函数填充并移除（含 `context/builder.py::make_history` 安全格式化 `$history`），校验无未填或残留占位符后再交给 `StageContext.set_context(...)` 做 `max_context_tokens` 预算裁剪与 `open_loop` 生命周期管理；超预算时按顺序裁剪多余历史消息、最后 user 内容和 system 并标记 `truncated`。OpsLoop 初始不再拼重复的静态规则段落，动态进度由每条新消息末尾的 `[轮次进度]` 提供。
 主 DecisionLoop 与 OpsLoop 的 provider 故障 / 尝试耗尽 / 非法输出统一返回固定拒答 `REFUSE_REPLY`，不接旧危险词算法兜底；trace 分别写 `decision_loop` / `ops_loop` 的 `refuse_reason`、`route.fallback{kind,reason,stop_reason,attempts}`，通过 `set_outcome("refuse", tag="fallback_refuse")` 落 `branch=refuse`，并在报告里打印 `refuse: reason=...` / `ops_refuse: reason=...`。
 用户停止通过 `TurnContext.stop_check` 贯通 `chat_service -> workflow.iter_run -> StageRunner/TurnContext -> Stage -> LoopProvider`：在 attempt 前、provider 调用后、executor 前后和 Generation 分块间隔检查；命中后以 `TurnStopped` 退出，不落拒答/assistant，Workflow 收尾写 `aborted=true`，`chat_service` 回滚并输出 `[STOPPED]`。
 
@@ -141,10 +140,10 @@ Trace 闭集已按 Loop 版本收敛（见 `trace/schema.py`）：
 ```
 
 Python 入口：`workflow.run_turn(session_id, query)`（流式用 `workflow.iter_run_turn`）。
-最外层会话入口在 `service/chat_service.py`：`ChatRequest(query, session_id, retry=False)` → `stream_turn(...)` 产出 `TurnEvent(delta/error/stopped/meta/done)`；负责会话锁 `acquire_turn_lock_lease/refresh_turn_lock/release_turn_lock`（token 校验 + 租约过期回收）、停止标志 `set_stop/is_stopped/clear_stop`（按 turn 生命周期清理，不设固定 TTL）、流式 chunk 透传、异常/停止回滚（含 `_finish_turn` 异常转 error+done）、孤儿 user 清理、assistant 落盘（Workflow 以 `persist_assistant=False` 避免重复写）、首轮标题与 trace meta（branch/anchor）。在无独立标题模型时标题默认取 query 前 20 字。
-会话 meta（`title / last_models`）与会话文件放在同一日期目录下的 `<session>_<ts>.meta.json`。
+最外层会话入口在 `app_service/chat_service.py`：`ChatRequest(query, session_id, retry=False)` → `stream_turn(...)` 产出 `TurnEvent(delta/error/stopped/meta/done)`；负责会话锁 `acquire_turn_lock_lease/refresh_turn_lock/release_turn_lock`（token 校验 + 租约过期回收）、停止标志 `set_stop/is_stopped/clear_stop`（按 turn 生命周期清理，不设固定 TTL）、流式 chunk 透传、异常/停止回滚（含 `_finish_turn` 异常转 error+done）、孤儿 user 清理、assistant 落盘（Workflow 以 `persist_assistant=False` 避免重复写）、首轮标题与 trace meta（branch/anchor）。在无独立标题模型时标题默认取 query 前 20 字。
+会话 meta（`title`）与会话文件放在同一日期目录下的 `<session>_<ts>.meta.json`。
 
-会话消息按轮落盘到 `data/context/<YYYYMMDD>/<session_id>_<YYYYMMDD_HHMM>.jsonl`（每行一条 JSON，角色为 `user` / `assistant` / `tool`），meta 文件为同目录 `<session_id>_<YYYYMMDD_HHMM>.meta.json`（title / last_models），
+会话消息按轮落盘到 `data/context/<YYYYMMDD>/<session_id>_<YYYYMMDD_HHMM>.jsonl`（每行一条 JSON，角色为 `user` / `assistant` / `tool`），meta 文件为同目录 `<session_id>_<YYYYMMDD_HHMM>.meta.json`（title），
 目录可用环境变量 `AGENTLOOP_CONTEXT_DIR` 覆盖。一轮以 assistant 回复结尾；异常、流中断或上次崩溃留下的未完成轮次会自动回滚，
 回滚后会话为空时自动删除整个会话文件。
 
@@ -161,7 +160,7 @@ cd D:\clean_robot_agent\clean_robot_agentloop
 D:\clean_robot_agent\clean_robot_agentloop\.venv\Scripts\python.exe D:\clean_robot_agent\clean_robot_agentloop\webapp\app.py
 ```
 
-`webapp/app.py` 启动时会先把内层项目根目录放到 `sys.path` 首位，使用内层 `service.chat_service`（带 `provider` 参数）。
+`webapp/app.py` 启动时会先把内层项目根目录放到 `sys.path` 首位，使用内层 `app_service.chat_service`（带 `provider` 参数）。
 
 - 默认端口 `5050`（`PORT` 可覆盖）；默认使用真实 `LoopProvider`（只读取配置指定的 `robot_key`，不存在时不回退到其他 key 变量；支持项目根目录 `.env` 配置，且不覆盖已有环境变量），本地调试可设 `AGENTLOOP_PROVIDER=mock` 使用 mock LLM。
   - `.env` 示例：`robot_key=你的key`（`.env` 已在 `.gitignore` 中忽略）。

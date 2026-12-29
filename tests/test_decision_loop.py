@@ -17,8 +17,8 @@ from provider.transport import ProviderError
 from stages.decision_loop import DecisionLoopStage
 from stages.contracts import Continue, Finish
 from stages.generation import GenerationStage
-from stages.guards import InjectGuard, RecordUserGuard
-from stages.runner import StageSpec
+from stages.inject_guard import InjectGuard
+from stages.record_user import RecordUserGuard
 from trace import read, report
 from trace import store as trace_store
 from workflow import Workflow
@@ -294,12 +294,10 @@ class DecisionLoopStageTests(unittest.TestCase):
         good = _json(_decision())
         provider = _provider([bad, good])
         stages = [
-            StageSpec("inject_guard", "stage.inject_guard", InjectGuard(session_store)),
-            StageSpec("record_user", "stage.record_user",
-                      RecordUserGuard(session_store)),
-            StageSpec("decision_loop", "stage.decision_loop",
-                      DecisionLoopStage(provider=provider, history_source=session_store)),
-            StageSpec("generation", "stage.generate", GenerationStage()),
+            InjectGuard(session_store),
+            RecordUserGuard(session_store),
+            DecisionLoopStage(provider=provider, history_source=session_store),
+            GenerationStage(),
         ]
         result = Workflow(stages).run(self.sid, "云顶 X2 价格")
         rows = session_store.get_recent(self.sid)
@@ -341,47 +339,46 @@ class DecisionLoopStageTests(unittest.TestCase):
         self.assertEqual(row["context"], [])
         self.assertEqual(row["decision_loop"]["stop_reason"], "aborted")
 
-    def test_uses_stage_loop_context_and_clears_on_exit(self):
+    def test_uses_stage_context_and_open_loop_clears_on_exit(self):
         from contextlib import contextmanager
         from unittest.mock import patch
-        from context.lifecycle import (
-            stage_context as real_sc,
-            stage_loop_context as real_lc,
-        )
+        from context.stage_context import StageContext
 
-        captured = []
         sc_captured = []
+        lc_captured = []
+        real_enter = StageContext.__enter__
+        real_open = StageContext.open_loop
+
+        def spy_enter(sc_self):
+            sc_captured.append(sc_self)
+            return real_enter(sc_self)
 
         @contextmanager
-        def spy_sc(turn_ctx, *, stage, budgets=None):
-            with real_sc(turn_ctx, stage=stage, budgets=budgets) as sc:
-                sc_captured.append(sc)
-                yield sc
-
-        @contextmanager
-        def spy_lc(turn_ctx, *, stage, budgets=None):
-            with real_lc(turn_ctx, stage=stage, budgets=budgets) as loop:
-                captured.append((stage, dict(budgets or {}), loop))
+        def spy_open(sc_self, *, budgets=None, max_observation_chars=None):
+            with real_open(sc_self, budgets=budgets,
+                           max_observation_chars=max_observation_chars) as loop:
+                lc_captured.append((sc_self.stage, dict(loop.budgets), loop))
                 yield loop
 
         client = MockLLMClient(responses=[_json(_decision())])
         stage = DecisionLoopStage(provider=_provider_from_client(client))
         trace_store.begin_turn(self.sid, "你好")
-        with patch("stages.decision_loop.stage_context", side_effect=spy_sc), \
-                patch("context.lifecycle.stage_loop_context", side_effect=spy_lc):
+        with patch.object(StageContext, "__enter__", autospec=True, side_effect=spy_enter), \
+                patch.object(StageContext, "open_loop", autospec=True, side_effect=spy_open):
             stage(TurnContext.from_query(self.sid, "你好"))
         trace_store.end_turn(reply="")
         self.assertEqual(len(sc_captured), 1)
         self.assertEqual(sc_captured[0].system, "")
         self.assertEqual(sc_captured[0].messages, [])
         self.assertIsNone(sc_captured[0].loop_result)
-        self.assertEqual(len(captured), 1)
-        self.assertEqual(captured[0][0], "decision_loop")
-        self.assertEqual(captured[0][1]["max_attempts"], stage.max_attempts)
-        loop = captured[0][2]
+        self.assertEqual(len(lc_captured), 1)
+        self.assertEqual(lc_captured[0][0], "decision_loop")
+        self.assertEqual(lc_captured[0][1]["max_attempts"], stage.max_attempts)
+        loop = lc_captured[0][2]
         self.assertEqual(loop.messages, [])
         self.assertEqual(loop.attempts, [])
-        self.assertIsNone(loop.decision)
+        self.assertEqual(loop.artifacts, {})
+        self.assertEqual(loop.budgets, {})
         self.assertIsNone(loop.stop_reason)
 
 

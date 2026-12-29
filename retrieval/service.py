@@ -1,25 +1,14 @@
-"""searchKnowledge 接口：检索服务与 Agent 用的 ToolSpec 适配。"""
+"""searchKnowledge 接口：面向 OpsLoop / 评测的混合检索服务。"""
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from typing import Callable
 
 from common.config import get_config
-from provider.types import ToolResult, ToolSpec
+from common.tracing import ensure_tracer
 from retrieval.hybrid_retriever import get_hybrid_retriever
 from retrieval.filters import FilterConfig, filter_candidates
 from retrieval.search_tool import SearchTool
-from trace import store as trace_store
-
-SEARCH_TOOL_SCHEMA = {
-    "type": "object",
-    "required": ["query"],
-    "properties": {
-        "query": {"type": "string", "minLength": 1},
-        "domain": {"type": ["string", "null"]},
-    },
-}
 
 
 @dataclass
@@ -91,20 +80,24 @@ def search_trace_summary(result: SearchKnowledgeResult) -> dict:
 
 def search_knowledge(query: str, domain: str | None = None, *,
                      question: str | None = None, step: int = 1,
-                     relevance_judge: Callable[[str, list[dict]], dict] | None = None,
                      filter_config: FilterConfig | None = None,
-                     retriever=None, record_chunks: bool = True) -> SearchKnowledgeResult:
+                     retriever=None, record_chunks: bool = True,
+                     record_retrieval: bool | None = None,
+                     tracer=None) -> SearchKnowledgeResult:
     """检索知识库：search → filter → 可选 chunks 旁路。二次全域召回由检索工具内部完成。"""
+    active_tracer = ensure_tracer(tracer)
+    should_record_retrieval = (record_chunks if record_retrieval is None
+                               else bool(record_retrieval))
     tool = SearchTool(retriever if retriever is not None else get_hybrid_retriever())
-    result = tool.search(query, domain=domain, step=step)
+    result = tool.search(query, domain=domain, step=step, tracer=active_tracer)
     if not result.ok:
         out = SearchKnowledgeResult(
             ok=False, query=query, domain=domain, step=step,
             degraded=True, rerank_degraded=result.rerank_degraded,
             error=result.error, facts=result.facts, ms=result.ms,
         )
-        if record_chunks:
-            trace_store.record_retrieval(search_trace_summary(out))
+        if should_record_retrieval:
+            active_tracer.record_retrieval(search_trace_summary(out))
         return out
     config = filter_config or FilterConfig(
         score_threshold=_score_threshold(result.score_kind))
@@ -113,10 +106,9 @@ def search_knowledge(query: str, domain: str | None = None, *,
     filter_domain = None if result.full_kb else domain
     filtered = filter_candidates(
         result.candidates, domain=filter_domain, config=config,
-        relevance_judge=relevance_judge, question=question or query,
     )
     if record_chunks and result.candidates:
-        trace_store.record_chunks(
+        active_tracer.record_chunks(
             step=step, phase="retrieval", query=query, domain=domain,
             tool="search", candidates=[c.to_sidecar() for c in filtered.all_candidates],
             full_kb=result.full_kb,
@@ -134,8 +126,8 @@ def search_knowledge(query: str, domain: str | None = None, *,
         rerank_degraded=result.rerank_degraded, degraded=result.degraded,
         facts=result.facts, ms=result.ms,
     )
-    if record_chunks:
-        trace_store.record_retrieval(search_trace_summary(out))
+    if should_record_retrieval:
+        active_tracer.record_retrieval(search_trace_summary(out))
     return out
 
 
@@ -171,34 +163,3 @@ def format_search_observation(result: SearchKnowledgeResult, *,
                               max_items: int = 8) -> str:
     return json.dumps(search_observation_payload(result, max_items=max_items),
                       ensure_ascii=False, default=str)
-
-
-def build_search_tool_spec(*, retriever=None, question: str = "",
-                           relevance_judge: Callable[[str, list[dict]], dict] | None = None,
-                           record_chunks: bool = True,
-                           on_result: Callable[[SearchKnowledgeResult], None] | None = None
-                           ) -> ToolSpec:
-    """把 search_knowledge 包装成 Loop 可注入的 search 工具；每次调用递增 step。"""
-    state = {"step": 0}
-
-    def handler(args: dict):
-        state["step"] += 1
-        query = str((args or {}).get("query") or "").strip()
-        domain = (args or {}).get("domain") or None
-        res = search_knowledge(
-            query, domain=domain, question=question or query,
-            step=state["step"], relevance_judge=relevance_judge,
-            retriever=retriever, record_chunks=record_chunks,
-        )
-        if on_result is not None:
-            on_result(res)
-        return ToolResult(text=format_search_observation(res), meta=res.to_dict())
-
-    return ToolSpec(
-        name="search",
-        handler=handler,
-        description=("检索扫地机器人知识库，返回带 cid 的可用片段；"
-                     "full_kb 标识本次是否触发撤域全库二次召回。"),
-        parameters=SEARCH_TOOL_SCHEMA,
-        counts_as_search=True,
-    )

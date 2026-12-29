@@ -96,6 +96,9 @@ class KnowledgeSearchExecutorTests(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_executor_registered(self):
+        from service import bootstrap_services
+
+        bootstrap_services()
         self.assertIsNotNone(get_executor("knowledge_search"))
 
     def test_invalid_args_return_retryable_error_without_search(self):
@@ -142,15 +145,10 @@ class KnowledgeSearchExecutorTests(unittest.TestCase):
         self.assertTrue(first.trace["full_kb"])
         self.assertEqual(first.trace["n_evidence"], 1)
         self.assertEqual(first.trace["search_step"], 1)
-        self.assertEqual(first.trace["evidence"][0]["cid"], "s1-r1")
-        self.assertTrue(first.trace["retrieval_result"]["full_kb"])
         payload = json.loads(first.text)
         self.assertTrue(payload["full_kb"])
         self.assertEqual(payload["usable"][0]["cid"], "s1-r1")
-        # executor 不再原位改写 TurnContext，TC 由 SC 收敛后统一结算。
-        self.assertEqual(self.ctx.citations, [])
-        self.assertEqual(self.ctx.evidence, [])
-        self.assertEqual(self.ctx.retrieval_result, {})
+        # executor 不再原位改写 TurnContext，TC 只在收敛后落 direct_answer。
         self.assertEqual(self.ctx.stage_facts, {})
 
         second = execute_knowledge_search(
@@ -158,7 +156,6 @@ class KnowledgeSearchExecutorTests(unittest.TestCase):
             search_fn=fake_search, step=2)
         self.assertIsInstance(second, OpReply)
         self.assertEqual(second.trace["search_step"], 2)
-        self.assertEqual(second.trace["evidence"][0]["cid"], "s2-r1")
         self.assertEqual(seen[0]["question"], "云顶 X2 现在多少钱")
         self.assertEqual(seen[0]["step"], 1)
         self.assertEqual(seen[1]["step"], 2)
@@ -393,7 +390,8 @@ class KnowledgeSearchOpsLoopTests(unittest.TestCase):
                          ["ok", "ok", "skipped"])
         self.assertEqual(exec_nodes[-1]["by"], "last_turn_args")
 
-    def test_ops_loop_failure_does_not_pollute_turn_context_evidence(self):
+    def test_ops_loop_failure_sets_refuse_direct_answer_only(self):
+        from common.word_dict import REFUSE_REPLY
         from stages.ops_loop import OpsLoopStage
 
         def fake_search(query, domain=None, *, question=None, step=1):
@@ -412,32 +410,11 @@ class KnowledgeSearchOpsLoopTests(unittest.TestCase):
                    side_effect=fake_search):
             stage(ctx)
         trace_store.end_turn(reply="")
-        self.assertEqual(ctx.evidence, [])
-        self.assertEqual(ctx.citations, [])
-        self.assertEqual(ctx.selected_chunks, [])
-        self.assertEqual(ctx.retrieval_result, {})
-
-    def test_ops_loop_success_settles_staged_evidence_to_turn_context(self):
-        from stages.ops_loop import OpsLoopStage
-
-        def fake_search(query, domain=None, *, question=None, step=1):
-            return _result(query=query, domain=domain, step=step)
-
-        client = MockLLMClient(responses=[
-            _json({"answer": None, "args": {"query": "q1"}}),
-            _json({"answer": "参考价 7999 元。", "args": None}),
-        ])
-        stage = OpsLoopStage(provider=self._provider_from_client(client))
-        trace_store.begin_turn("ks-settle", "云顶 X2 多少钱")
-        ctx = TurnContext.from_query("ks-settle", "云顶 X2 多少钱")
-        ctx.ops = {"name": "knowledge_search"}
-        with patch("service.knowledge_search.executor.search_knowledge",
-                   side_effect=fake_search):
-            stage(ctx)
-        trace_store.end_turn(reply="")
-        self.assertEqual(ctx.citations, ["s1-r1"])
-        self.assertEqual(len(ctx.evidence), 1)
-        self.assertEqual(ctx.retrieval_result["step"], 1)
+        self.assertEqual(ctx.direct_answer["text"], REFUSE_REPLY)
+        snap = ctx.snapshot()
+        self.assertNotIn("evidence_n", snap)
+        self.assertNotIn("citations", snap)
+        self.assertNotIn("retrieval", snap)
 
     def _provider_from_client(self, client):
         return LoopProvider(

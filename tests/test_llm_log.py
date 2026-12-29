@@ -6,7 +6,7 @@ import unittest
 from common import llm_log
 from provider.loop_provider import LoopProvider
 from provider.mock_client import MockLLMClient
-from provider.types import LoopContext, LoopSpec
+from provider.types import CallSpec
 
 
 class LLMRawLogTests(unittest.TestCase):
@@ -27,14 +27,12 @@ class LLMRawLogTests(unittest.TestCase):
         client = MockLLMClient(responses=['{"answer":"ok","args":null}'])
         provider = LoopProvider(
             transport=client,
-            config={"model": "mock-model", "max_turns": 1,
-                    "invalid_retries": 1, "max_tokens": 2048},
+            config={"model": "mock-model", "max_tokens": 2048},
         )
-        spec = LoopSpec(stage="ops_loop", system="sys", max_turns=1, tools=[])
-        loop = LoopContext(session_id="log-sid", turn_index=3,
-                           stage="ops_loop")
+        spec = CallSpec(stage="ops_loop", system="sys")
         outcome = provider.run(
-            spec, [{"role": "user", "content": "ping"}], loop_context=loop)
+            spec, [{"role": "user", "content": "ping"}],
+            log_meta={"session_id": "log-sid", "turn_index": 3, "loop_id": "l1"})
         self.assertTrue(outcome.ok)
         self.assertTrue(os.path.isfile(self._path))
         with open(self._path, encoding="utf-8") as f:
@@ -65,13 +63,12 @@ class LLMRawLogTests(unittest.TestCase):
         client = MockLLMClient(responses=[ProviderError("provider_timeout")])
         provider = LoopProvider(
             transport=client,
-            config={"model": "mock-model", "max_turns": 1,
-                    "invalid_retries": 1},
+            config={"model": "mock-model"},
         )
-        spec = LoopSpec(stage="decision_loop", max_turns=1, tools=[])
-        loop = LoopContext(session_id="log-err", turn_index=1)
+        spec = CallSpec(stage="decision_loop")
         outcome = provider.run(
-            spec, [{"role": "user", "content": "q"}], loop_context=loop)
+            spec, [{"role": "user", "content": "q"}],
+            log_meta={"session_id": "log-err", "turn_index": 1})
         self.assertFalse(outcome.ok)
         with open(self._path, encoding="utf-8") as f:
             rows = [json.loads(line) for line in f if line.strip()]
@@ -86,12 +83,11 @@ class LLMRawLogTests(unittest.TestCase):
         client = MockLLMClient(responses=['{"ok":true}'])
         provider = LoopProvider(
             transport=client,
-            config={"model": "mock-model", "max_turns": 1,
-                    "invalid_retries": 1},
+            config={"model": "mock-model"},
         )
-        spec = LoopSpec(stage="decision_loop", max_turns=1, tools=[])
+        spec = CallSpec(stage="decision_loop")
         provider.run(spec, [{"role": "user", "content": "q"}],
-                     loop_context=LoopContext(session_id="skip", turn_index=1))
+                     log_meta={"session_id": "skip", "turn_index": 1})
         after = os.path.getsize(path) if os.path.isfile(path) else None
         self.assertEqual(before, after)
 

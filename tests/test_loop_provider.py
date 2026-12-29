@@ -4,11 +4,11 @@ from provider.loop_provider import LoopProvider, parse_json_object
 from provider.messages import (
     assistant_message,
     normalize_messages,
-    tool_message,
+    system_message,
     user_message,
 )
 from provider.transport import ProviderError
-from provider.types import LLMResponse, LoopSpec
+from provider.types import CallSpec, LLMResponse, ProviderConfig
 
 
 class FakeTransport:
@@ -34,10 +34,6 @@ class FakeTransport:
 def _provider(transport, trace_sink=None, **cfg):
     defaults = {
         "model": "test-model",
-        "max_turns": 1,
-        "max_search_turns": 3,
-        "max_tool_calls": 5,
-        "invalid_retries": 1,
     }
     defaults.update(cfg)
     return LoopProvider(transport=transport, config=defaults,
@@ -96,7 +92,7 @@ class LoopProviderTests(unittest.TestCase):
 
     def test_empty_response_and_transport_content_parts(self):
         outcome = _provider(FakeTransport([""])).run(
-            LoopSpec(stage="decision_loop"), [])
+            CallSpec(stage="decision_loop"), [])
         self.assertFalse(outcome.ok)
         self.assertEqual(outcome.error, "empty_response")
         self.assertTrue(outcome.degraded)
@@ -110,57 +106,45 @@ class LoopProviderTests(unittest.TestCase):
 
     def test_single_turn_returns_raw_text_without_validation(self):
         transport = FakeTransport(["not json at all"])
-        spec = LoopSpec(
-            stage="decision_loop",
-            system="你是客服",
-            schema={
-                "type": "object",
-                "required": ["domain", "safety"],
-                "properties": {
-                    "domain": {"type": "string", "enum": ["robot", "chitchat"]},
-                    "safety": {"type": "object", "required": ["level"]},
-                },
-            },
+        spec = CallSpec(stage="decision_loop", system="你是客服")
+        outcome = _provider(transport).run(
+            spec,
+            [{"role": "user", "content": "你好"}],
+            log_meta={"session_id": "s1", "turn_index": 1, "loop_id": "l1"},
         )
-        outcome = _provider(transport).run(spec, [{"role": "user", "content": "你好"}])
         self.assertTrue(outcome.ok)
         self.assertEqual(outcome.text, "not json at all")
         self.assertEqual(outcome.stop_reason, "sufficient")
         self.assertEqual(len(outcome.llm_calls), 1)
         self.assertEqual(outcome.llm_calls[0]["stage"], "decision_loop")
         self.assertEqual(outcome.llm_calls[0]["status"], "ok")
+        self.assertNotIn("max_turns", outcome.llm_calls[0])
         self.assertEqual(transport.calls[0]["messages"][0]["role"], "system")
         self.assertEqual(transport.calls[0]["model"], "test-model")
         self.assertEqual(outcome.usage["prompt_tokens"], 3)
 
     def test_message_helpers_and_normalization(self):
-        assistant = assistant_message("", [{
-            "id": "call_1", "type": "function",
-            "function": {"name": "search", "arguments": "{}"},
-        }])
-        tool = tool_message("call_1", "结果", name="search")
         messages = normalize_messages([
-            user_message("hi"), assistant, tool,
-            {"role": "tool", "content": "缺少 call_id"},
+            system_message("sys"),
+            user_message("hi"),
+            assistant_message("hello"),
+            {"role": "tool", "content": "已移除的角色"},
             {"role": "unknown", "content": "drop"},
         ])
         self.assertEqual([m["role"] for m in messages],
-                         ["user", "assistant", "tool"])
-        self.assertEqual(messages[1]["tool_calls"][0]["id"], "call_1")
-        self.assertEqual(messages[2]["tool_call_id"], "call_1")
-        with self.assertRaises(ValueError):
-            tool_message("", "bad")
+                         ["system", "user", "assistant"])
+        self.assertEqual(messages[2]["content"], "hello")
 
     def test_timeout_and_abort_before_start(self):
         transport = FakeTransport(error=ProviderError("provider_timeout"))
-        outcome = _provider(transport).run(LoopSpec(stage="decision_loop"), [])
+        outcome = _provider(transport).run(CallSpec(stage="decision_loop"), [])
         self.assertFalse(outcome.ok)
         self.assertEqual(outcome.error, "provider_timeout")
         self.assertTrue(outcome.degraded)
 
         transport2 = FakeTransport(['{"domain":"robot"}'])
         outcome2 = _provider(transport2).run(
-            LoopSpec(stage="decision_loop"), [], stop_check=lambda: True)
+            CallSpec(stage="decision_loop"), [], stop_check=lambda: True)
         self.assertFalse(outcome2.ok)
         self.assertTrue(outcome2.aborted)
         self.assertEqual(len(transport2.calls), 0)
@@ -176,7 +160,7 @@ class LoopProviderTests(unittest.TestCase):
 
         transport = StoppingTransport(['{"domain":"robot"}'])
         outcome = _provider(transport).run(
-            LoopSpec(stage="decision_loop"), [], stop_check=lambda: stop["value"])
+            CallSpec(stage="decision_loop"), [], stop_check=lambda: stop["value"])
         self.assertTrue(outcome.aborted)
         self.assertFalse(outcome.ok)
         self.assertEqual(outcome.stop_reason, "aborted")
@@ -192,7 +176,7 @@ class LoopProviderTests(unittest.TestCase):
 
         transport = FakeTransport(['{"domain":"robot","answer":"hi"}'])
         outcome = _provider(transport, trace_sink=Sink()).run(
-            LoopSpec(stage="decision_loop"), [{"role": "user", "content": "hello"}])
+            CallSpec(stage="decision_loop"), [{"role": "user", "content": "hello"}])
         self.assertTrue(outcome.ok)
         self.assertEqual(outcome.text, '{"domain":"robot","answer":"hi"}')
         self.assertEqual(len(records), 1)
@@ -200,14 +184,26 @@ class LoopProviderTests(unittest.TestCase):
         self.assertEqual(records[0]["status"], "ok")
 
     def test_provider_config_does_not_hardcode_endpoint_key_or_model(self):
+        from dataclasses import fields
         from provider.transport import OpenRouterTransport, ProviderConfigError
-        from provider.types import ProviderConfig
 
         empty = ProviderConfig.from_dict({})
+        self.assertEqual(empty.provider, "")
         self.assertEqual(empty.base_url, "")
         self.assertEqual(empty.api_key_env, "")
         self.assertEqual(empty.model, "")
         self.assertEqual(empty.max_tokens, 2048)
+        self.assertEqual(
+            {f.name for f in fields(CallSpec)},
+            {"stage", "system"},
+        )
+        self.assertEqual(
+            {f.name for f in fields(ProviderConfig)},
+            {"provider", "base_url", "api_key_env", "model",
+             "temperature", "max_tokens", "timeout_ms"},
+        )
+        with self.assertRaises(ValueError):
+            ProviderConfig.from_dict({}, strict=True)
 
         with self.assertRaises(ProviderConfigError) as ctx_url:
             OpenRouterTransport(api_key="k", model="m").complete(

@@ -11,7 +11,7 @@ from common.logging import get_logger
 from context import store as session_store
 from workflow import iter_run_turn
 
-logger = get_logger("service.chat_service")
+logger = get_logger("app_service.chat_service")
 
 _stop_flags: dict[str, float] = {}
 _stop_lock = threading.Lock()

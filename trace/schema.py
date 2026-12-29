@@ -1,6 +1,14 @@
 """Trace v5 闭集：仅覆盖当前 Loop 版本（DecisionLoop / OpsLoop / Retrieval / Generation）。"""
 from __future__ import annotations
 
+from common.decision_contract import (
+    EMOTION_REASONS,
+    MAIN_DOMAIN_REASONS,
+    OPS_REASONS,
+    REWRITE_REASONS,
+    SAFETY_REASONS,
+)
+
 TRACE_VERSION = 5
 
 # 当前 Loop 版本活跃 trace 节点；旧算法阶段节点不再登记。
@@ -57,8 +65,7 @@ BEHAVIOR_BY_TAG = {
 }
 
 DECISION_LOOP_STATES = (
-    "safety_stop", "chitchat", "refuse", "execute_ops",
-    "knowledge_search", "invalid",
+    "safety_stop", "chitchat", "refuse", "execute_ops", "invalid",
 )
 
 DECISION_LOOP_ATTEMPT_STATUSES = (
@@ -106,14 +113,6 @@ FILTER_REASONS = (
     "low_score", "irrelevant", "inject_filtered", "duplicate",
     "domain_mismatch", "empty",
 )
-
-MAIN_DOMAIN_REASONS = ("explicit_robot", "context_robot", "chitchat",
-                       "offtopic", "ambiguous")
-SAFETY_REASONS = ("danger_signal", "no_danger_signal")
-REWRITE_REASONS = ("none", "coreference", "typo", "normalization",
-                   "context_completion")
-OPS_REASONS = ("llm_selected", "none")
-EMOTION_REASONS = ("no_negative_signal", "negative_signal")
 
 VALIDATION_ERRORS = (
     "unknown_op",

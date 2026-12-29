@@ -12,9 +12,10 @@ from provider.mock_client import build_mock_provider
 from stages.decision_loop import DecisionLoopStage
 from stages.contracts import TurnStopped
 from stages.generation import GenerationStage
-from stages.guards import InjectGuard, RecordUserGuard, _append_message
+from stages.inject_guard import InjectGuard
 from stages.ops_loop import OpsLoopStage
-from stages.runner import StageRunner, StageSpec
+from stages.record_user import RecordUserGuard, append_message
+from stages.runner import StageRunner
 from trace import store as trace_store
 
 
@@ -27,26 +28,27 @@ class WorkflowResult:
 
 
 def default_stages(*, message_sink=None, provider: Any = None,
-                   ops_registry: Any = None) -> tuple[StageSpec, ...]:
-    """当前 MVP 链：注入守卫 → 记录用户消息 → 主 DecisionLoop → OpsLoop → 生成输出。"""
+                   ops_registry: Any = None,
+                   chunk_delay_ms: int | None = None) -> tuple[Any, ...]:
+    """注入提示词守卫 → 记录用户消息 → DecisionLoop → OpsLoop → 生成输出。"""
     sink = message_sink if message_sink is not None else session_store
     active_provider = provider if provider is not None else build_mock_provider()
+    generation = (GenerationStage(chunk_delay_ms=chunk_delay_ms)
+                  if chunk_delay_ms is not None else GenerationStage())
     return (
-        StageSpec("inject_guard", "stage.inject_guard", InjectGuard(sink)),
-        StageSpec("record_user", "stage.record_user", RecordUserGuard(sink)),
-        StageSpec("decision_loop", "stage.decision_loop",
-                  DecisionLoopStage(provider=active_provider, history_source=sink)),
-        StageSpec("ops_loop", "stage.ops_loop",
-                  OpsLoopStage(provider=active_provider, history_source=sink,
-                               registry=ops_registry)),
-        StageSpec("generation", "stage.generate", GenerationStage()),
+        InjectGuard(sink),
+        RecordUserGuard(sink),
+        DecisionLoopStage(provider=active_provider, history_source=sink),
+        OpsLoopStage(provider=active_provider, history_source=sink,
+                     registry=ops_registry),
+        generation,
     )
 
 
 class Workflow:
     """固定 stage 序列的单轮执行器；负责 trace 开闭、会话落盘与中断回滚。"""
 
-    def __init__(self, stages: tuple[StageSpec, ...] | list[StageSpec] | None = None,
+    def __init__(self, stages: tuple[Any, ...] | list[Any] | None = None,
                  *, message_sink=None, provider: Any = None,
                  ops_registry: Any = None, stop_check=None):
         self.message_sink = message_sink if message_sink is not None else session_store
@@ -63,58 +65,30 @@ class Workflow:
 
     def _append_assistant(self, session_id: str, text: str) -> None:
         if text:
-            _append_message(self.message_sink, session_id, "assistant", text)
+            append_message(self.message_sink, session_id, "assistant", text)
 
-    def run(self, session_id: str, query: str, *, turn_index: int | None = None,
-            persist_assistant: bool = True,
-            retry: bool = False, stop_check=None) -> WorkflowResult:
+    def _run_iter(
+        self,
+        session_id: str,
+        query: str,
+        *,
+        turn_index: int | None = None,
+        persist_assistant: bool = True,
+        retry: bool = False,
+        stop_check=None,
+        state_out: dict | None = None,
+    ) -> Iterator[str]:
         self._cleanup(session_id)
-        trace_store.begin_turn(session_id, query, turn_index=turn_index,
-                               retry=True if retry else None)
-        anchor = trace_store.current_turn()
+        turn = trace_store.begin_turn(
+            session_id, query, turn_index=turn_index,
+            retry=True if retry else None)
         active_stop = stop_check if stop_check is not None else self.stop_check
         ctx = TurnContext.from_query(session_id, query,
-                                     turn_index=anchor.get("turn_index"),
+                                     turn_index=turn.get("turn_index"),
                                      stop_check=active_stop)
-        pieces: list[str] = []
-        aborted = True
-        try:
-            stage_iter = StageRunner(self.stages).iter_run(ctx)
-            try:
-                for piece in stage_iter:
-                    if piece:
-                        pieces.append(piece)
-            except TurnStopped:
-                return WorkflowResult(session_id=session_id,
-                                      turn_index=ctx.turn_index,
-                                      text="", aborted=True)
-            finally:
-                close = getattr(stage_iter, "close", None)
-                if callable(close):
-                    close()
-            text = "".join(pieces)
-            if persist_assistant:
-                self._append_assistant(session_id, text)
-            aborted = False
-            return WorkflowResult(session_id=session_id,
-                                  turn_index=ctx.turn_index,
-                                  text=text)
-        finally:
-            if aborted or persist_assistant:
-                self._cleanup(session_id)
-            trace_store.end_turn(aborted=aborted, reply="".join(pieces))
-
-    def iter_run(self, session_id: str, query: str, *, turn_index: int | None = None,
-                 persist_assistant: bool = True,
-                 retry: bool = False, stop_check=None) -> Iterator[str]:
-        self._cleanup(session_id)
-        trace_store.begin_turn(session_id, query, turn_index=turn_index,
-                               retry=True if retry else None)
-        anchor = trace_store.current_turn()
-        active_stop = stop_check if stop_check is not None else self.stop_check
-        ctx = TurnContext.from_query(session_id, query,
-                                     turn_index=anchor.get("turn_index"),
-                                     stop_check=active_stop)
+        if state_out is not None:
+            state_out["turn_index"] = ctx.turn_index
+            state_out["aborted"] = True
         pieces: list[str] = []
         aborted = True
         stage_iter = None
@@ -130,6 +104,8 @@ class Workflow:
             if persist_assistant:
                 self._append_assistant(session_id, "".join(pieces))
             aborted = False
+            if state_out is not None:
+                state_out["aborted"] = False
         finally:
             close = getattr(stage_iter, "close", None)
             if callable(close):
@@ -137,6 +113,32 @@ class Workflow:
             if aborted or persist_assistant:
                 self._cleanup(session_id)
             trace_store.end_turn(aborted=aborted, reply="".join(pieces))
+
+    def run(self, session_id: str, query: str, *, turn_index: int | None = None,
+            persist_assistant: bool = True,
+            retry: bool = False, stop_check=None) -> WorkflowResult:
+        state: dict = {}
+        pieces = list(self._run_iter(
+            session_id, query, turn_index=turn_index,
+            persist_assistant=persist_assistant, retry=retry,
+            stop_check=stop_check, state_out=state,
+        ))
+        aborted = bool(state.get("aborted"))
+        return WorkflowResult(
+            session_id=session_id,
+            turn_index=state.get("turn_index"),
+            text="" if aborted else "".join(pieces),
+            aborted=aborted,
+        )
+
+    def iter_run(self, session_id: str, query: str, *, turn_index: int | None = None,
+                 persist_assistant: bool = True,
+                 retry: bool = False, stop_check=None) -> Iterator[str]:
+        return self._run_iter(
+            session_id, query, turn_index=turn_index,
+            persist_assistant=persist_assistant, retry=retry,
+            stop_check=stop_check,
+        )
 
 
 def build_workflow(*, message_sink=None, provider: Any = None,

@@ -48,7 +48,8 @@ def _stub_search(query, domain=None, *, question=None, step=1):
 
 def _build_registry():
     from ops import ExecutorRegistry
-    from service import SERVICE_MANIFEST  # noqa: F401 - 触发 bootstrap_services
+    from service import bootstrap_services
+    bootstrap_services()
     from service.find_models.executor import execute_find_models
     from service.knowledge_search.executor import execute_knowledge_search
     from service.service_point.executor import execute_service_point

@@ -43,10 +43,7 @@ def append_jsonl(path: str, record: dict, durable: bool = False) -> bool:
 _ENVELOPE_KEYS = ("v", "ts", "session_id", "turn_index", "event")
 
 
-def event(event_name: str, **facts) -> None:
-    from trace import store
-
-    turn = getattr(store._local, "turn", None) or getattr(store._local, "event_turn", None)
+def event(event_name: str, *, turn: dict | None = None, **facts) -> None:
     if not turn:
         return
     try:

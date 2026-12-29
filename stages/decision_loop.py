@@ -1,103 +1,331 @@
-"""主 DecisionLoop Stage：基于 SC -> LC -> SC 的独立模型决策与校验/修复循环。"""
+"""主 DecisionLoop Stage：含 MainDecision schema、互斥状态机校验与独立模型决策循环。"""
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from common.config import get_loop_config
+from common.config import require_config_value, require_loop_value
+from common.decision_contract import (
+    EMOTION_REASONS,
+    MAIN_DOMAIN_REASONS,
+    OPS_REASONS,
+    REWRITE_REASONS,
+    SAFETY_REASONS,
+)
+from common.json_schema import schema_json, validate_schema
 from common.logging import get_logger
-from common.prompts import load_prompt, render_text
+from common.prompts import (
+    load_prompt,
+    render_text,
+    render_with_resolvers,
+)
 from common.word_dict import AFTERSALES_HOTLINE, REFUSE_REPLY, SAFETY_STOP_REPLY
 from context import store as session_store
-from context.builder import ContextBuilder
-from context.decision import (
-    DecisionValidator,
-    build_main_decision_schema,
-    render_reason_enums,
-)
-from context.lifecycle import stage_context
+from context.builder import ContextBudget, make_history
+from context.loop_context import LoopContext, LoopResult
+from context.stage_context import StageContext
 from context.turn_context import TurnContext
 from provider.loop_provider import LoopProvider, parse_json_object
 from provider.messages import assistant_message, user_message
-from provider.types import LoopContext, LoopOutcome, LoopResult, LoopSpec
-from provider.validation import validate_schema
+from provider.types import CallSpec, LoopOutcome
 from stages.contracts import Continue, Handoff, StageOutcome, TurnStopped
 from stages.loop_helpers import call_model_once, emit_llm_calls, fail_lc
-from trace import sidecar
 from trace import store as trace_store
 
 logger = get_logger("stages.decision_loop")
+
+DOMAINS = ("robot", "chitchat", "offtopic", "ambiguous")
+STATES = ("safety_stop", "chitchat", "refuse", "execute_ops", "invalid")
+
+
+@dataclass
+class ValidationResult:
+    ok: bool
+    state: str
+    errors: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return {"ok": self.ok, "state": self.state, "errors": list(self.errors)}
+
+
+REASON_ENUMS = (
+    ("domain", MAIN_DOMAIN_REASONS),
+    ("safety", SAFETY_REASONS),
+    ("rewrite", REWRITE_REASONS),
+    ("ops", OPS_REASONS),
+    ("emotion", EMOTION_REASONS),
+)
+
+
+def render_reason_enums() -> str:
+    """生成主决策 prompt 的 reason 枚举段，唯一来源是 common/decision_contract 闭集。"""
+    return "\n".join(
+        "  - reason.%s：%s" % (key, " / ".join(values))
+        for key, values in REASON_ENUMS
+    )
+
+
+def _configured_allowed_ops() -> tuple[str, ...]:
+    configured = require_config_value("decision", "allowed_ops")
+    if not isinstance(configured, (list, tuple)) or not configured:
+        raise ValueError("config/agent.yaml 的 decision.allowed_ops 必须是非空列表")
+    ops = tuple(str(x).strip() for x in configured if str(x).strip())
+    if not ops:
+        raise ValueError("config/agent.yaml 的 decision.allowed_ops 不能为空")
+    return ops
+
+
+def build_main_decision_schema(allowed_ops=None) -> dict:
+    """完整的 MainDecision JSON schema；ops 闭集跟随 decision 配置。"""
+    ops = list(allowed_ops if allowed_ops is not None else _configured_allowed_ops())
+    return {
+        "type": "object",
+        "required": [
+            "schema_version", "domain", "safety", "rewrite",
+            "ops", "answer", "emotion", "confidence", "reason",
+        ],
+        "properties": {
+            "schema_version": {"type": "integer", "enum": [1]},
+            "domain": {"type": "string", "enum": list(DOMAINS)},
+            "safety": {
+                "type": "object",
+                "required": ["level", "labels"],
+                "properties": {
+                    "level": {"type": "string", "enum": ["none", "stop"]},
+                    "labels": {"type": "array", "items": {"type": "string"}},
+                },
+            },
+            "rewrite": {
+                "type": "object",
+                "required": ["text", "changed"],
+                "properties": {
+                    "text": {"type": "string"},
+                    "changed": {"type": "boolean"},
+                },
+            },
+            "ops": {
+                "type": ["object", "null"],
+                "required": ["name"],
+                "properties": {
+                    "name": {"type": "string", "enum": ops},
+                },
+            },
+            "answer": {
+                "type": ["object", "null"],
+                "required": ["text"],
+                "properties": {
+                    "text": {"type": "string"},
+                    "citations": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                    },
+                },
+            },
+            "emotion": {"type": "string", "enum": ["good", "bad"]},
+            "confidence": {
+                "type": "object",
+                "properties": {
+                    "domain": {"type": ["number", "null"]},
+                    "safety": {"type": ["number", "null"]},
+                    "ops": {"type": ["number", "null"]},
+                },
+            },
+            "reason": {
+                "type": "object",
+                "properties": {
+                    "domain": {"type": "string",
+                               "enum": list(MAIN_DOMAIN_REASONS)},
+                    "safety": {"type": "string", "enum": list(SAFETY_REASONS)},
+                    "rewrite": {"type": "string", "enum": list(REWRITE_REASONS)},
+                    "ops": {"type": "string", "enum": list(OPS_REASONS)},
+                    "emotion": {"type": "string", "enum": list(EMOTION_REASONS)},
+                },
+            },
+        },
+    }
+
+
+class DecisionValidator:
+    """按 MainDecision 互斥状态机校验模型输出，返回 ValidationResult。"""
+
+    def __init__(self, allowed_ops: tuple[str, ...] | list[str] | None = None):
+        self.allowed_ops = (tuple(allowed_ops) if allowed_ops is not None
+                            else _configured_allowed_ops())
+
+    @classmethod
+    def from_config(cls) -> "DecisionValidator":
+        return cls(allowed_ops=_configured_allowed_ops())
+
+    def validate(self, obj: dict) -> ValidationResult:
+        """纯状态机互斥校验：前置单字段结构与枚举已由 validate_schema 完成。"""
+        errors: list[str] = []
+
+        def add(code: str) -> None:
+            if code not in errors:
+                errors.append(code)
+
+        safety = obj["safety"]
+        if safety["level"] == "stop":
+            if obj.get("ops") is not None or obj.get("answer") is not None:
+                add("safety_priority")
+            return ValidationResult(not errors, "safety_stop", errors)
+
+        domain = obj["domain"]
+        ops = obj.get("ops")
+        answer = obj.get("answer")
+
+        if domain == "chitchat":
+            if ops is not None:
+                add("state_conflict")
+            if answer is None or not str(answer.get("text") or "").strip():
+                add("missing_answer")
+            state = "chitchat"
+        elif domain in ("offtopic", "ambiguous"):
+            if ops is not None or answer is not None:
+                add("state_conflict")
+            state = "refuse"
+        elif domain == "robot":
+            if ops is None:
+                add("missing_ops")
+                op_name = None
+            else:
+                op_name = ops.get("name")
+                if not op_name:
+                    add("missing_ops")
+                elif op_name not in self.allowed_ops:
+                    add("unknown_op")
+            if answer is not None:
+                add("answer_ops_conflict")
+            state = ("execute_ops"
+                     if isinstance(op_name, str) and op_name in self.allowed_ops
+                     else "invalid")
+        else:
+            add("state_conflict")
+            state = "invalid"
+
+        if errors:
+            state = "invalid"
+        return ValidationResult(not errors, state, errors)
+
+
+def validate_main_decision(obj: Any, *, allowed_ops=None,
+                           schema: dict | None = None) -> ValidationResult:
+    """全链路校验入口：先过通用 JSON Schema，再过 DecisionValidator 状态机。"""
+    if not isinstance(obj, dict):
+        return ValidationResult(False, "invalid", ["invalid_json"])
+    ops = (tuple(allowed_ops) if allowed_ops is not None
+           else _configured_allowed_ops())
+    target_schema = schema if schema is not None else build_main_decision_schema(ops)
+    schema_errors = validate_schema(obj, target_schema)
+    if schema_errors:
+        return ValidationResult(False, "invalid", list(schema_errors))
+    return DecisionValidator(allowed_ops=ops).validate(obj)
 
 DEFAULT_MAIN_SYSTEM_PROMPT = (
     "你是扫地机器人客服的主决策助手。读取最近对话与当前 query，输出一个 MainDecision JSON；"
     "只输出 JSON 对象，不要解释或代码块。\n\n"
     "可用的 ops.name：\n$tool_menu\n\n"
-    "reason 枚举：\n$reason_enums"
+    "reason 枚举：\n$reason_enums\n\n"
+    "输出格式 schema：\n$schema"
+)
+
+DEFAULT_MAIN_USER_PROMPT = (
+    "## 历史会话\n$history\n\n"
+    "## 当前输入\n原始 query：$raw_query"
 )
 
 
-def _default_system_prompt(allowed_ops=None) -> str:
-    template = load_prompt("main_decision", DEFAULT_MAIN_SYSTEM_PROMPT)
+def _default_system_prompt(allowed_ops=None, schema: dict | None = None) -> str:
+    template = load_prompt("main_decision_system", DEFAULT_MAIN_SYSTEM_PROMPT)
     if allowed_ops is None:
         return template
     from service import render_tool_menu
 
-    return render_text("main_decision", template, {
+    active_schema = (schema if schema is not None
+                     else build_main_decision_schema(allowed_ops))
+    return render_text("main_decision_system", template, {
         "tool_menu": render_tool_menu(allowed_ops),
         "reason_enums": render_reason_enums(),
+        "schema": schema_json(active_schema),
     })
-
-
-DEFAULT_MAX_ATTEMPTS = 3
 
 
 class DecisionLoopStage:
     """入参 TurnContext，出参 StageOutcome；模型只产出 JSON，分流由代码决定。"""
 
-    stage_name = "decision_loop"
+    stage_id = "decision_loop"
+    trace_node = "stage.decision_loop"
 
     def __init__(self, *, provider: Any = None,
-                 builder: ContextBuilder | None = None,
+                 budget: ContextBudget | None = None,
                  validator: DecisionValidator | None = None,
                  history_source: Any = None,
                  max_attempts: int | None = None,
                  schema: dict | None = None,
                  system_prompt: str | None = None):
         self.provider = provider if provider is not None else LoopProvider()
-        self.builder = builder or ContextBuilder()
+        self.budget = budget
         self.history_source = (history_source if history_source is not None
                                else session_store)
         self.validator = validator or DecisionValidator.from_config()
         from service import bootstrap_services
         bootstrap_services(self.validator.allowed_ops)
         if max_attempts is None:
-            loop_cfg = get_loop_config()
-            max_attempts = loop_cfg.get(
-                "decision_max_attempts",
-                loop_cfg.get("agent_max_attempts", DEFAULT_MAX_ATTEMPTS),
-            )
+            max_attempts = require_loop_value("decision_max_attempts")
         self.max_attempts = max(1, int(max_attempts))
         self.schema = (schema if schema is not None
                        else build_main_decision_schema(self.validator.allowed_ops))
-        self.spec = LoopSpec(
-            stage="decision_loop",
-            system=(system_prompt if system_prompt is not None
-                    else _default_system_prompt(self.validator.allowed_ops)),
-            schema=self.schema,
-            max_turns=1,
-            tools=[],
-            invalid_retries=0,
-        )
+        self._custom_system_prompt = system_prompt
+
+    def _make_tools(self) -> str:
+        from service import render_tool_menu
+
+        return render_tool_menu(self.validator.allowed_ops)
+
+    def render_stage_prompt(self, ctx: TurnContext) -> tuple[str, str, dict]:
+        if self._custom_system_prompt is not None:
+            system_text = self._custom_system_prompt
+        else:
+            sys_template = load_prompt(
+                "main_decision_system", DEFAULT_MAIN_SYSTEM_PROMPT)
+            system_text = render_with_resolvers("main_decision_system", sys_template, (
+                ("tool_menu", self._make_tools),
+                ("reason_enums", render_reason_enums),
+                ("schema", lambda: schema_json(self.schema)),
+            ))
+
+        history_meta = {"history_msgs": 0, "truncated": False}
+
+        def _resolve_history() -> str:
+            text, meta = make_history(
+                ctx, history_source=self.history_source, budget=self.budget)
+            history_meta.update(meta)
+            return text
+
+        user_template = load_prompt(
+            "main_decision_user", DEFAULT_MAIN_USER_PROMPT)
+        user_text = render_with_resolvers("main_decision_user", user_template, (
+            ("history", _resolve_history),
+            ("raw_query", lambda: ctx.raw_query),
+        ))
+        return system_text, user_text, history_meta
 
     def __call__(self, ctx: TurnContext) -> StageOutcome:
         stop_check = getattr(ctx, "stop_check", None)
         budgets = {"max_attempts": self.max_attempts}
-        with stage_context(ctx, stage=self.stage_name, budgets=budgets) as sc:
-            sc.prepare_prompt(
-                self.builder, ctx, self.spec, history_source=self.history_source)
-            provider_spec = sc.provider_spec(self.spec)
+        system_text, user_text, history_meta = self.render_stage_prompt(ctx)
+        with StageContext(stage=self.stage_id, turn_ctx=ctx,
+                          budgets=budgets) as sc:
+            sc.set_context(
+                system=system_text,
+                user_prompt=user_text,
+                history_meta=history_meta,
+                budget=self.budget,
+            )
+            call_spec = sc.call_spec()
 
             with sc.open_loop(budgets=budgets) as lc:
-                self._run_loop(sc, lc, provider_spec, stop_check=stop_check)
+                self._run_loop(sc, lc, call_spec, stop_check=stop_check)
 
             loop_result = sc.loop_result
             if loop_result is None:
@@ -107,21 +335,21 @@ class DecisionLoopStage:
                 self._write_aborted_trace(loop_result)
                 raise TurnStopped()
 
+            artifacts = loop_result.artifacts
             if loop_result.ok:
-                ctx.apply_decision(loop_result.decision, loop_result.validation)
+                ctx.apply_decision(
+                    artifacts.get("decision"), artifacts.get("validation"))
                 self._write_success_trace(ctx, loop_result)
                 return self._to_success_outcome(ctx)
 
-            if loop_result.validation:
-                ctx.validation = dict(loop_result.validation)
+            if artifacts.get("validation"):
+                ctx.validation = dict(artifacts["validation"])
             ctx.direct_answer = {"text": REFUSE_REPLY, "citations": []}
             self._write_failure_trace(loop_result)
             return Continue(handoff=Handoff(target="generation"))
 
-    def _run_loop(self, sc: Any, lc: LoopContext, provider_spec: LoopSpec, *,
+    def _run_loop(self, sc: Any, lc: LoopContext, call_spec: CallSpec, *,
                   stop_check: Callable[[], bool] | None) -> None:
-        last_status = "invalid_state"
-        last_errors: list[str] = []
 
         for attempt in range(1, self.max_attempts + 1):
             lc.budgets["current_turn"] = attempt
@@ -130,8 +358,8 @@ class DecisionLoopStage:
                 return
 
             outcome, fail_code = call_model_once(
-                self.provider, sc, lc, provider_spec,
-                stage=self.stage_name, attempt=attempt, stop_check=stop_check,
+                self.provider, sc, lc, call_spec,
+                stage=self.stage_id, attempt=attempt, stop_check=stop_check,
             )
             if fail_code == "aborted":
                 self._mark_aborted(lc, attempt, outcome)
@@ -146,21 +374,19 @@ class DecisionLoopStage:
                 self._record_attempt(
                     lc, attempt, True, [], validation.state, "ok")
                 lc.llm_seq = emit_llm_calls(outcome, lc.llm_seq, "ok", [])
-                lc.decision = parsed
-                lc.validation = validation.to_dict()
+                lc.artifacts["decision"] = parsed
+                lc.artifacts["validation"] = validation.to_dict()
                 lc.stop_reason = "sufficient"
                 logger.info(
                     "[DecisionLoop] attempt=%d/%d accepted state=%s",
                     attempt, self.max_attempts, validation.state)
                 return
 
-            last_status = status
-            last_errors = errors
             self._record_attempt(
                 lc, attempt, False, errors,
                 validation.state if validation is not None else None, status)
             lc.llm_seq = emit_llm_calls(outcome, lc.llm_seq, status, errors)
-            sidecar.event(
+            trace_store.event(
                 "attempt", stage="decision_loop", attempt=attempt,
                 status=status, errors=errors[:4],
             )
@@ -184,12 +410,6 @@ class DecisionLoopStage:
             lc.messages.append(user_message(
                 self._invalid_feedback(status, errors, attempt)))
 
-        fail_lc(
-            lc, "max_attempts",
-            refuse_reason=last_status,
-            error=last_errors[0] if last_errors else "max_attempts",
-        )
-
     def _validate_output(self, raw_text: str):
         parsed = parse_json_object(raw_text, self.schema)
         if not isinstance(parsed, dict):
@@ -197,6 +417,7 @@ class DecisionLoopStage:
         schema_errors = validate_schema(parsed, self.schema)
         if schema_errors:
             return False, "invalid_schema", list(schema_errors), None, None
+        # Decision Stage Validator 只校验输出决策的互斥状态与逻辑
         validation = self.validator.validate(parsed)
         if validation.state != "invalid":
             return True, "ok", [], parsed, validation
@@ -299,7 +520,8 @@ class DecisionLoopStage:
     def _write_failure_trace(self, loop_result: LoopResult) -> None:
         stop_reason = loop_result.stop_reason or "invalid_state"
         refuse_reason = loop_result.refuse_reason or stop_reason
-        errors = (loop_result.validation or {}).get("errors") or (
+        validation = loop_result.artifacts.get("validation") or {}
+        errors = validation.get("errors") or (
             [loop_result.error] if loop_result.error else [])
         clean_errors = [str(e)[:200] for e in errors[:8]]
         trace_store.decision_loop({
@@ -361,7 +583,7 @@ class DecisionLoopStage:
             trace_store.set_outcome("refuse", tag="refuse_offtopic")
             return self._handoff_generation(ctx, REFUSE_REPLY)
 
-        if state in ("knowledge_search", "execute_ops"):
+        if state == "execute_ops":
             ops = ctx.ops if isinstance(ctx.ops, dict) else {}
             op_name = str(ops.get("name") or state)
             trace_store.route_ops({

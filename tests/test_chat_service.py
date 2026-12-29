@@ -7,7 +7,7 @@ from unittest import mock
 from context import store as session_store
 from provider.loop_provider import LoopProvider
 from provider.mock_client import MockLLMClient
-from service import chat_service as cs
+from app_service import chat_service as cs
 from trace import read
 from trace import store as trace_store
 

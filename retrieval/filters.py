@@ -1,14 +1,11 @@
-"""检索候选过滤：确定性过滤优先，LLM relevance 只能补充丢弃。"""
+"""检索候选过滤：空内容、注入、重复、低分与 domain 匹配过滤。"""
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, replace
-from typing import Callable
 
 from common.word_dict import INJECT_RE, domain_files_of
 from retrieval.types import Candidate
-
-RELEVANCE_LABELS = ("relevant", "partial", "irrelevant")
 
 
 @dataclass
@@ -100,45 +97,8 @@ def deterministic_filter(candidates: list[Candidate], *,
     return FilterResult(kept=kept, dropped=dropped, reasons=reasons)
 
 
-def normalize_relevance_verdicts(verdicts: dict | None,
-                                 candidates: list[Candidate]) -> dict[str, str]:
-    """只接受本次候选的合法 cid 与 relevance 标签。"""
-    out = {}
-    valid_ids = {c.cid for c in candidates}
-    for cid, label in (verdicts or {}).items():
-        cid = str(cid)
-        label = str(label or "").strip().lower()
-        if cid in valid_ids and label in RELEVANCE_LABELS:
-            out[cid] = label
-    return out
-
-
-def apply_llm_relevance(result: FilterResult, verdicts: dict | None,
-                        candidates: list[Candidate] | None = None) -> FilterResult:
-    """只把已被确定性过滤保留的片段按 irrelevant 丢弃；不能放回已丢弃片段。"""
-    pool = candidates if candidates is not None else result.kept
-    normalized = normalize_relevance_verdicts(verdicts, pool)
-    kept, dropped = [], list(result.dropped)
-    reasons = dict(result.reasons)
-    for candidate in result.kept:
-        if normalized.get(candidate.cid) == "irrelevant":
-            dropped.append(replace(candidate, kept=False, filter_reason="irrelevant"))
-            _count(reasons, "irrelevant")
-        else:
-            kept.append(candidate)
-    dropped.sort(key=lambda c: c.rank)
-    return FilterResult(kept=kept, dropped=dropped, reasons=reasons)
-
-
 def filter_candidates(candidates: list[Candidate], *,
                       domain: str | None = None,
-                      config: FilterConfig | None = None,
-                      relevance_judge: Callable[[str, list[dict]], dict] | None = None,
-                      question: str = "") -> FilterResult:
-    """确定性过滤后可选执行 LLM relevance；判断基准由 question 传入。"""
-    result = deterministic_filter(candidates, domain=domain, config=config)
-    if relevance_judge is None or not result.kept:
-        return result
-    briefs = [c.brief() for c in result.kept]
-    verdicts = relevance_judge(question, briefs) or {}
-    return apply_llm_relevance(result, verdicts, candidates=result.kept)
+                      config: FilterConfig | None = None) -> FilterResult:
+    """执行确定性检索候选过滤。"""
+    return deterministic_filter(candidates, domain=domain, config=config)

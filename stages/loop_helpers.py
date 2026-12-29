@@ -4,7 +4,8 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from context.builder import summarize_context
-from provider.types import LoopContext, LoopOutcome, LoopSpec
+from context.loop_context import LoopContext
+from provider.types import CallSpec, LoopOutcome
 from trace import store as trace_store
 
 
@@ -12,7 +13,7 @@ def call_model_once(
     provider: Any,
     sc: Any,
     lc: LoopContext,
-    provider_spec: LoopSpec,
+    call_spec: CallSpec,
     *,
     stage: str,
     attempt: int,
@@ -21,12 +22,17 @@ def call_model_once(
 ) -> tuple[LoopOutcome | None, str | None]:
     """记录本轮 context 摘要并执行一次 provider.run，返回 (outcome, fail_code)。"""
     trace_store.record_context(summarize_context(
-        provider_spec.system, lc.messages,
+        call_spec.system, lc.messages,
         stage=stage, attempt=attempt,
         base_summary=sc.summary, op=op,
     ))
+    log_meta = {
+        "session_id": lc.session_id,
+        "turn_index": lc.turn_index,
+        "loop_id": lc.loop_id,
+    }
     outcome: LoopOutcome = provider.run(
-        provider_spec, lc.messages, loop_context=lc,
+        call_spec, lc.messages, log_meta=log_meta,
         stop_check=stop_check)
     if outcome.model:
         lc.last_model = outcome.model
@@ -68,4 +74,4 @@ def fail_lc(
         refuse_reason if refuse_reason is not None else stop_reason
     )
     if validation is not None:
-        lc.validation = dict(validation)
+        lc.artifacts["validation"] = dict(validation)

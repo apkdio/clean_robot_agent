@@ -9,8 +9,8 @@ from typing import Any
 
 from common.config import resolve_path
 from common.logging import get_logger
+from common.tracing import tracer_from_ctx
 from ops.base import OpError, OpReply
-from trace import store as trace_store
 
 logger = get_logger("service.service_point")
 
@@ -157,24 +157,24 @@ def _format_points(points: list[dict], city: str) -> str:
         city, len(points), "\n".join(lines))
 
 
-def execute_service_point(ctx, args: dict | None = None):
-    """executor 自己校验 args 并查询服务网点。"""
-    data = args if isinstance(args, dict) else {}
-    raw_city = str(data.get("city") or "").strip()
+def _execute_service_point(ctx, args: dict):
+    """纯执行器：入参已通过 ServicePointTool.validate_args，只负责城市解析与网点查询。"""
+    tracer = tracer_from_ctx(ctx)
+    raw_city = args["city"]
     try:
         points = _load_points()
     except Exception as exc:  # noqa: BLE001
         logger.warning("[ServicePoint] data load failed: %s", exc)
-        trace_store.node("ops.step", status="error",
-                         by="service_point_data_invalid",
-                         in_={"step": "load_points"})
+        tracer.node("ops.step", status="error",
+                    by="service_point_data_invalid",
+                    in_={"step": "load_points"})
         return OpError(code="service_point_data_invalid",
                        message="服务网点数据读取失败，请检查数据文件～",
                        retryable=False)
     if not points:
-        trace_store.node("ops.step", status="error",
-                         by="service_point_data_missing",
-                         in_={"step": "load_points"})
+        tracer.node("ops.step", status="error",
+                    by="service_point_data_missing",
+                    in_={"step": "load_points"})
         return OpError(code="service_point_data_missing",
                        message="暂时没有查询到服务网点数据，请稍后再试～",
                        retryable=False)
@@ -182,8 +182,8 @@ def execute_service_point(ctx, args: dict | None = None):
     city, district, code, message = _resolve_city(raw_city, points)
     if code:
         logger.info("[ServicePoint] resolve failed raw=%r code=%s", raw_city, code)
-        trace_store.node("ops.step", status="miss", by=code,
-                         in_={"step": "resolve_city", "raw_city": raw_city})
+        tracer.node("ops.step", status="miss", by=code,
+                    in_={"step": "resolve_city", "raw_city": raw_city})
         return OpError(code=code, message=message, retryable=True,
                        details={"raw_city": raw_city})
 
@@ -191,10 +191,10 @@ def execute_service_point(ctx, args: dict | None = None):
     if district:
         matched = [p for p in matched if str(p.get("district") or "") == district]
     if not matched:
-        trace_store.node("ops.step", status="miss",
-                         by="service_point_not_found",
-                         in_={"step": "filter_points", "city": city,
-                              "district": district or "-"})
+        tracer.node("ops.step", status="miss",
+                    by="service_point_not_found",
+                    in_={"step": "filter_points", "city": city,
+                         "district": district or "-"})
         return OpError(
             code="service_point_not_found",
             message="%s暂时没有可用的服务网点，请换个城市试试～" % city,
@@ -203,9 +203,9 @@ def execute_service_point(ctx, args: dict | None = None):
 
     text = _format_points(matched, city)
     trace = {"city": city, "district": district or "-", "n_points": len(matched)}
-    trace_store.node("ops.step", status="ok",
-                     in_={"step": "resolve_city", "raw_city": raw_city},
-                     out=trace)
+    tracer.node("ops.step", status="ok",
+                in_={"step": "resolve_city", "raw_city": raw_city},
+                out=trace)
     logger.info("[ServicePoint] hit city=%s district=%s points=%d",
                 city, district or "-", len(matched))
     return OpReply(
@@ -215,3 +215,10 @@ def execute_service_point(ctx, args: dict | None = None):
         trace=trace,
         need_llm=False,
     )
+
+
+def execute_service_point(ctx, args: dict | None = None):
+    """兼容直调入口：走 ServicePointTool.run（validate_args -> _execute_service_point）。"""
+    from .tool import ServicePointTool
+
+    return ServicePointTool.run(ctx, args)

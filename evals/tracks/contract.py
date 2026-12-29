@@ -125,7 +125,7 @@ def test_trace_runtime_closure():
 
 
 def test_decision_validator_contract():
-    from context.decision import DecisionValidator
+    from stages.decision_loop import DecisionValidator
 
     validator = DecisionValidator(allowed_ops=("knowledge_search", "find_models", "service_point"))
 
@@ -182,7 +182,7 @@ def test_service_registry_contract():
     _assert_true(allowed, "decision.allowed_ops 已配置")
     bootstrap_services(allowed)
     validate_service_registry(allowed)
-    _assert_true(True, "service manifest / executor / validator / allowed_ops 一致")
+    _assert_true(True, "service manifest / executor / allowed_ops 一致")
     for name in SERVICE_MANIFEST:
         _assert_true(get_executor(name) is SERVICE_MANIFEST[name].executor,
                      f"{name} executor 已注册且与 manifest 同一实现")
@@ -212,7 +212,7 @@ def _check_ids(cases: list[dict], prefix: str, label: str) -> None:
 
 def _check_decision_dataset(cases: list[dict]) -> None:
     from common.config import get_decision_config
-    from context.decision import DOMAINS
+    from stages.decision_loop import DOMAINS
     from trace import schema
 
     allowed = set(get_decision_config().get("allowed_ops") or ())
@@ -317,7 +317,7 @@ def _check_history(row: dict, problems: list[str]) -> None:
 
 def _check_context_dataset(cases: list[dict]) -> None:
     from common.config import get_decision_config
-    from context.decision import DOMAINS, STATES
+    from stages.decision_loop import DOMAINS, STATES
     from trace import schema
 
     allowed = set(get_decision_config().get("allowed_ops") or ())
@@ -458,14 +458,14 @@ def test_stage_chain_and_inject_smoke():
     from provider.mock_client import MockLLMClient
     from workflow import default_stages
 
-    def_ids = [s.id for s in default_stages()]
-    eval_ids = [s.id for s in H.build_eval_stages(LoopProvider(transport=MockLLMClient()))]
+    def_ids = [s.stage_id for s in default_stages()]
+    eval_ids = [s.stage_id for s in H.build_eval_stages(LoopProvider(transport=MockLLMClient()))]
     _assert_eq(def_ids, ["inject_guard", "record_user", "decision_loop",
                          "ops_loop", "generation"],
                "默认 Stage 链顺序固定")
     _assert_eq(eval_ids, def_ids, "评测 Stage 链与默认链阶段一致")
-    def_nodes = [s.node for s in default_stages()]
-    eval_nodes = [s.node for s in H.build_eval_stages(LoopProvider(transport=MockLLMClient()))]
+    def_nodes = [s.trace_node for s in default_stages()]
+    eval_nodes = [s.trace_node for s in H.build_eval_stages(LoopProvider(transport=MockLLMClient()))]
     _assert_eq(eval_nodes, def_nodes, "评测 Stage 链与默认链节点一致")
 
     sid = "evals-contract-inject"

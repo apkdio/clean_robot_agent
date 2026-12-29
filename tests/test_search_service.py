@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 from retrieval.service import (
-    build_search_tool_spec,
+    format_search_observation,
     search_knowledge,
 )
 from trace import read
@@ -123,30 +123,68 @@ class SearchKnowledgeTests(unittest.TestCase):
         self.assertEqual(result.error, "tool_error")
         self.assertTrue(result.degraded)
 
-    def test_tool_spec_handler_and_observation(self):
-        seen = []
+    def test_format_search_observation_payload(self):
         retriever = FakeRetriever(
             items=[_candidate("s1-r1", "云顶 X2 参考价 7999", 0.9)],
             facts=_rerank_facts(full_kb=True),
         )
-        spec = build_search_tool_spec(retriever=retriever,
-                                      question="云顶 X2 现在多少钱",
-                                      record_chunks=False,
-                                      on_result=seen.append)
-        self.assertEqual(spec.name, "search")
-        self.assertTrue(spec.counts_as_search)
-        self.assertEqual(spec.parameters["required"], ["query"])
-        tool_result = spec.handler({"query": "云顶 X2 价格", "domain": "model"})
-        payload = json.loads(tool_result.text)
+        res = search_knowledge("云顶 X2 价格", domain="model",
+                               question="云顶 X2 现在多少钱",
+                               step=1, retriever=retriever,
+                               record_chunks=False)
+        payload = json.loads(format_search_observation(res))
         self.assertTrue(payload["full_kb"])
         self.assertFalse(payload["degraded"])
         self.assertIn("n_candidates", payload)
         self.assertIn("n_kept", payload)
         self.assertIn("step", payload)
         self.assertEqual(payload["usable"][0]["cid"], "s1-r1")
-        self.assertTrue(tool_result.meta["full_kb"])
-        self.assertEqual(len(seen), 1)
-        self.assertEqual(seen[0].domain, "model")
+
+    def test_search_knowledge_uses_injected_tracer_without_global_store(self):
+        from common.tracing import NoopTracer
+
+        events = []
+
+        class _RecordingTracer:
+            def node(self, *args, **kwargs):
+                events.append(("node", args, kwargs))
+
+            def add_ms(self, name, started_at):
+                events.append(("add_ms", name))
+
+            def record_retrieval(self, data, *, upsert_step=None):
+                events.append(("record_retrieval", data["step"], upsert_step))
+
+            def record_chunks(self, step, **kwargs):
+                events.append(("record_chunks", step, len(kwargs.get("candidates") or [])))
+                return {}
+
+        class _TracerRetriever(FakeRetriever):
+            def search_with_scores(self, query, filter=None, trace_out=None, *, tracer=None):
+                if tracer is not None:
+                    tracer.add_ms("fake_stage", 0.0)
+                return super().search_with_scores(query, filter=filter, trace_out=trace_out)
+
+        retriever = _TracerRetriever(
+            items=[_candidate("s1-r1", "云顶 X2 参考价 7999", 0.9)],
+            facts=_rerank_facts(),
+        )
+        res = search_knowledge(
+            "云顶 X2 价格", domain="model", step=1,
+            retriever=retriever, tracer=_RecordingTracer(),
+        )
+        self.assertTrue(res.ok)
+        self.assertEqual(
+            [e[0] for e in events],
+            ["add_ms", "record_chunks", "record_retrieval"],
+        )
+
+        # NoopTracer 下独立运行同样安全。
+        noop_res = search_knowledge(
+            "云顶 X2 价格", domain="model", step=1,
+            retriever=retriever, tracer=NoopTracer(),
+        )
+        self.assertTrue(noop_res.ok)
 
 
 if __name__ == "__main__":

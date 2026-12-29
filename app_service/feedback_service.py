@@ -8,7 +8,7 @@ from common.word_dict import FEEDBACK_REASON_KEYS, FEEDBACK_REASONS
 from trace import read as trace_read
 from trace import sidecar
 
-logger = get_logger("service.feedback_service")
+logger = get_logger("app_service.feedback_service")
 
 _FEEDBACK_STATUSES = ("ok", "error", "no_turn")
 

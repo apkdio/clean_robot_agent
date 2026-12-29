@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from common.logging import get_logger
-from common.word_dict import DOMAIN_FILES
+from common.tracing import accepts_kwarg, tracer_from_ctx
 from ops.base import OpError, OpReply
 from retrieval.service import (
     SearchKnowledgeResult,
@@ -10,37 +10,16 @@ from retrieval.service import (
     search_knowledge,
     search_trace_summary,
 )
-from trace import store as trace_store
 
 logger = get_logger("service.knowledge_search")
 
 
-def _validate_args(args: dict) -> tuple[str, str | None] | OpError:
-    query = str(args.get("query") or "").strip()
-    if not query:
-        return OpError(code="invalid_args",
-                       message="knowledge_search.args.query 不能为空，请给出检索问题或关键词～",
-                       retryable=True)
-    raw_domain = args.get("domain")
-    domain = str(raw_domain).strip() if raw_domain not in (None, "") else None
-    if domain is not None and domain not in DOMAIN_FILES:
-        return OpError(
-            code="invalid_args",
-            message="knowledge_search.args.domain 不在知识域闭集内：%s；可选值：%s，或输出 null"
-                    % (domain, "、".join(DOMAIN_FILES.keys())),
-            retryable=True,
-        )
-    return query, domain or None
-
-
-def execute_knowledge_search(ctx, args: dict | None = None, *,
-                             search_fn=None, step: int | None = None):
-    """executor 自己校验 args，调用 search_knowledge 并把 observation 交给模型判断。"""
-    data = args if isinstance(args, dict) else {}
-    checked = _validate_args(data)
-    if isinstance(checked, OpError):
-        return checked
-    query, domain = checked
+def _execute_knowledge_search(ctx, args: dict, *,
+                              search_fn=None, step: int | None = None):
+    """纯执行器：入参已通过 KnowledgeSearchTool.validate_args，只负责混合检索。"""
+    tracer = tracer_from_ctx(ctx)
+    query = args["query"]
+    domain = args.get("domain")
 
     if step is not None:
         current_step = max(1, int(step))
@@ -56,8 +35,14 @@ def execute_knowledge_search(ctx, args: dict | None = None, *,
                 or getattr(ctx, "raw_query", "") or query)
     searcher = search_fn if search_fn is not None else search_knowledge
     try:
-        result = searcher(query, domain=domain, question=question,
-                          step=current_step)
+        search_kwargs: dict = {
+            "domain": domain, "question": question, "step": current_step,
+        }
+        if accepts_kwarg(searcher, "tracer"):
+            search_kwargs["tracer"] = tracer
+        if accepts_kwarg(searcher, "record_retrieval"):
+            search_kwargs["record_retrieval"] = False
+        result = searcher(query, **search_kwargs)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[KnowledgeSearch] search failed: %s", type(exc).__name__)
         result = SearchKnowledgeResult(
@@ -82,24 +67,12 @@ def execute_knowledge_search(ctx, args: dict | None = None, *,
             error=getattr(result, "error", None),
         )
 
-    trace_store.record_retrieval(
+    tracer.record_retrieval(
         search_trace_summary(result), upsert_step=result.step)
     evidence = [dict(e) for e in (result.evidence or [])]
-    retrieval_result = {
-        "status": "ok" if result.ok else "degraded",
-        "step": result.step,
-        "query": result.query,
-        "domain": result.domain,
-        "full_kb": bool(result.full_kb),
-        "score_kind": result.score_kind,
-        "rerank_degraded": bool(result.rerank_degraded),
-        "n_kept": result.n_kept,
-        "dropped_reasons": result.dropped_reasons,
-        "error": result.error,
-    }
     node_status = ("degraded" if (not result.ok or result.degraded)
                    else ("ok" if evidence else "miss"))
-    trace_store.node(
+    tracer.node(
         "retrieval.search", status=node_status,
         in_={"step": result.step, "query": result.query,
              "domain": result.domain or "-"},
@@ -116,8 +89,6 @@ def execute_knowledge_search(ctx, args: dict | None = None, *,
         "rerank_degraded": bool(result.rerank_degraded),
         "n_evidence": len(evidence),
         "search_step": result.step,
-        "evidence": evidence,
-        "retrieval_result": retrieval_result,
     }
     logger.info(
         "[KnowledgeSearch] step=%d query=%r domain=%s kept=%d full_kb=%s ok=%s",
@@ -133,3 +104,11 @@ def execute_knowledge_search(ctx, args: dict | None = None, *,
         },
         trace=trace,
     )
+
+
+def execute_knowledge_search(ctx, args: dict | None = None, *,
+                             search_fn=None, step: int | None = None):
+    """兼容直调入口：走 KnowledgeSearchTool.run（validate_args -> _execute_knowledge_search）。"""
+    from .tool import KnowledgeSearchTool
+
+    return KnowledgeSearchTool.run(ctx, args, search_fn=search_fn, step=step)

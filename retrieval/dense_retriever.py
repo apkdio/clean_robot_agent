@@ -4,8 +4,8 @@ from __future__ import annotations
 from common.config import get_config, resolve_path
 from common.embedding import get_embedding_model
 from common.logging import get_logger
+from common.tracing import ensure_tracer
 from retrieval.types import Document
-from trace import store as trace_store
 
 logger = get_logger("retrieval.dense")
 
@@ -39,10 +39,14 @@ def get_vector_collection():
 
 
 class DenseRetriever:
+    def __init__(self, tracer=None) -> None:
+        self.tracer = tracer
+
     def search(self, query: str, top_k: int | None = None,
-               filter: dict | None = None):
+               filter: dict | None = None, *, tracer=None):
         import time
 
+        active_tracer = ensure_tracer(tracer if tracer is not None else self.tracer)
         k = top_k if top_k is not None else _rag_cfg().get("retrieval", {}).get("dense_top_k", 10)
         collection = get_vector_collection()
         total = collection.count()
@@ -53,7 +57,7 @@ class DenseRetriever:
         embedding_fn = get_embedding_model()
         started = time.perf_counter()
         query_embedding = embedding_fn.embed_query(query)
-        trace_store.add_ms("embed_query", started)
+        active_tracer.add_ms("embed_query", started)
 
         started = time.perf_counter()
         kwargs = {
@@ -64,7 +68,7 @@ class DenseRetriever:
         if filter:
             kwargs["where"] = filter
         result = collection.query(**kwargs)
-        trace_store.add_ms("chroma_dense", started)
+        active_tracer.add_ms("chroma_dense", started)
 
         documents = (result.get("documents") or [[]])[0]
         metadatas = (result.get("metadatas") or [[]])[0]

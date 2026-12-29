@@ -170,18 +170,18 @@ class EvalInfraTests(unittest.TestCase):
                 {"role": "user", "content": "云顶 X2 多少钱"},
                 {"role": "assistant", "content": "云顶 X2 参考价 7999 元。"},
             ],
-            "expect": {"state": "knowledge_search", "op": "knowledge_search"},
+            "expect": {"state": "execute_ops", "op": "knowledge_search"},
         }
         problems, actual, record = context_eval._run_row(row, provider)
         self.assertEqual(problems, [])
-        self.assertEqual(actual["state"], "knowledge_search")
+        self.assertEqual(actual["state"], "execute_ops")
         self.assertEqual(actual["op"], "knowledge_search")
         self.assertEqual(len(client.calls), 1)
         prompt_text = "\n".join(str(m.get("content") or "")
                                 for m in client.calls[0]["messages"])
         self.assertIn("7999", prompt_text)
         self.assertEqual(record["branch"], None)
-        self.assertEqual(record["decision_loop"]["state"], "knowledge_search")
+        self.assertEqual(record["decision_loop"]["state"], "execute_ops")
 
     def test_params_run_row_with_mock(self):
         client = MockLLMClient(responses=[

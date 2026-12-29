@@ -10,6 +10,7 @@ from ops import OpError, OpReply, get_executor
 from provider.loop_provider import LoopProvider
 from provider.mock_client import MockLLMClient
 from service.find_models import execute_find_models
+from stages.ops_loop import OpsLoopStage, ReadOnlyTurnView
 from trace import read
 from trace import store as trace_store
 from workflow import run_turn
@@ -59,6 +60,9 @@ class FindModelsExecutorTests(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_executor_registered(self):
+        from service import bootstrap_services
+
+        bootstrap_services()
         self.assertIsNotNone(get_executor("find_models"))
 
     def test_budget_sort_limit_and_format(self):
@@ -172,8 +176,11 @@ class FindModelsExecutorTests(unittest.TestCase):
         self.assertIsInstance(conflict, OpError)
         self.assertEqual(conflict.code, "invalid_args")
 
-        session_store.append_message("fm-dedup", "assistant", r1.text)
-        ctx_dedup = TurnContext.from_query("fm-dedup", "其余8款呢？")
+        ctx_dedup = ReadOnlyTurnView(
+            session_id="fm-dedup",
+            raw_query="其余8款呢？",
+            previous_assistant_text=r1.text,
+        )
         r2 = execute_find_models(ctx_dedup, {
             "budget_max": 5000, "exclude_previous": True,
             "sort_by": "price", "order": "desc", "limit": 20,
@@ -276,9 +283,38 @@ class FindModelsExecutorTests(unittest.TestCase):
         self.assertEqual(unknown.code, "invalid_args")
 
         checked = validate_find_models({"budget": "3000元", "budget_max": 2500})
-        self.assertTrue(checked.ok)
-        self.assertNotIn("budget", checked.normalized_args)
-        self.assertEqual(checked.normalized_args["budget_max"], 2500)
+        self.assertIsInstance(checked, dict)
+        self.assertNotIn("budget", checked)
+        self.assertEqual(checked["budget_max"], 2500)
+
+        scoped = validate_find_models({"scope": "cheaper,newer"})
+        self.assertEqual(scoped["scope"], ["cheaper", "newer"])
+        tagged = validate_find_models({"tags": "养宠,静音"})
+        self.assertEqual(tagged["tags"], ["pet_friendly", "quiet"])
+        params_ok = validate_find_models({
+            "params": [{"key": "吸力", "op": ">=", "value": 5000}],
+            "order": "desc", "limit": "10",
+        })
+        self.assertEqual(params_ok["limit"], 10)
+        self.assertEqual(params_ok["params"][0]["value"], "5000")
+
+        for bad_args in (
+            {},
+            {"budget": "很多钱"},
+            {"budget_max": -1},
+            {"budget_min": 4000, "budget_max": 3000},
+            {"scope": ["unknown"]},
+            {"tags": ["unknown_tag"]},
+            {"params": [{"key": "吸力", "op": "大于", "value": "5000"}]},
+            {"limit": 0, "order": "desc"},
+            {"limit": 60, "order": "desc"},
+            {"budget_max": 3000, "order": "desc"},
+            {"budget_max": 3000, "limit": 5},
+        ):
+            err = validate_find_models(bad_args)
+            self.assertIsInstance(err, OpError)
+            self.assertEqual(err.code, "invalid_args")
+            self.assertTrue(err.retryable)
 
         zero = execute_find_models(self.ctx, {
             "budget_max": 1, "sort_by": "price", "order": "asc", "limit": 5,
@@ -305,10 +341,11 @@ class FindModelsExecutorTests(unittest.TestCase):
         self.assertFalse(result.retryable)
 
     def test_scope_relative_to_previous_assistant_message(self):
-        session_store.append_message(
-            "fm-scope", "assistant",
-            "为您推荐：不染一尘净界 P2（2299元）、不染一尘净界 P2 Pro（2599元）")
-        ctx = TurnContext.from_query("fm-scope", "有更便宜的吗")
+        ctx = ReadOnlyTurnView(
+            session_id="fm-scope",
+            raw_query="有更便宜的吗",
+            previous_assistant_text="为您推荐：不染一尘净界 P2（2299元）、不染一尘净界 P2 Pro（2599元）",
+        )
 
         cheaper = execute_find_models(ctx, {
             "scope": ["cheaper"], "sort_by": "price", "order": "asc",
@@ -397,6 +434,34 @@ class FindModelsOpsLoopTests(unittest.TestCase):
         step_node = next(n for n in row["path"] if n["node"] == "ops.step")
         self.assertEqual(step_node["parent"], exec_node["id"])
         self.assertEqual(step_node["status"], "ok")
+
+    def test_ops_loop_injects_history_source_into_readonly_view(self):
+        class _MemoryHistory:
+            def get_recent(self, session_id, n=None):
+                return [
+                    {"role": "user", "content": "2500左右推荐一款"},
+                    {"role": "assistant",
+                     "content": "为您推荐：不染一尘净界 P2（2299元）、不染一尘净界 P2 Pro（2599元）"},
+                ]
+
+        client = MockLLMClient(responses=[
+            _json({"answer": None, "args": {
+                "scope": ["cheaper"], "sort_by": "price", "order": "asc", "limit": 3,
+            }}),
+        ])
+        provider = LoopProvider(
+            transport=client,
+            config={"model": "mock-model", "max_turns": 1, "invalid_retries": 1},
+        )
+        stage = OpsLoopStage(provider=provider, history_source=_MemoryHistory())
+        ctx = TurnContext.from_query("fm-injected", "还有更便宜的吗")
+        ctx.ops = {"name": "find_models"}
+        trace_store.begin_turn("fm-injected", "还有更便宜的吗")
+        stage(ctx)
+        trace_store.end_turn(reply=ctx.direct_answer["text"])
+
+        self.assertIn("不染一尘净白 S1", ctx.direct_answer["text"])
+        self.assertNotIn("净界 P2 Pro", ctx.direct_answer["text"])
 
     def test_validation_error_fed_back_then_retry_succeeds(self):
         client = MockLLMClient(responses=[

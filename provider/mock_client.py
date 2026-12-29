@@ -79,4 +79,13 @@ def build_mock_provider(responses: list[Any] | None = None, **kwargs):
     """构造走 mock LLM 会话的 LoopProvider，供 MVP 与测试使用。"""
     from provider.loop_provider import LoopProvider
 
-    return LoopProvider(transport=MockLLMClient(responses=responses, **kwargs))
+    return LoopProvider(
+        transport=MockLLMClient(responses=responses, **kwargs),
+        config={
+            "provider": "mock",
+            "model": kwargs.get("model") or "mock-model",
+            "temperature": 0.0,
+            "max_tokens": 2048,
+            "timeout_ms": 30000,
+        },
+    )

@@ -68,7 +68,7 @@ def ensure_budget_fits(planned: int, budget: RequestBudget | None = None) -> Non
 
 
 def model_ready() -> tuple[bool, str]:
-    from common.config import get_loop_config
+    from common.config import env_value, get_loop_config
 
     loop = get_loop_config() or {}
     base_url = str(loop.get("base_url") or "").strip()
@@ -78,7 +78,7 @@ def model_ready() -> tuple[bool, str]:
         return False, "config/agent.yaml 未配置 loop.base_url"
     if not model:
         return False, "config/agent.yaml 未配置 loop.model"
-    if env_name and not os.environ.get(env_name):
+    if env_name and not env_value(env_name):
         return False, f"环境变量 {env_name} 未设置（在项目根 .env 配置 robot_key 后重试）"
     return True, ""
 
@@ -141,7 +141,7 @@ class SingleCallProvider:
         self.config = getattr(inner, "config", None)
         self.provider_name = getattr(inner, "provider_name", "loop")
 
-    def run(self, spec, messages=None, *, loop_context=None, stop_check=None):
+    def run(self, spec, messages=None, *, log_meta=None, stop_check=None):
         if self.calls >= 1:
             from provider.types import LoopOutcome
 
@@ -150,7 +150,7 @@ class SingleCallProvider:
                 stop_reason="invalid_state", degraded=True,
             )
         self.calls += 1
-        return self.inner.run(spec, messages, loop_context=loop_context,
+        return self.inner.run(spec, messages, log_meta=log_meta,
                               stop_check=stop_check)
 
 

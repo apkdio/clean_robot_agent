@@ -89,28 +89,6 @@ def _reasoning_of(message: Any) -> str:
     return ""
 
 
-def _tool_calls_of(message: Any) -> list[dict]:
-    calls = getattr(message, "tool_calls", None) or []
-    out = []
-    for call in calls:
-        data = call.model_dump() if hasattr(call, "model_dump") else call
-        if not isinstance(data, dict):
-            continue
-        fn = data.get("function") if isinstance(data.get("function"), dict) else {}
-        args = fn.get("arguments")
-        if not isinstance(args, str):
-            args = json.dumps(args or {}, ensure_ascii=False)
-        out.append({
-            "id": str(data.get("id") or ""),
-            "type": data.get("type") or "function",
-            "function": {
-                "name": str(fn.get("name") or ""),
-                "arguments": args,
-            },
-        })
-    return out
-
-
 class OpenRouterTransport:
     """OpenRouter / OpenAI 兼容接口的薄传输实现。"""
 
@@ -159,7 +137,7 @@ class OpenRouterTransport:
             return self.api_key
         if not self.api_key_env:
             return None
-        return os.environ.get(self.api_key_env)
+        return env_value(self.api_key_env)
 
     def _client(self, timeout_ms: int = 30000):
         if not self.base_url:
@@ -225,14 +203,12 @@ class OpenRouterTransport:
         text = _content_text(getattr(message, "content", None))
         finish_reason = getattr(choice, "finish_reason", None)
         usage = _usage_of(getattr(resp, "usage", None))
-        tool_calls = _tool_calls_of(message)
         reasoning = _reasoning_of(message)
-        logger.info("[Provider] complete model=%s ms=%d chars=%d tool_calls=%d",
+        logger.info("[Provider] complete model=%s ms=%d chars=%d",
                     model_name, int((time.perf_counter() - started) * 1000),
-                    len(text), len(tool_calls))
+                    len(text))
         return LLMResponse(text=text, finish_reason=finish_reason, usage=usage,
-                           model=model_name, tool_calls=tool_calls,
-                           reasoning=reasoning)
+                           model=model_name, reasoning=reasoning)
 
 
 def _classify_error(exc: BaseException) -> str:

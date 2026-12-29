@@ -15,6 +15,9 @@ logger = get_logger("stages.generation")
 class GenerationStage:
     """不调用 LLM，只做 reply_policy prefix 和按块节流 yield。"""
 
+    stage_id = "generation"
+    trace_node = "stage.generate"
+
     def __init__(self, chunk_size: int = 4, chunk_delay_ms: float = 25.0):
         self.chunk_size = max(1, int(chunk_size))
         self.chunk_delay_ms = max(0.0, float(chunk_delay_ms))

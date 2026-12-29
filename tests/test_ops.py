@@ -4,6 +4,7 @@ from ops import (
     ExecutorRegistry,
     OpReply,
     get_executor,
+    list_executors,
     register,
     registered_ops,
 )
@@ -17,6 +18,10 @@ class OpsRegistryTests(unittest.TestCase):
         register("test_registry_op", executor, stage="test")
         self.assertIs(get_executor("test_registry_op"), executor)
         self.assertIn("test_registry_op", registered_ops())
+        self.assertTrue(any(
+            item["op"] == "test_registry_op" and item["executor"] is executor
+            for item in list_executors()
+        ))
 
         registry = ExecutorRegistry({"demo": executor})
         self.assertTrue(registry.has("demo"))

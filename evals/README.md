@@ -72,7 +72,7 @@ data/eval/                 # 评测数据与运行产物（本地，已 gitignor
 | 字段 | 内容 |
 |---|---|
 | `code` | 短 commit、分支、`clean`（工作区是否干净）、未提交/未跟踪文件清单、dirty diff 短指纹 |
-| `model` | `provider / base_url(url) / model / api_key_env`（只记变量名不记密钥）、`temperature / max_tokens / timeout_ms / max_turns / max_search_turns / max_tool_calls / invalid_retries / max_observation_chars / decision_max_attempts / ops_max_turns` |
+| `model` | `provider / base_url(url) / model / api_key_env`（只记变量名不记密钥）、`temperature / max_tokens / timeout_ms / max_observation_chars / decision_max_attempts / ops_max_turns` |
 | `config` | `config/{agent,rag,chroma}.yaml` 逐文件 sha 与组合指纹 + `effective`（loop/context/decision/rag/rerank/chroma 生效值） |
 | `prompts` | `prompts/*` 逐文件 sha 与 `raw_fingerprint`；影响系统提示词的契约文件（`common/word_dict.py`、`context/decision.py`、`trace/schema.py`、`service/*/tool.py`、`service/*/schema.py` 等）与 `contract_fingerprint`；**实际渲染结果** `rendered.decision_loop` 与 `rendered.ops_loop[op]`（sha256/chars/max_turns）；三项合成 `fingerprint` |
 | `kb` | 知识库目录逐文件 sha256 + `content_fingerprint` + `runtime_version`；热更新版本记录 `schema_v/ts/fingerprint/可复算/chunks`；`index` 是否同步（文件增删改 + 可选的 chunk 数核对） |

@@ -15,6 +15,19 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 logger = get_logger("common.config")
 _CONFIG_CACHE: dict[str, tuple[int, int, dict]] = {}
 _CONFIG_LOCK = threading.RLock()
+_ENV_LOADED = False
+
+
+def ensure_env_loaded(path: Path | None = None) -> dict[str, str]:
+    """按需懒加载项目根目录 .env（线程安全，只执行一次），避免 import 副作用。"""
+    global _ENV_LOADED
+    if path is None:
+        with _CONFIG_LOCK:
+            if _ENV_LOADED:
+                return {}
+            _ENV_LOADED = True
+            return load_env_file()
+    return load_env_file(path)
 
 
 def load_env_file(path: Path | None = None) -> dict[str, str]:
@@ -52,9 +65,6 @@ def load_env_file(path: Path | None = None) -> dict[str, str]:
     return loaded
 
 
-load_env_file()
-
-
 def project_root() -> Path:
     return PROJECT_ROOT
 
@@ -69,6 +79,7 @@ def reset_config_cache() -> None:
 
 
 def load_yaml(name: str = "agent") -> dict:
+    ensure_env_loaded()
     path = config_path(name)
     if not path.is_file():
         return {}
@@ -105,6 +116,17 @@ def get_loop_config() -> dict:
     return (get_config("agent").get("loop") or {})
 
 
+def require_config_value(section: str, key: str) -> Any:
+    cfg = get_config("agent").get(section) or {}
+    if key not in cfg or cfg[key] in (None, ""):
+        raise ValueError("config/agent.yaml 缺少 %s.%s" % (section, key))
+    return cfg[key]
+
+
+def require_loop_value(key: str) -> Any:
+    return require_config_value("loop", key)
+
+
 def get_trace_config() -> dict:
     return (get_config("agent").get("trace") or {})
 
@@ -125,5 +147,6 @@ def resolve_path(value: str | os.PathLike, *, base: Path | None = None) -> Path:
 
 
 def env_value(name: str, default: str | None = None) -> str | None:
+    ensure_env_loaded()
     value = os.environ.get(name)
     return value if value not in (None, "") else default

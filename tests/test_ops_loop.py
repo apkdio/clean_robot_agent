@@ -95,9 +95,10 @@ class OpsLoopStageTests(unittest.TestCase):
         self.assertIn("服务名称", system)
         self.assertIn("服务网点查询（service_point）", system)
         self.assertIn("city", system)
-        self.assertIn("输出格式", system)
+        self.assertIn("输出 Schema", system)
         self.assertNotIn("$op_name", system)
         self.assertNotIn("$tool_skill", system)
+        self.assertNotIn("$schema", system)
         self.assertIn('"answer"', system)
         self.assertIn('"args"', system)
         self.assertIn("不可信资料边界", system)
@@ -576,27 +577,25 @@ class OpsLoopStageTests(unittest.TestCase):
         self.assertEqual(row["route"]["fallback"]["reason"], "provider_rate_limit")
         self.assertEqual(row["branch"], "refuse")
 
-    def test_uses_stage_loop_context_and_clears_on_exit(self):
+    def test_uses_stage_context_and_open_loop_clears_on_exit(self):
         from contextlib import contextmanager
         from unittest.mock import patch
-        from context.lifecycle import (
-            stage_context as real_sc,
-            stage_loop_context as real_lc,
-        )
+        from context.stage_context import StageContext
 
-        captured = []
         sc_captured = []
+        lc_captured = []
+        real_enter = StageContext.__enter__
+        real_open = StageContext.open_loop
+
+        def spy_enter(sc_self):
+            sc_captured.append(sc_self)
+            return real_enter(sc_self)
 
         @contextmanager
-        def spy_sc(turn_ctx, *, stage, budgets=None):
-            with real_sc(turn_ctx, stage=stage, budgets=budgets) as sc:
-                sc_captured.append(sc)
-                yield sc
-
-        @contextmanager
-        def spy_lc(turn_ctx, *, stage, budgets=None):
-            with real_lc(turn_ctx, stage=stage, budgets=budgets) as loop:
-                captured.append((stage, dict(budgets or {}), loop))
+        def spy_open(sc_self, *, budgets=None, max_observation_chars=None):
+            with real_open(sc_self, budgets=budgets,
+                           max_observation_chars=max_observation_chars) as loop:
+                lc_captured.append((sc_self.stage, dict(loop.budgets), loop))
                 yield loop
 
         client = MockLLMClient(responses=[
@@ -604,19 +603,21 @@ class OpsLoopStageTests(unittest.TestCase):
         ])
         stage = OpsLoopStage(provider=_provider_from_client(client))
         trace_store.begin_turn(self.sid, "有网点吗")
-        with patch("stages.ops_loop.stage_context", side_effect=spy_sc), \
-                patch("context.lifecycle.stage_loop_context", side_effect=spy_lc):
+        with patch.object(StageContext, "__enter__", autospec=True, side_effect=spy_enter), \
+                patch.object(StageContext, "open_loop", autospec=True, side_effect=spy_open):
             stage(self._ctx(query="有网点吗"))
         trace_store.end_turn(reply="")
         self.assertEqual(len(sc_captured), 1)
         self.assertEqual(sc_captured[0].system, "")
+        self.assertEqual(sc_captured[0].messages, [])
         self.assertIsNone(sc_captured[0].loop_result)
-        self.assertEqual(len(captured), 1)
-        self.assertEqual(captured[0][0], "ops_loop")
-        self.assertEqual(captured[0][1]["max_turns"], stage.max_turns)
-        loop = captured[0][2]
+        self.assertEqual(len(lc_captured), 1)
+        self.assertEqual(lc_captured[0][0], "ops_loop")
+        self.assertEqual(lc_captured[0][1]["max_turns"], stage.max_turns)
+        loop = lc_captured[0][2]
         self.assertEqual(loop.messages, [])
         self.assertEqual(loop.budgets, {})
+        self.assertEqual(loop.artifacts, {})
         self.assertIsNone(loop.stop_reason)
 
 

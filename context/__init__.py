@@ -1,33 +1,26 @@
-"""上下文层：ContextBuilder、TurnContext、StageContext 与 Loop 生命周期。"""
+"""上下文层：TC -> SC -> LC 三层运行态、历史/预算裁剪与会话持久化。"""
 from context.builder import (
-    SECTION_ORDER,
     ContextBudget,
-    ContextBuilder,
     estimate_tokens,
+    fit_context_budget,
+    format_history,
+    make_history,
     summarize_context,
 )
-from context.decision import (
-    DEFAULT_ALLOWED_OPS,
-    DOMAINS,
-    MAIN_DECISION_SCHEMA,
-    STATES,
-    DecisionValidator,
-    ValidationResult,
-    build_main_decision_schema,
-    validate_main_decision,
-)
-from context.lifecycle import stage_context, stage_loop_context
+from context.loop_context import LoopContext, LoopResult
 from context.stage_context import StageContext
 from context.turn_context import ReplyPolicy, TurnContext
-from provider.types import LoopContext, LoopResult
 
 __all__ = [
-    "ContextBuilder", "ContextBudget", "SECTION_ORDER", "estimate_tokens",
+    "ContextBudget",
+    "estimate_tokens",
+    "fit_context_budget",
+    "format_history",
+    "make_history",
     "summarize_context",
-    "DecisionValidator", "ValidationResult", "validate_main_decision",
-    "DEFAULT_ALLOWED_OPS", "DOMAINS", "STATES",
-    "MAIN_DECISION_SCHEMA", "build_main_decision_schema",
-    "LoopContext", "LoopResult", "stage_context", "stage_loop_context",
-    "StageContext", "ReplyPolicy",
+    "LoopContext",
+    "LoopResult",
+    "StageContext",
+    "ReplyPolicy",
     "TurnContext",
 ]

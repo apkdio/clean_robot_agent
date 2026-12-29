@@ -4,7 +4,8 @@ import unittest
 
 from context.turn_context import TurnContext
 from stages.contracts import Continue, Finish, Handoff
-from stages.guards import InjectGuard, RecordUserGuard
+from stages.inject_guard import InjectGuard
+from stages.record_user import RecordUserGuard
 from stages.runner import StageRunner, StageSpec
 from trace import read
 from trace import store as trace_store
@@ -108,6 +109,51 @@ class StageRunnerTests(unittest.TestCase):
         ])
         with self.assertRaises(ValueError):
             list(runner.iter_run(TurnContext.from_query(self.sid, "q")))
+
+    def test_runner_accepts_stage_objects_and_validates_metadata(self):
+        class _FirstStage:
+            stage_id = "first"
+            trace_node = "stage.inject_guard"
+
+            def __call__(self, ctx):
+                return Continue(handoff=Handoff("second"))
+
+        class _SkippedStage:
+            stage_id = "skipped"
+            trace_node = "stage.record_user"
+
+            def __call__(self, ctx):
+                return Continue()
+
+        class _SecondStage:
+            stage_id = "second"
+            trace_node = "stage.generate"
+
+            def __call__(self, ctx):
+                return Finish(text="OK")
+
+        runner = StageRunner([_FirstStage(), _SkippedStage(), _SecondStage()])
+        self.assertEqual(runner.run(TurnContext.from_query(self.sid, "q")), "OK")
+        trace_store.end_turn(reply="OK")
+        latest = read.latest_turn(self.sid)
+        row = read.read_turn(self.sid, latest["date"], latest["turn_index"])
+        by_node = {n["node"]: n for n in row["path"]}
+        self.assertEqual(by_node["stage.inject_guard"]["out"]["handoff"], "second")
+        self.assertEqual(by_node["stage.record_user"]["status"], "skipped")
+        self.assertEqual(by_node["stage.record_user"]["by"], "jump:first")
+        self.assertEqual(by_node["stage.generate"]["status"], "hit")
+
+        with self.assertRaises(TypeError):
+            StageRunner([lambda ctx: Continue()])
+
+        class _MissingNode:
+            stage_id = "x"
+
+            def __call__(self, ctx):
+                return Continue()
+
+        with self.assertRaises(TypeError):
+            StageRunner([_MissingNode()])
 
 
 class GuardTests(unittest.TestCase):

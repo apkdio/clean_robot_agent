@@ -16,12 +16,12 @@ sys.path.insert(0, _PROJECT_ROOT)
 from flask import Flask, Response, jsonify, render_template, request, stream_with_context
 
 from common import config as _project_config
-from common.config import get_config, get_loop_config
+from common.config import ensure_env_loaded, get_config, get_loop_config
 from common.logging import get_logger
 from context import store as session_store
-from service import chat_service as _chat_service_module
-from service import feedback_service
-from service.chat_service import (
+from app_service import chat_service as _chat_service_module
+from app_service import feedback_service
+from app_service.chat_service import (
     ChatRequest,
     acquire_turn_lock_lease,
     clear_stop,
@@ -30,7 +30,7 @@ from service.chat_service import (
     set_stop,
     stream_turn,
 )
-from service.feedback_service import FeedbackRequest
+from app_service.feedback_service import FeedbackRequest
 
 logger = get_logger("webapp")
 
@@ -46,7 +46,7 @@ def _assert_project_module(module, name: str) -> Path:
 
 _assert_project_module(_project_config, "common.config")
 _CHAT_SERVICE_PATH = _assert_project_module(
-    _chat_service_module, "service.chat_service")
+    _chat_service_module, "app_service.chat_service")
 
 _INTERNAL_ERROR_MSG = "内部错误，请查看服务端日志"
 
@@ -69,6 +69,7 @@ def _hot_ingest_requested(value: bool | None) -> bool:
 
 def create_app(*, provider=None, ask_stream_func=None, mode=None,
                hot_ingest: bool | None = None) -> Flask:
+    ensure_env_loaded()
     app = Flask(__name__)
     app.config["PROVIDER"] = provider if provider is not None else _default_provider()
     app.config["ASK_STREAM_FUNC"] = ask_stream_func
@@ -261,11 +262,20 @@ def create_app(*, provider=None, ask_stream_func=None, mode=None,
     return app
 
 
-# 模块导入时不启动后台线程，避免测试/import 副作用；WSGI 可通过 create_app() 工厂或显式启动。
-app = create_app(hot_ingest=False)
+_DEFAULT_APP: Flask | None = None
+
+
+def __getattr__(name: str):
+    if name == "app":
+        global _DEFAULT_APP
+        if _DEFAULT_APP is None:
+            _DEFAULT_APP = create_app(hot_ingest=False)
+        return _DEFAULT_APP
+    raise AttributeError(name)
 
 
 if __name__ == "__main__":
+    ensure_env_loaded()
     port = int(os.environ.get("PORT", 5050))
     logger.info("[WebApp] Starting on http://localhost:%s", port)
     try:
@@ -273,4 +283,5 @@ if __name__ == "__main__":
         start_hot_ingest()
     except Exception as exc:  # noqa: BLE001
         logger.warning("[WebApp] hot ingest start failed: %s", exc)
-    app.run(host="0.0.0.0", port=port, debug=False, threaded=True)
+    create_app(hot_ingest=False).run(
+        host="0.0.0.0", port=port, debug=False, threaded=True)

@@ -7,20 +7,19 @@ import re
 import time
 from typing import Any, Callable
 
+from common.json_schema import validate_schema
 from common.config import get_loop_config
 from common.llm_log import write_llm_exchange
 from common.logging import get_logger
 from provider.messages import normalize_messages, system_message
 from provider.transport import OpenRouterTransport, ProviderError
 from provider.types import (
+    CallSpec,
     LLMResponse,
-    LoopContext,
     LoopOutcome,
-    LoopSpec,
     ProviderConfig,
     now_ms,
 )
-from provider.validation import validate_schema
 
 logger = get_logger("provider.loop")
 
@@ -195,7 +194,7 @@ def parse_json_object(text: str, schema: dict | None = None) -> dict | None:
     return None
 
 
-def _prepare_messages(spec: LoopSpec, messages: list[dict] | None) -> list[dict]:
+def _prepare_messages(spec: CallSpec, messages: list[dict] | None) -> list[dict]:
     out = normalize_messages(messages)
     if spec.system and not any(m.get("role") == "system" for m in out):
         out.insert(0, system_message(spec.system))
@@ -216,7 +215,11 @@ class LoopProvider:
 
     def __init__(self, *, transport: Any = None, config: dict | None = None,
                  trace_sink: Any = None):
-        self.config = ProviderConfig.from_dict(config if config is not None else get_loop_config())
+        if config is not None:
+            self.config = ProviderConfig.from_dict(config)
+        else:
+            self.config = ProviderConfig.from_dict(
+                get_loop_config(), strict=(transport is None))
         self.transport = transport or OpenRouterTransport(
             api_key_env=self.config.api_key_env,
             base_url=self.config.base_url,
@@ -226,25 +229,24 @@ class LoopProvider:
 
     # ---- public ----
 
-    def run(self, spec: LoopSpec, messages: list[dict] | None = None, *,
-            loop_context: LoopContext | None = None,
+    def run(self, spec: CallSpec, messages: list[dict] | None = None, *,
+            log_meta: dict | None = None,
             stop_check: Callable[[], bool] | None = None) -> LoopOutcome:
         started = time.perf_counter()
-        model = spec.model or self.config.model
+        model = self.config.model
         prepared = _prepare_messages(spec, messages)
-        self._sync_context(loop_context, spec, model)
         if stop_check is not None and stop_check():
             return self._finish(
                 started, spec, model,
                 ok=False, aborted=True, stop_reason="aborted",
             )
-        return self._run_single(started, spec, model, prepared, loop_context,
+        return self._run_single(started, spec, model, prepared, log_meta,
                                 stop_check=stop_check)
 
     # ---- single turn ----
 
-    def _run_single(self, started: float, spec: LoopSpec, model: str,
-                    messages: list[dict], loop_context: LoopContext | None,
+    def _run_single(self, started: float, spec: CallSpec, model: str,
+                    messages: list[dict], log_meta: dict | None,
                     *, stop_check: Callable[[], bool] | None) -> LoopOutcome:
         """单轮纯客户端调用：不解析、不校验、不重试，校验由 Stage 负责。"""
         calls: list[dict] = []
@@ -256,7 +258,7 @@ class LoopProvider:
         call_started = time.perf_counter()
         try:
             resp = self._complete(spec, model, messages,
-                                  loop_context=loop_context)
+                                  log_meta=log_meta)
         except Exception as exc:  # noqa: BLE001
             code = getattr(exc, "code", "provider_error")
             self._call_record(calls, spec, model, status="error",
@@ -286,16 +288,12 @@ class LoopProvider:
 
     # ---- helpers ----
 
-    def _complete(self, spec: LoopSpec, model: str, messages: list[dict],
-                  *, loop_context: LoopContext | None = None) -> LLMResponse:
+    def _complete(self, spec: CallSpec, model: str, messages: list[dict],
+                  *, log_meta: dict | None = None) -> LLMResponse:
         params = {
-            "temperature": (spec.temperature if spec.temperature is not None
-                            else self.config.temperature),
-            "max_tokens": (spec.max_tokens if spec.max_tokens is not None
-                           else self.config.max_tokens),
-            "timeout_ms": (spec.timeout_ms if spec.timeout_ms is not None
-                           else self.config.timeout_ms),
-            "response_format": spec.response_format,
+            "temperature": self.config.temperature,
+            "max_tokens": self.config.max_tokens,
+            "timeout_ms": self.config.timeout_ms,
         }
         request_snapshot = copy.deepcopy(messages)
         started = time.perf_counter()
@@ -304,32 +302,29 @@ class LoopProvider:
         except Exception as exc:  # noqa: BLE001
             code = getattr(exc, "code", "provider_error")
             self._log_raw_exchange(
-                spec, model, loop_context, request_snapshot, params,
+                spec, model, log_meta, request_snapshot, params,
                 None, code, now_ms(started))
             raise
         self._log_raw_exchange(
-            spec, model, loop_context, request_snapshot, params,
+            spec, model, log_meta, request_snapshot, params,
             {
                 "text": resp.text or "",
                 "reasoning": getattr(resp, "reasoning", "") or "",
                 "finish_reason": resp.finish_reason,
                 "usage": resp.usage,
-                "tool_calls": resp.tool_calls,
             }, None, now_ms(started))
         return resp
 
-    def _log_raw_exchange(self, spec: LoopSpec, model: str,
-                          loop_context: LoopContext | None,
+    def _log_raw_exchange(self, spec: CallSpec, model: str,
+                          log_meta: dict | None,
                           messages: list, params: dict,
                           response: Any, error: str | None, ms: int) -> None:
         stage = spec.stage or "unknown"
+        meta = log_meta if isinstance(log_meta, dict) else {}
         write_llm_exchange({
-            "session_id": (getattr(loop_context, "session_id", "")
-                           if loop_context is not None else ""),
-            "turn_index": (getattr(loop_context, "turn_index", None)
-                           if loop_context is not None else None),
-            "loop_id": (getattr(loop_context, "loop_id", "")
-                        if loop_context is not None else ""),
+            "session_id": str(meta.get("session_id") or ""),
+            "turn_index": meta.get("turn_index"),
+            "loop_id": str(meta.get("loop_id") or ""),
             "stage": stage,
             "model": model,
             "request": {
@@ -342,7 +337,7 @@ class LoopProvider:
             "ms": int(ms),
         }, transport=self.transport)
 
-    def _call_record(self, calls: list[dict], spec: LoopSpec, model: str, *,
+    def _call_record(self, calls: list[dict], spec: CallSpec, model: str, *,
                      status: str, ms: int, usage: dict | None = None,
                      error: str | None = None) -> None:
         record = {
@@ -353,8 +348,6 @@ class LoopProvider:
             "status": status,
             "ms": int(ms),
             "degraded": status in ("error", "aborted"),
-            "max_turns": (spec.max_turns if spec.max_turns is not None
-                          else self.config.max_turns),
             "tools": [],
         }
         if usage:
@@ -365,7 +358,7 @@ class LoopProvider:
         calls.append(record)
         self._emit("llm_call", record)
 
-    def _finish(self, started: float, spec: LoopSpec, model: str, *,
+    def _finish(self, started: float, spec: CallSpec, model: str, *,
                 calls: list[dict] | None = None, usage: dict | None = None,
                 ok: bool = True, text: str = "", stop_reason: str | None = None,
                 degraded: bool = False, error: str | None = None,
@@ -376,25 +369,6 @@ class LoopProvider:
             degraded=degraded, error=error, usage=usage or {},
             llm_calls=calls or [], aborted=aborted,
         )
-
-    def _sync_context(self, loop_context: LoopContext | None, spec: LoopSpec,
-                      model: str) -> None:
-        if loop_context is None:
-            return
-        loop_context.stage = spec.stage or "unknown"
-        loop_context.max_observation_chars = (
-            spec.max_observation_chars
-            if spec.max_observation_chars is not None
-            else self.config.max_observation_chars
-        )
-        loop_context.budgets.update({
-            "max_turns": spec.max_turns if spec.max_turns is not None else self.config.max_turns,
-            "max_search_turns": (spec.max_search_turns if spec.max_search_turns is not None
-                                 else self.config.max_search_turns),
-            "max_tool_calls": (spec.max_tool_calls if spec.max_tool_calls is not None
-                               else self.config.max_tool_calls),
-            "model": model,
-        })
 
     def _emit(self, event: str, payload: Any) -> None:
         sink = self.trace_sink

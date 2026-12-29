@@ -1,10 +1,13 @@
-"""Service Tool prompt 契约：子类声明元数据，基类统一校验并渲染 Markdown。"""
+"""Service Tool 契约基类：静态元数据校验/渲染 + 运行时 _run（validate_args -> execute）小 workflow。"""
 from __future__ import annotations
 
 import json
 import re
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import Any, Callable, ClassVar
+
+from common.json_schema import validate_schema
+from ops.base import OpError, OpReply
 
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _RETURN_MODES = ("json", "text", "null")
@@ -49,18 +52,34 @@ def _render_field_table(fields: tuple[ToolField, ...]) -> str:
 
 
 class ToolTemplate:
-    """工具提示词与参数契约基类；子类只声明元数据，render() 前强制 validate()。"""
+    """工具唯一基类：声明静态契约与 supports_direct_reply，并通过 _run 串联校验与执行。"""
 
     name: ClassVar[str] = ""
     display_name: ClassVar[str] = ""
     menu_description: ClassVar[str] = ""
     usage: ClassVar[str] = ""
     guidance: ClassVar[str] = ""
+    supports_direct_reply: ClassVar[bool] = False
     args_schema: ClassVar[dict] = {}
     args_fields: ClassVar[tuple[ToolField, ...]] = ()
     return_mode: ClassVar[str] = "json"
     return_form: ClassVar[str] = ""
     return_fields: ClassVar[tuple[ToolField, ...]] = ()
+    run: ClassVar[Callable[..., OpReply | OpError]]
+    executor: ClassVar[Callable[..., OpReply | OpError]]
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        tool_name = str(getattr(cls, "name", "") or "").strip()
+
+        def _entry(ctx: Any, args: dict | None = None,
+                   **call_kwargs: Any) -> OpReply | OpError:
+            return cls._run(ctx, args, **call_kwargs)
+
+        _entry.__name__ = f"{tool_name or cls.__name__}_run"
+        _entry.__qualname__ = f"{cls.__name__}.run"
+        cls.run = _entry
+        cls.executor = _entry
 
     @classmethod
     def validate(cls) -> list[str]:
@@ -73,6 +92,8 @@ class ToolTemplate:
             errors.append("menu_description 不能为空")
         if not str(cls.usage or "").strip():
             errors.append("usage 不能为空")
+        if not isinstance(cls.supports_direct_reply, bool):
+            errors.append("supports_direct_reply 必须是 bool")
 
         schema = cls.args_schema if isinstance(cls.args_schema, dict) else {}
         if cls.args_schema and not isinstance(cls.args_schema, dict):
@@ -103,9 +124,6 @@ class ToolTemplate:
             if field.required != (field.name in required_in_schema):
                 errors.append(
                     "args 字段 required 与 schema 不一致：%s" % field.name)
-        if not schema_names and not fields:
-            # 无入参的 service 由 renderer 自动输出 Args 传 null。
-            pass
 
         if cls.return_mode not in _RETURN_MODES:
             errors.append("return_mode 非法：%r" % (cls.return_mode,))
@@ -129,6 +147,61 @@ class ToolTemplate:
             if not str(cls.return_form or "").strip():
                 errors.append("有返回值时 return_form 不能为空")
         return errors
+
+    @classmethod
+    def _run(cls, ctx: Any, args: dict | None = None,
+             **kwargs: Any) -> OpReply | OpError:
+        """显式小 workflow：validate_args -> (on_validation_error | execute)。"""
+        checked = cls.validate_args(args, ctx)
+        if isinstance(checked, OpError):
+            return cls.on_validation_error(checked, ctx)
+        return cls.execute(ctx, checked, **kwargs)
+
+    @classmethod
+    def validate_args(cls, args: dict | None, ctx: Any = None) -> dict | OpError:
+        """统一运行时入参校验：normalize_args -> validate_schema -> validate_business_args。"""
+        if args is not None and not isinstance(args, dict):
+            return cls.on_schema_error(["$: type_mismatch"], {}, ctx)
+        raw = dict(args) if isinstance(args, dict) else {}
+        normalized = cls.normalize_args(raw, ctx)
+        if isinstance(normalized, OpError):
+            return normalized
+        schema_errors = validate_schema(normalized, cls.args_schema)
+        if schema_errors:
+            return cls.on_schema_error(schema_errors, normalized, ctx)
+        return cls.validate_business_args(normalized, ctx)
+
+    @classmethod
+    def normalize_args(cls, args: dict, ctx: Any = None) -> dict | OpError:
+        """子类按需覆写：在 validate_schema 前做容错清洗或别名归一化。"""
+        return dict(args)
+
+    @classmethod
+    def on_schema_error(
+        cls, errors: list[str], normalized: dict, ctx: Any = None,
+    ) -> OpError:
+        """子类按需覆写：把通用 schema 错误映射为带引导文案的 OpError。"""
+        return OpError(
+            code="invalid_args",
+            message="%s args 不符合 schema：%s" % (
+                cls.name or cls.__name__, "; ".join(errors[:4])),
+            retryable=True,
+        )
+
+    @classmethod
+    def validate_business_args(cls, args: dict, ctx: Any = None) -> dict | OpError:
+        """子类按需覆写：schema 通过后的跨字段与业务约束校验。"""
+        return args
+
+    @classmethod
+    def on_validation_error(cls, error: OpError, ctx: Any = None) -> OpError:
+        """子类按需覆写：入参校验失败时的收尾（如写 trace 节点）。"""
+        return error
+
+    @classmethod
+    def execute(cls, ctx: Any, args: dict, **kwargs: Any) -> OpReply | OpError:
+        """子类实现：接收已通过 validate_args 的干净参数并执行业务逻辑。"""
+        raise NotImplementedError("%s 未实现 execute()" % cls.__name__)
 
     @classmethod
     def render(cls) -> str:

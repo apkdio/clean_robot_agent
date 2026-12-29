@@ -6,16 +6,14 @@ import json
 import os
 import random
 import re
-from datetime import datetime, timedelta
 from typing import Any
 
 from common.config import resolve_path
 from common.logging import get_logger
+from common.tracing import tracer_from_ctx
 from ops.base import OpError, OpReply
-from context import store as session_store
-from trace import store as trace_store
 from .schema import FIND_MODELS_FILTER_KEYS, FIND_MODELS_TAG_LABELS
-from .validator import validate_find_models
+from .validator import first_number, parse_publish_date, parse_publish_range
 
 logger = get_logger("service.find_models")
 
@@ -68,108 +66,14 @@ def _compact(text: Any) -> str:
     return re.sub(r"\s+", "", str(text or "")).lower()
 
 
-def _first_number(value: Any) -> float | None:
-    match = re.search(r"-?\d+(?:\.\d+)?", str(value or ""))
-    if not match:
-        return None
-    try:
-        return float(match.group(0))
-    except ValueError:
-        return None
-
-
-def _valid_ymd(num: int | None) -> int | None:
-    if not isinstance(num, int) or isinstance(num, bool):
-        return None
-    year, month, day = num // 10000, (num // 100) % 100, num % 100
-    try:
-        datetime(year, month, day)
-    except ValueError:
-        return None
-    return num
-
-
-def _parse_publish_date(value: Any) -> int | None:
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return _valid_ymd(value)
-    digits = re.sub(r"\D", "", str(value or ""))
-    if len(digits) != 8:
-        return None
-    try:
-        num = int(digits)
-    except ValueError:
-        return None
-    return _valid_ymd(num)
-
-
-def _parse_publish_range(raw: str) -> tuple[int, int] | None:
-    text = re.sub(r"\s+", "", str(raw or ""))
-    if not text:
-        return None
-    match = re.fullmatch(r"(\d{4})年", text)
-    if match:
-        year = int(match.group(1))
-        return year * 10000 + 101, year * 10000 + 1231
-    match = re.fullmatch(r"(\d{4})年(\d{1,2})月", text)
-    if match:
-        year, month = int(match.group(1)), int(match.group(2))
-        if not 1 <= month <= 12:
-            return None
-        start = year * 10000 + month * 100 + 1
-        if month == 12:
-            end = year * 10000 + 1231
-        else:
-            end = year * 10000 + (month + 1) * 100 + 1
-            end -= 1
-        return start, end
-    match = re.fullmatch(
-        r"(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?[至到~～\-](\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?",
-        text,
-    )
-    if match:
-        parts = [int(x) for x in match.groups()]
-        lo = _valid_ymd(parts[0] * 10000 + parts[1] * 100 + parts[2])
-        hi = _valid_ymd(parts[3] * 10000 + parts[4] * 100 + parts[5])
-        return (lo, hi) if lo is not None and hi is not None and lo <= hi else None
-    today = datetime.now().date()
-    relative_days = {
-        "最近半年": 183, "近半年": 183, "半年内": 183,
-        "最近一年": 365, "近一年": 365, "一年内": 365,
-        "最近三个月": 90, "近三个月": 90, "三个月内": 90,
-        "最近一个月": 30, "近一个月": 30, "一个月内": 30,
-    }
-    for phrase, days in relative_days.items():
-        if phrase in text:
-            start = today - timedelta(days=days)
-            return (int(start.strftime("%Y%m%d")),
-                    int(today.strftime("%Y%m%d")))
-    match = re.search(
-        r"(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?.*?(?:至|到|~|～)(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?",
-        text,
-    )
-    if match:
-        parts = [int(x) for x in match.groups()]
-        lo = _valid_ymd(parts[0] * 10000 + parts[1] * 100 + parts[2])
-        hi = _valid_ymd(parts[3] * 10000 + parts[4] * 100 + parts[5])
-        return (lo, hi) if lo is not None and hi is not None and lo <= hi else None
-    return None
-
-
-def _previous_models(ctx) -> list[dict]:
-    session_id = getattr(ctx, "session_id", "") or ""
-    if not session_id:
-        return []
-    try:
-        rows = session_store.get_recent(session_id)
-    except Exception:  # noqa: BLE001
-        return []
-    assistant_text = ""
-    for row in reversed(rows or []):
-        if row.get("role") == "assistant":
-            assistant_text = str(row.get("content") or "")
-            break
+def _previous_models(
+    ctx,
+    previous_assistant_text: str | None = None,
+) -> list[dict]:
+    if previous_assistant_text is not None:
+        assistant_text = str(previous_assistant_text or "")
+    else:
+        assistant_text = str(getattr(ctx, "previous_assistant_text", "") or "")
     if not assistant_text:
         return []
     compact = re.sub(r"\s+", "", assistant_text)
@@ -250,30 +154,24 @@ def _match_params(models: list[dict], params: list[dict]) -> tuple[list[dict], O
                 retryable=True,
             )
         if op in (">=", "<="):
-            threshold = _first_number(value)
-            if threshold is None:
-                return [], OpError(
-                    code="invalid_args",
-                    message="参数「%s」的 %s 比较需要数值，当前值为「%s」" % (key, op, value),
-                    retryable=True,
-                )
+            threshold = first_number(value)
             matched = []
             for model in models:
-                num = _first_number(_param_value(model, key))
-                if num is None:
+                num = first_number(_param_value(model, key))
+                if num is None or threshold is None:
                     continue
                 if (num >= threshold) if op == ">=" else (num <= threshold):
                     matched.append(model)
             models = matched
         elif op == "=":
             matched = []
-            want_num = _first_number(value)
+            want_num = first_number(value)
             for model in models:
                 raw = _param_value(model, key)
                 if raw is None:
                     continue
-                if want_num is not None and _first_number(raw) is not None:
-                    if _first_number(raw) == want_num:
+                if want_num is not None and first_number(raw) is not None:
+                    if first_number(raw) == want_num:
                         matched.append(model)
                 elif raw.strip().casefold() == value.casefold():
                     matched.append(model)
@@ -295,7 +193,7 @@ def _sort_value(model: dict, sort_by: str) -> float | None:
     raw = _param_value(model, key)
     if raw in (None, ""):
         raw = (model.get("params") or {}).get(key)
-    return _first_number(raw)
+    return first_number(raw)
 
 
 def _format_constraints(args: dict, total_matched: int,
@@ -467,44 +365,32 @@ def _format_model(model: dict) -> str:
     return "- " + "；".join(p for p in pieces if p)
 
 
-def execute_find_models(ctx, args: dict | None = None):
-    """executor 自己校验 args，按条件筛选并返回型号清单文本。"""
-    raw_args = args if isinstance(args, dict) else {}
-    check = validate_find_models(raw_args, ctx)
-    if not check.ok:
-        message = "；".join(i.message for i in check.issues if i.message)
-        code = check.issues[0].code if check.issues else "invalid_args"
-        retryable = all(i.retryable for i in check.issues) if check.issues else True
-        trace_store.node("ops.step", status="degraded",
-                         by=code or "invalid_args",
-                         in_={"step": "validate_args"})
-        return OpError(code=code or "invalid_args",
-                       message=message or "find_models 参数不合法",
-                       retryable=retryable)
-    normalized = dict(check.normalized_args or {})
+def _execute_find_models(
+    ctx,
+    normalized: dict,
+    *,
+    previous_assistant_text: str | None = None,
+):
+    """纯执行器：入参已通过 FindModelsTool.validate_args，只负责目录筛选与格式化。"""
+    tracer = tracer_from_ctx(ctx)
+    normalized = dict(normalized)
     effective_keys = [k for k in FIND_MODELS_FILTER_KEYS
                       if normalized.get(k) not in (None, "", [])]
-    if not effective_keys:
-        trace_store.node("ops.step", status="degraded", by="invalid_args",
-                         in_={"step": "validate_args"})
-        return OpError(code="invalid_args",
-                       message="find_models 至少需要一个有效筛选条件，例如预算、系列、特点或型号～",
-                       retryable=True)
 
     try:
         models = _load_models()
     except Exception as exc:  # noqa: BLE001
         logger.warning("[FindModels] catalog load failed: %s", exc)
-        trace_store.node("ops.step", status="error",
-                         by="find_models_data_invalid",
-                         in_={"step": "load_catalog"})
+        tracer.node("ops.step", status="error",
+                    by="find_models_data_invalid",
+                    in_={"step": "load_catalog"})
         return OpError(code="find_models_data_invalid",
                        message="型号目录数据读取失败，请检查数据文件～",
                        retryable=False)
     if not models:
-        trace_store.node("ops.step", status="error",
-                         by="find_models_data_missing",
-                         in_={"step": "load_catalog"})
+        tracer.node("ops.step", status="error",
+                    by="find_models_data_missing",
+                    in_={"step": "load_catalog"})
         return OpError(code="find_models_data_missing",
                        message="暂时没有可用的型号目录数据，请稍后再试～",
                        retryable=False)
@@ -512,11 +398,11 @@ def execute_find_models(ctx, args: dict | None = None):
 
     prev_models = []
     if normalized.get("scope"):
-        prev_models = _previous_models(ctx)
+        prev_models = _previous_models(ctx, previous_assistant_text)
         if not prev_models:
-            trace_store.node("ops.step", status="miss", by="scope_no_previous",
-                             in_={"step": "resolve_scope",
-                                  "scope": list(normalized["scope"])})
+            tracer.node("ops.step", status="miss", by="scope_no_previous",
+                        in_={"step": "resolve_scope",
+                             "scope": list(normalized["scope"])})
             return OpError(
                 code="scope_no_previous",
                 message="当前没有上一轮推荐结果，无法按「更便宜/更贵/更新/更早」筛选，请补充预算、系列或特点等条件～",
@@ -545,10 +431,10 @@ def execute_find_models(ctx, args: dict | None = None):
                             reverse=desc)
 
     if normalized.get("exclude_previous"):
-        prev_models = prev_models or _previous_models(ctx)
+        prev_models = prev_models or _previous_models(ctx, previous_assistant_text)
         if not prev_models:
-            trace_store.node("ops.step", status="miss", by="scope_no_previous",
-                             in_={"step": "exclude_previous"})
+            tracer.node("ops.step", status="miss", by="scope_no_previous",
+                        in_={"step": "exclude_previous"})
             return OpError(
                 code="scope_no_previous",
                 message="当前没有上一轮推荐结果，无法排除上一轮已展示型号，请补充预算、系列或特点等条件～",
@@ -574,31 +460,12 @@ def execute_find_models(ctx, args: dict | None = None):
 
     publish_bounds = None
     if normalized.get("publish_range"):
-        publish_bounds = _parse_publish_range(normalized["publish_range"])
-        if publish_bounds is None:
-            return OpError(
-                code="invalid_args",
-                message="无法解析发布时间范围「%s」，请使用如「2025年」「2026-01-01至2026-06-30」～"
-                        % normalized["publish_range"],
-                retryable=True,
-            )
+        publish_bounds = parse_publish_range(normalized["publish_range"])
     elif normalized.get("publish_start") is not None or normalized.get("publish_end") is not None:
         start = normalized.get("publish_start")
         end = normalized.get("publish_end")
-        lo = _parse_publish_date(start) if start is not None else None
-        hi = _parse_publish_date(end) if end is not None else None
-        if start is not None and lo is None:
-            return OpError(code="invalid_args",
-                           message="publish_start 需要 YYYYMMDD 格式日期，当前为「%s」" % start,
-                           retryable=True)
-        if end is not None and hi is None:
-            return OpError(code="invalid_args",
-                           message="publish_end 需要 YYYYMMDD 格式日期，当前为「%s」" % end,
-                           retryable=True)
-        if lo is not None and hi is not None and hi < lo:
-            return OpError(code="invalid_args",
-                           message="publish_end 不能早于 publish_start",
-                           retryable=True)
+        lo = parse_publish_date(start) if start is not None else None
+        hi = parse_publish_date(end) if end is not None else None
         publish_bounds = (lo or 10000101, hi or 99991231)
     if publish_bounds:
         lo, hi = publish_bounds
@@ -620,10 +487,10 @@ def execute_find_models(ctx, args: dict | None = None):
             mode, sug_series, sug_models = _suggest_similar_models(
                 str(normalized["model"]), catalog)
             all_series = _catalog_series(catalog)
-            trace_store.node("ops.step", status="miss", by="model_not_found",
-                             in_={"step": "match_model",
-                                  "model": normalized["model"],
-                                  "suggest_mode": mode})
+            tracer.node("ops.step", status="miss", by="model_not_found",
+                        in_={"step": "match_model",
+                             "model": normalized["model"],
+                             "suggest_mode": mode})
             if mode == "series_cue" and sug_models:
                 series_label = "、".join(sug_series)
                 names_text = "、".join(
@@ -676,9 +543,9 @@ def execute_find_models(ctx, args: dict | None = None):
         want = _compact(str(normalized["series"]).replace("系列", ""))
         matched_series = [s for s in all_series if want and _compact(s) == want]
         if not matched_series:
-            trace_store.node("ops.step", status="miss", by="series_not_found",
-                             in_={"step": "resolve_series",
-                                  "series": normalized["series"]})
+            tracer.node("ops.step", status="miss", by="series_not_found",
+                        in_={"step": "resolve_series",
+                             "series": normalized["series"]})
             return OpError(
                 code="series_not_found",
                 message=(
@@ -752,11 +619,11 @@ def execute_find_models(ctx, args: dict | None = None):
         trace["scope"] = list(normalized["scope"])
         trace["prev_n"] = len(prev_models)
     need_llm = total_matched == 0
-    trace_store.node("ops.step", status="ok" if shown else "miss",
-                     in_={"step": "filter_models",
-                          "filters": list(effective_keys)},
-                     out={"total_matched": total_matched,
-                          "shown": len(shown), "need_llm": need_llm})
+    tracer.node("ops.step", status="ok" if shown else "miss",
+                in_={"step": "filter_models",
+                     "filters": list(effective_keys)},
+                out={"total_matched": total_matched,
+                     "shown": len(shown), "need_llm": need_llm})
     logger.info("[FindModels] matched=%d shown=%d filters=%s",
                 total_matched, len(shown), ",".join(effective_keys))
     return OpReply(
@@ -770,3 +637,16 @@ def execute_find_models(ctx, args: dict | None = None):
         trace=trace,
         need_llm=need_llm,
     )
+
+
+def execute_find_models(
+    ctx,
+    args: dict | None = None,
+    *,
+    previous_assistant_text: str | None = None,
+):
+    """兼容直调入口：走 FindModelsTool.run（validate_args -> _execute_find_models）。"""
+    from .tool import FindModelsTool
+
+    return FindModelsTool.run(
+        ctx, args, previous_assistant_text=previous_assistant_text)

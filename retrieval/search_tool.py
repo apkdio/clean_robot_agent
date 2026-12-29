@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from common.logging import get_logger
+from common.tracing import accepts_kwarg
 from common.word_dict import domain_filter
 from retrieval.types import Candidate
 
@@ -84,13 +85,18 @@ class SearchTool:
         self.retriever = retriever
 
     def search(self, query: str, domain: str | None = None, *,
-               step: int = 1) -> SearchResult:
+               step: int = 1, tracer: Any = None) -> SearchResult:
         started = time.perf_counter()
         facts: dict = {}
         file_filter = {"file_name": domain_filter(domain)} if domain else None
         try:
-            data = self.retriever.search_with_scores(
-                query, filter=file_filter, trace_out=facts)
+            call_kwargs: dict[str, Any] = {
+                "filter": file_filter, "trace_out": facts,
+            }
+            if tracer is not None and accepts_kwarg(
+                    self.retriever.search_with_scores, "tracer"):
+                call_kwargs["tracer"] = tracer
+            data = self.retriever.search_with_scores(query, **call_kwargs)
         except Exception as exc:  # noqa: BLE001
             logger.warning("[Search] retriever failed: %s", type(exc).__name__)
             return SearchResult(

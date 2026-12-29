@@ -1,9 +1,13 @@
 """knowledge_search 的 ToolTemplate 声明与动态提示词契约。"""
 from __future__ import annotations
 
-from common.word_dict import DOMAIN_FILES
-from service.tool_template import ToolField, ToolTemplate
+from typing import Any
 
+from common.word_dict import DOMAIN_FILES
+from ops.base import OpError, OpReply
+from service.base import ToolField, ToolTemplate
+
+from .executor import _execute_knowledge_search
 from .schema import KNOWLEDGE_SEARCH_ARGS_SCHEMA
 
 
@@ -15,6 +19,7 @@ class KnowledgeSearchTool(ToolTemplate):
         "当前选中的工具是 knowledge_search，内部调用混合检索 `search` 接口。"
         "每次输出 args 就是发起一次检索，不要输出工具名。"
     )
+    supports_direct_reply = False
     guidance = (
         "knowledge_search 用于从知识库检索品牌、选购、型号、故障维修、售后政策、"
         "维护耗材和操作指南等资料。`domain` 用于限定检索知识域；不确定时传 null，"
@@ -55,3 +60,35 @@ class KnowledgeSearchTool(ToolTemplate):
         ToolField("dropped_reasons", "string", True, "候选被过滤的原因汇总。"),
         ToolField("error", "string|null", True, "检索失败时的错误码；成功时为 null。"),
     )
+
+    @classmethod
+    def normalize_args(cls, args: dict, ctx: Any = None) -> dict | OpError:
+        data = dict(args)
+        if isinstance(data.get("query"), str):
+            data["query"] = data["query"].strip()
+        if isinstance(data.get("domain"), str):
+            data["domain"] = data["domain"].strip() or None
+        return data
+
+    @classmethod
+    def on_schema_error(
+        cls, errors: list[str], normalized: dict, ctx: Any = None,
+    ) -> OpError:
+        if any(err.startswith("$.domain") for err in errors):
+            return OpError(
+                code="invalid_args",
+                message="knowledge_search.args.domain 不在知识域闭集内：%s；可选值：%s，或输出 null"
+                        % (normalized.get("domain"), "、".join(DOMAIN_FILES.keys())),
+                retryable=True,
+            )
+        if any(err.startswith("$.query") for err in errors):
+            return OpError(
+                code="invalid_args",
+                message="knowledge_search.args.query 不能为空，请给出检索问题或关键词～",
+                retryable=True,
+            )
+        return super().on_schema_error(errors, normalized, ctx)
+
+    @classmethod
+    def execute(cls, ctx: Any, args: dict, **kwargs: Any) -> OpReply | OpError:
+        return _execute_knowledge_search(ctx, args, **kwargs)

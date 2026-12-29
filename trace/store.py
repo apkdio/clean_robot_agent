@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import Any
 
 from common.logging import get_logger
+from common.tracing import NOOP_TRACER, Tracer
 from trace import facts as fact_utils
 from trace import paths, sidecar
 from trace.schema import (
@@ -63,6 +64,28 @@ def _next_turn_index(session_id: str, day: str) -> int:
     return seq
 
 
+def reset_session_seq(session_id: str) -> None:
+    """线程安全地清掉指定会话的内存序号缓存（供评测 reset_session 使用）。"""
+    sid = str(session_id or "")
+    if not sid:
+        return
+    with _lock:
+        for key in [k for k in list(_SEQ) if k[1] == sid]:
+            _SEQ.pop(key, None)
+
+
+def event_turn() -> dict | None:
+    """公开读取当前线程关联的事件 turn（含刚 end_turn 的收尾上下文）。"""
+    return getattr(_local, "turn", None) or getattr(_local, "event_turn", None)
+
+
+def event(event_name: str, **facts) -> None:
+    """往当前线程关联的 turn 写入一条旁路事件（无活跃 turn 时静默跳过）。"""
+    turn = event_turn()
+    if turn:
+        sidecar.event(event_name, turn=turn, **facts)
+
+
 def begin_turn(session_id: str, query: str, retry: bool | None = None,
                turn_index: int | None = None) -> dict:
     """开一轮 trace；同一线程只保留当前轮。"""
@@ -108,7 +131,8 @@ def begin_turn(session_id: str, query: str, retry: bool | None = None,
     _local.turn = turn
     _local.event_turn = turn
     _t0.started = time.perf_counter()
-    sidecar.event("begin", query=str(query or "")[:200], retry=bool(retry))
+    sidecar.event("begin", turn=turn, query=str(query or "")[:200],
+                  retry=bool(retry))
     return turn
 
 
@@ -144,8 +168,8 @@ def begin_span(name: str, kind: str = "step", parent: int | None = None,
         rec["in"] = in_facts
     turn["path"].append(rec)
     turn["span_stack"].append(span_id)
-    sidecar.event("span.begin", id=span_id, parent=parent, name=name, kind=kind,
-                  facts=in_facts)
+    sidecar.event("span.begin", turn=turn, id=span_id, parent=parent,
+                  name=name, kind=kind, facts=in_facts)
     return span_id
 
 
@@ -170,15 +194,16 @@ def end_span(span_id: int | None, status: str = "ok", by: str | None = None,
     stack = turn.get("span_stack") or []
     if span_id in stack:
         stack[:] = stack[: stack.index(span_id)]
-    sidecar.event("span.end", id=span_id, status=status, by=by,
+    sidecar.event("span.end", turn=turn, id=span_id, status=status, by=by,
                   ms=rec.get("ms"), facts=out_facts)
 
 
 def node(name: str, status: str = "ok", by: str | None = None,
          in_: dict | None = None, out: dict | None = None,
-         kind: str = "step") -> None:
-    turn = _require_turn()
-    if not turn:
+         kind: str = "step", *, parent: int | None = None,
+         turn: dict | None = None) -> None:
+    active_turn = turn if turn is not None else _require_turn()
+    if not active_turn:
         return
     if name not in TRACE_NODE_LABELS:
         raise ValueError("未登记的 trace 节点：%s" % name)
@@ -186,21 +211,24 @@ def node(name: str, status: str = "ok", by: str | None = None,
         raise ValueError("未知节点 status：%s" % status)
     if kind not in TRACE_NODE_KINDS:
         raise ValueError("未知节点 kind：%s" % kind)
-    rec = {"id": _next_span_id(turn), "parent": _parent(turn),
-           "node": name, "kind": kind, "status": status}
-    if by:
-        rec["by"] = by
     in_facts = fact_utils.to_facts(in_ or {})
     out_facts = fact_utils.to_facts(out or {})
-    if in_facts:
-        rec["in"] = in_facts
-    if out_facts:
-        rec["out"] = out_facts
-    if name in turn["ms"]:
-        rec["ms"] = turn["ms"][name]
-    turn["path"].append(rec)
-    sidecar.event("node", id=rec["id"], parent=rec["parent"], name=name,
-                  kind=kind, status=status, by=by, facts={**in_facts, **out_facts})
+    with _lock:
+        resolved_parent = _parent(active_turn) if parent is None else parent
+        rec = {"id": _next_span_id(active_turn), "parent": resolved_parent,
+               "node": name, "kind": kind, "status": status}
+        if by:
+            rec["by"] = by
+        if in_facts:
+            rec["in"] = in_facts
+        if out_facts:
+            rec["out"] = out_facts
+        if name in active_turn["ms"]:
+            rec["ms"] = active_turn["ms"][name]
+        active_turn["path"].append(rec)
+    sidecar.event("node", turn=active_turn, id=rec["id"], parent=rec["parent"],
+                  name=name, kind=kind, status=status, by=by,
+                  facts={**in_facts, **out_facts})
 
 
 def route(name: str, **facts) -> None:
@@ -209,7 +237,7 @@ def route(name: str, **facts) -> None:
         return
     data = fact_utils.to_facts(facts)
     turn["route"].setdefault(name, {}).update(data)
-    sidecar.event("route", name=name, facts=data)
+    sidecar.event("route", turn=turn, name=name, facts=data)
 
 
 def route_ops(data: dict) -> None:
@@ -221,7 +249,7 @@ def route_ops(data: dict) -> None:
     if outcome is not None and outcome not in ROUTE_OPS_OUTCOMES:
         raise ValueError("未登记的 route.ops.outcome：%s" % outcome)
     turn["route"]["ops"] = fact_utils.trim(payload)
-    sidecar.event("route_ops", facts=fact_utils.to_facts(payload))
+    sidecar.event("route_ops", turn=turn, facts=fact_utils.to_facts(payload))
 
 
 def record_context(data: dict) -> None:
@@ -236,44 +264,7 @@ def record_context(data: dict) -> None:
         turn["context"] = []
     clean["call"] = len(turn["context"]) + 1
     turn["context"].append(clean)
-    sidecar.event("context", **clean)
-
-
-def context(**facts) -> None:
-    if facts:
-        record_context(facts)
-
-
-def set_context(data: dict | list) -> None:
-    turn = _require_turn()
-    if not turn:
-        return
-    if isinstance(data, list):
-        items = []
-        for item in data:
-            if not isinstance(item, dict):
-                continue
-            clean = fact_utils.to_facts(item)
-            clean.setdefault("call", len(items) + 1)
-            items.append(clean)
-        turn["context"] = items
-        sidecar.event("context", count=len(items))
-        return
-    clean = fact_utils.to_facts(data or {})
-    if clean:
-        clean.setdefault("call", 1)
-        turn["context"] = [clean]
-        sidecar.event("context", **clean)
-    else:
-        turn["context"] = []
-
-
-def understanding(**facts) -> None:
-    turn = _require_turn()
-    if not turn:
-        return
-    turn["understanding"].update(fact_utils.to_facts(facts))
-    sidecar.event("understanding", facts=fact_utils.to_facts(facts))
+    sidecar.event("context", turn=turn, **clean)
 
 
 def set_understanding(data: dict) -> None:
@@ -281,7 +272,7 @@ def set_understanding(data: dict) -> None:
     if not turn:
         return
     turn["understanding"] = fact_utils.to_facts(data or {})
-    sidecar.event("understanding", facts=turn["understanding"])
+    sidecar.event("understanding", turn=turn, facts=turn["understanding"])
 
 
 def llm_call(record: dict) -> None:
@@ -295,7 +286,8 @@ def llm_call(record: dict) -> None:
     # 同一轮里各 Stage 的调用统一按顺序编号，避免 decision_loop / ops_loop 都出现 call=1。
     clean["call"] = len(turn["llm_calls"]) + 1
     turn["llm_calls"].append(clean)
-    sidecar.event("llm_call", **{k: v for k, v in clean.items() if k != "usage"})
+    sidecar.event("llm_call", turn=turn,
+                  **{k: v for k, v in clean.items() if k != "usage"})
 
 
 def decision_loop(data: dict) -> None:
@@ -311,7 +303,7 @@ def decision_loop(data: dict) -> None:
         if status is not None and status not in DECISION_LOOP_ATTEMPT_STATUSES:
             raise ValueError("未登记的 decision_loop attempt.status：%s" % status)
     turn["decision_loop"] = fact_utils.trim(payload)
-    sidecar.event("decision_loop", **fact_utils.to_facts(payload))
+    sidecar.event("decision_loop", turn=turn, **fact_utils.to_facts(payload))
 
 
 def ops_loop(data: dict) -> None:
@@ -330,7 +322,7 @@ def ops_loop(data: dict) -> None:
         if status is not None and status not in OPS_LOOP_ATTEMPT_STATUSES:
             raise ValueError("未登记的 ops_loop attempt.status：%s" % status)
     turn["ops_loop"] = fact_utils.trim(payload)
-    sidecar.event("ops_loop", **fact_utils.to_facts(payload))
+    sidecar.event("ops_loop", turn=turn, **fact_utils.to_facts(payload))
 
 
 def answer(**facts) -> None:
@@ -338,15 +330,7 @@ def answer(**facts) -> None:
     if not turn:
         return
     turn["answer"].update(fact_utils.to_facts(facts))
-    sidecar.event("answer", facts=fact_utils.to_facts(facts))
-
-
-def set_answer(data: dict) -> None:
-    turn = _require_turn()
-    if not turn:
-        return
-    turn["answer"] = fact_utils.to_facts(data or {})
-    sidecar.event("answer", facts=turn["answer"])
+    sidecar.event("answer", turn=turn, facts=fact_utils.to_facts(facts))
 
 
 def note_behavior(tag: str, detail: dict | None = None) -> None:
@@ -360,7 +344,8 @@ def note_behavior(tag: str, detail: dict | None = None) -> None:
     turn["tags"].append(tag)
     if detail:
         turn["detail"].update(fact_utils.to_facts(detail))
-    sidecar.event("behavior", tag=tag, facts=fact_utils.to_facts(detail or {}))
+    sidecar.event("behavior", turn=turn, tag=tag,
+                  facts=fact_utils.to_facts(detail or {}))
 
 
 def set_branch(branch: str) -> None:
@@ -371,7 +356,7 @@ def set_branch(branch: str) -> None:
     if branch not in BRANCHES:
         raise ValueError("未登记的 branch：%s" % branch)
     turn["branch"] = branch
-    sidecar.event("branch", branch=branch)
+    sidecar.event("branch", turn=turn, branch=branch)
 
 
 def set_outcome(branch: str, *, tag: str | None = None,
@@ -386,7 +371,8 @@ def set_outcome(branch: str, *, tag: str | None = None,
         turn = _require_turn()
         if turn:
             turn["detail"].update(fact_utils.to_facts(detail))
-            sidecar.event("behavior", tag=None, facts=fact_utils.to_facts(detail))
+            sidecar.event("behavior", turn=turn, tag=None,
+                          facts=fact_utils.to_facts(detail))
 
 
 def note_error(error: BaseException | str) -> None:
@@ -398,16 +384,18 @@ def note_error(error: BaseException | str) -> None:
     else:
         text = str(error)
     turn["error"] = text[:300]
-    sidecar.event("error", message=turn["error"])
+    sidecar.event("error", turn=turn, message=turn["error"])
 
 
-def add_ms(name: str, started_at: float) -> None:
-    turn = _require_turn()
-    if not turn:
+def add_ms(name: str, started_at: float, *,
+           turn: dict | None = None) -> None:
+    active_turn = turn if turn is not None else _require_turn()
+    if not active_turn:
         return
     spent = int((time.perf_counter() - started_at) * 1000)
-    turn["ms"][name] = spent
-    sidecar.event("ms", name=name, ms=spent)
+    with _lock:
+        active_turn["ms"][name] = spent
+    sidecar.event("ms", turn=active_turn, name=name, ms=spent)
 
 
 def _normalize_chunk(item, step: int, rank: int) -> dict:
@@ -433,46 +421,49 @@ def _normalize_chunk(item, step: int, rank: int) -> dict:
     return out
 
 
-def record_retrieval(data: dict, *, upsert_step: int | None = None) -> None:
+def record_retrieval(data: dict, *, upsert_step: int | None = None,
+                     turn: dict | None = None) -> None:
     """追加单轮检索汇总到主 trace retrieval.rounds；明细留在旁路 chunks。"""
-    turn = _require_turn()
-    if not turn:
+    active_turn = turn if turn is not None else _require_turn()
+    if not active_turn:
         return
     clean = fact_utils.to_facts(data or {})
     if not clean:
         return
-    ret = turn.setdefault("retrieval", {})
-    rounds = ret.setdefault("rounds", [])
-    changed = True
-    if upsert_step is not None:
-        target = int(upsert_step)
-        for idx in range(len(rounds) - 1, -1, -1):
-            if rounds[idx].get("step") == target:
-                changed = rounds[idx] != clean
-                rounds[idx] = clean
-                break
+    with _lock:
+        ret = active_turn.setdefault("retrieval", {})
+        rounds = ret.setdefault("rounds", [])
+        changed = True
+        if upsert_step is not None:
+            target = int(upsert_step)
+            for idx in range(len(rounds) - 1, -1, -1):
+                if rounds[idx].get("step") == target:
+                    changed = rounds[idx] != clean
+                    rounds[idx] = clean
+                    break
+            else:
+                rounds.append(clean)
         else:
             rounds.append(clean)
-    else:
-        rounds.append(clean)
-    ret["steps"] = max(int(ret.get("steps") or 0), len(rounds))
+        ret["steps"] = max(int(ret.get("steps") or 0), len(rounds))
     if changed:
-        sidecar.event("retrieval", facts=clean)
+        sidecar.event("retrieval", turn=active_turn, facts=clean)
 
 
 def record_chunks(step: int, phase: str = "retrieval", query: str = "",
                   domain: str | None = None, tool: str = "search",
                   candidates: list | None = None,
-                  full_kb: bool = False) -> dict:
+                  full_kb: bool = False, *,
+                  turn: dict | None = None) -> dict:
     """每次检索追加一条 chunks 旁路记录；丢弃候选也保留。"""
-    turn = _require_turn()
+    active_turn = turn if turn is not None else _require_turn()
     chunks = [_normalize_chunk(item, step, rank)
               for rank, item in enumerate(candidates or [], 1)]
     record = {
         "v": sidecar.SIDE_VERSION,
         "ts": _now_iso(),
-        "session_id": turn.get("session_id") if turn else "",
-        "turn_index": turn.get("turn_index") if turn else None,
+        "session_id": active_turn.get("session_id") if active_turn else "",
+        "turn_index": active_turn.get("turn_index") if active_turn else None,
         "step": int(step),
         "phase": phase,
         "tool": tool,
@@ -482,31 +473,21 @@ def record_chunks(step: int, phase: str = "retrieval", query: str = "",
         "n_chunks": sum(1 for c in chunks if c["kept"]),
         "chunks": chunks,
     }
-    if turn:
-        record["_day"] = turn.get("_day") or ""
+    if active_turn:
+        record["_day"] = active_turn.get("_day") or ""
         path = sidecar.append_chunk_record(record)
         record.pop("_day", None)
-        turn["retrieval"]["evidence"] = {"file": os.path.basename(path)}
-        turn["retrieval"]["steps"] = int(turn["retrieval"].get("steps") or 0) + 1
-        sidecar.event("chunks", step=int(step), n_chunks=record["n_chunks"])
+        with _lock:
+            active_turn["retrieval"]["evidence"] = {"file": os.path.basename(path)}
+            active_turn["retrieval"]["steps"] = int(
+                active_turn["retrieval"].get("steps") or 0) + 1
+        sidecar.event("chunks", turn=active_turn, step=int(step),
+                      n_chunks=record["n_chunks"])
     return record
-
-
-def chunks(candidates: list, *, step: int = 1, phase: str = "retrieval",
-           query: str = "", domain: str | None = None, tool: str = "search",
-           full_kb: bool = False) -> dict:
-    return record_chunks(step, phase=phase, query=query, domain=domain,
-                         tool=tool, candidates=candidates, full_kb=full_kb)
 
 
 def events_of(session_id: str, day: str = "") -> list[dict]:
     return sidecar.events_of(session_id, day=day)
-
-
-def current_turn() -> dict:
-    turn = _require_turn() or {}
-    return {"session_id": turn.get("session_id"),
-            "turn_index": turn.get("turn_index")}
 
 
 def turn_anchor() -> dict:
@@ -567,8 +548,9 @@ def end_turn(aborted: bool = False, reply: str = "") -> None:
         _finalize(turn, reply)
         turn.pop("span_stack", None)
         day = turn.get("_day") or ""
-        sidecar.event("end", aborted=bool(aborted), branch=turn.get("branch"),
-                      tag=turn.get("tag"), error=turn.get("error"))
+        sidecar.event("end", turn=turn, aborted=bool(aborted),
+                      branch=turn.get("branch"), tag=turn.get("tag"),
+                      error=turn.get("error"))
         record = dict(turn)
         record.pop("_day", None)
         written = sidecar.append_jsonl(
@@ -589,4 +571,75 @@ class TraceSink:
 
     def on_step(self, step_obj) -> None:
         payload = step_obj.to_dict() if hasattr(step_obj, "to_dict") else step_obj
-        sidecar.event("loop_step", payload=payload)
+        event("loop_step", payload=payload)
+
+
+class BoundTracer:
+    """绑定 turn 与父 span_id 的窄接口实现，可安全跨线程传递。"""
+
+    def __init__(self, turn: dict, parent_span_id: int | None = None) -> None:
+        self._turn = turn
+        self._parent_span_id = parent_span_id
+
+    def node(self, name: str, status: str = "ok", by: str | None = None,
+             in_: dict | None = None, out: dict | None = None,
+             kind: str = "step") -> None:
+        node(name, status=status, by=by, in_=in_, out=out, kind=kind,
+             parent=self._parent_span_id, turn=self._turn)
+
+    def add_ms(self, name: str, started_at: float) -> None:
+        add_ms(name, started_at, turn=self._turn)
+
+    def record_retrieval(self, data: dict, *,
+                         upsert_step: int | None = None) -> None:
+        record_retrieval(data, upsert_step=upsert_step, turn=self._turn)
+
+    def record_chunks(self, step: int, phase: str = "retrieval",
+                      query: str = "", domain: str | None = None,
+                      tool: str = "search", candidates: list | None = None,
+                      full_kb: bool = False) -> dict:
+        return record_chunks(
+            step, phase=phase, query=query, domain=domain, tool=tool,
+            candidates=candidates, full_kb=full_kb, turn=self._turn,
+        )
+
+
+class ActiveTurnTracer:
+    """动态跟随当前线程活跃 turn；未开启 turn 时自动成为 no-op。"""
+
+    def node(self, name: str, status: str = "ok", by: str | None = None,
+             in_: dict | None = None, out: dict | None = None,
+             kind: str = "step") -> None:
+        node(name, status=status, by=by, in_=in_, out=out, kind=kind)
+
+    def add_ms(self, name: str, started_at: float) -> None:
+        add_ms(name, started_at)
+
+    def record_retrieval(self, data: dict, *,
+                         upsert_step: int | None = None) -> None:
+        record_retrieval(data, upsert_step=upsert_step)
+
+    def record_chunks(self, step: int, phase: str = "retrieval",
+                      query: str = "", domain: str | None = None,
+                      tool: str = "search", candidates: list | None = None,
+                      full_kb: bool = False) -> dict:
+        return record_chunks(
+            step, phase=phase, query=query, domain=domain, tool=tool,
+            candidates=candidates, full_kb=full_kb,
+        )
+
+
+_ACTIVE_TRACER = ActiveTurnTracer()
+
+
+def active_tracer() -> Tracer:
+    return _ACTIVE_TRACER
+
+
+def bind_tracer(parent_span_id: int | None = None,
+                turn: dict | None = None) -> Tracer:
+    target = turn if turn is not None else _require_turn()
+    if not target:
+        return NOOP_TRACER
+    resolved_parent = _parent(target) if parent_span_id is None else parent_span_id
+    return BoundTracer(target, resolved_parent)
