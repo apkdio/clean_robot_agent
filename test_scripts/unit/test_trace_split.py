@@ -16,6 +16,8 @@ def test_facade_reexports_public_api():
     _assert_true(trace_store.begin_turn is write.begin_turn, "begin_turn 来自 write")
     _assert_true(trace_store.latest_turn is read.latest_turn, "latest_turn 来自 read")
     _assert_true(trace_store.feedback_turn is sidecar.feedback_turn, "feedback_turn 来自 sidecar")
+    _assert_true(trace_store.effective_feedbacks_by_anchor
+                 is sidecar.effective_feedbacks_by_anchor, "按锚点读反馈来自 sidecar")
 
 
 def test_sop_span_contains_internal_node():
@@ -179,6 +181,49 @@ def test_retry_updates_final_retrieval_facts():
     _assert_eq((nodes[0].get("out") or {}).get("via"), "no-domain", "重检是全库原文检索")
 
 
+def test_feedback_by_anchor_keeps_days_and_last():
+    """同一轮次号跨天共用时靠日期区分；同一天多条反馈取最后一条。"""
+    sid = "tracetest-feedback-anchor"
+    reset_trace(sid)
+    try:
+        trace_store.begin_turn(sid, "今天的问题")
+        anchor = trace_store.turn_anchor()
+        trace_store.end_turn(reply="ok")
+        trace_store.feedback_turn(
+            {"session_id": sid, "date": anchor["date"],
+             "turn_index": anchor["turn_index"], "query": "今天的问题", "tag": "answer"},
+            rating="useless", reason="wrong_route")
+        trace_store.feedback_turn(
+            {"session_id": sid, "date": anchor["date"],
+             "turn_index": anchor["turn_index"], "query": "今天的问题", "tag": "answer"},
+            rating="useful")
+
+        # 旧日期的反馈文件按真实文件布局命名（日期取文件名，不取目录首日）
+        session_dir = os.path.dirname(trace_store._path(sid, create=True))
+        old_path = os.path.join(session_dir, "%s_20261019_0900.feedback.jsonl" % sid)
+        sidecar._append(old_path, {
+            "v": sidecar.SIDE_VERSION, "ts": "2026-10-19T09:00:00",
+            "session_id": sid, "turn_index": anchor["turn_index"],
+            "query": "昨天的问题", "tag": "chitchat",
+            "rating": "useful", "reason": "", "note": "",
+        })
+
+        got = trace_store.effective_feedbacks_by_anchor(sid)
+        _assert_eq((got.get(("2026-10-19", anchor["turn_index"])) or {}).get("rating"),
+                   "useful", "前一天保留自己的反馈")
+        _assert_eq((got.get((anchor["date"], anchor["turn_index"])) or {}).get("rating"),
+                   "useful", "同一天改标取最后一条")
+        _assert_eq((got.get((anchor["date"], anchor["turn_index"])) or {}).get("query"),
+                   "今天的问题", "跨天同轮次号不串轮")
+    finally:
+        for full in paths.session_dirs():
+            if os.path.basename(full) == sid or os.path.basename(full).startswith(sid + "_"):
+                import shutil
+                shutil.rmtree(full, ignore_errors=True)
+        paths.reset_session_cache(sid)
+        reset_trace(sid)
+
+
 def test_trace_dir_isolation():
     root = trace_store._root_dir()
     _assert_true(os.path.abspath(root).startswith(os.path.abspath("temp/trace_test")),
@@ -194,6 +239,7 @@ TESTS = [test_facade_reexports_public_api,
          test_sop_step_spans_match_flow,
          test_turn_index_increments_and_resets,
          test_retry_updates_final_retrieval_facts,
+         test_feedback_by_anchor_keeps_days_and_last,
          test_trace_dir_isolation]
 
 

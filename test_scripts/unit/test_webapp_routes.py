@@ -179,6 +179,51 @@ def test_feedback_anchor_example():
         reset_trace(sid)
 
 
+def test_session_messages_restores_feedback():
+    """历史消息刷新后从 trace feedback 补回状态，且不修改 context 原文。"""
+    from mapper import trace_store
+    from mapper.context_store import append_message, delete_session, get_recent
+
+    sid = "dddddddd-1111-2222-3333-444444444444"
+    q = "边刷多久换一次"
+    reset_trace(sid)
+    delete_session(sid)
+    try:
+        trace_store.begin_turn(sid, q)
+        anchor = trace_store.turn_anchor()
+        append_message(sid, "user", q, trace=anchor)
+        append_message(sid, "assistant", "建议 3~6 个月更换。")
+        trace_store.end_turn(reply="建议 3~6 个月更换。")
+
+        c = _client()
+        r = c.post("/api/feedback", json={
+            "session_id": sid, "query": q, "rating": "useful",
+            "date": anchor["date"], "turn_index": anchor["turn_index"],
+        })
+        _assert_eq(r.status_code, 200, "首次反馈成功")
+        rows = (c.get("/api/sessions/%s/messages" % sid).get_json() or {}).get("messages") or []
+        _assert_eq((rows[1].get("feedback") or {}).get("rating"), "useful",
+                   "刷新消息后恢复有用标注")
+        _assert_eq((rows[1].get("feedback") or {}).get("date"), anchor["date"],
+                   "反馈带日期锚点")
+
+        r = c.post("/api/feedback", json={
+            "session_id": sid, "query": q, "rating": "useless",
+            "reason": "wrong_route", "note": "需要复核",
+            "date": anchor["date"], "turn_index": anchor["turn_index"],
+        })
+        _assert_eq(r.status_code, 200, "改标成功")
+        rows = (c.get("/api/sessions/%s/messages" % sid).get_json() or {}).get("messages") or []
+        fb = rows[1].get("feedback") or {}
+        _assert_eq((fb.get("rating"), fb.get("reason"), fb.get("note")),
+                   ("useless", "wrong_route", "需要复核"), "刷新后恢复最后一次改标")
+        _assert_true("feedback" not in (get_recent(sid, n=10)[1] or {}),
+                     "读时补齐不写回 context 原文")
+    finally:
+        reset_trace(sid)
+        delete_session(sid)
+
+
 def test_knowledge_route_examples():
     """知识库结果 DTO 的路由映射示例；service 用桩，避免污染真实向量库。"""
     import webapp.app as wa
@@ -252,6 +297,7 @@ TESTS = [
     test_stop_and_stream_rejects,
     test_ingest_rejects_and_busy,
     test_feedback_anchor_example,
+    test_session_messages_restores_feedback,
     test_knowledge_route_examples,
     test_stream_error_rolls_back_user_message,
     test_stream_disconnect_rolls_back_current_turn_only,

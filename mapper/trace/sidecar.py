@@ -203,3 +203,36 @@ def effective_feedbacks(session_id: str, date: str = "") -> dict:
         except OSError:
             continue
     return out
+
+
+def _iso_day(day: str) -> str:
+    raw = str(day or "").replace("-", "")
+    if len(raw) == 8 and raw.isdigit():
+        return "%s-%s-%s" % (raw[:4], raw[4:6], raw[6:])
+    return str(day or "")
+
+
+def effective_feedbacks_by_anchor(session_id: str) -> dict:
+    """该会话按 (YYYY-MM-DD, turn_index) 取生效反馈；同一轮多条以最后一条为准。"""
+    out = {}
+    for day, path in paths.day_files(session_id, FEEDBACK_KIND):
+        date = _iso_day(day)
+        try:
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        rec = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(rec, dict):
+                        continue
+                    turn_index = rec.get("turn_index")
+                    if turn_index is None:
+                        continue
+                    out[(date, turn_index)] = rec
+        except OSError:
+            continue
+    return out

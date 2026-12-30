@@ -24,7 +24,7 @@
 - **多轮友好**：领域外问题礼貌拒答；判成 other 但**能命中知识域词表**的不拒答、交给检索（无主语域内问句容易被分类头判偏，靠这层兜住）；模糊问题软引导，闲聊自然回应
 - **低置信追问承接**：追问句的指代在上文时分类头会判不准；命中「低置信或判成闲聊 + 上文有可承接话题」就不硬拒答——安全话题（冒烟/漏电/火星/焦味等）直接承接并复述处理方式，其余先用上文改写 query 再检索；检索确实无果时给兜底话术，不凭自身知识作答
 - **多会话与上下文**：按会话（session_id）隔离多轮对话，对话持久化到本地（jsonl + meta），支持新建/切换/删除历史会话，首轮回答后自动生成 LLM 语义标题与更新时间；自由指代通过拼接历史由 LLM 自主消解
-- **回复评价（标注回流）**：每条机器人回复下方可点「👍 有用 / 👎 无用」；无用需选一个原因（没找到/召回错、知识库没有、答非所问、答错了、答得不全、太啰嗦/格式乱、其他），可再补一句说明。原因按「第一个出错的环节」收敛、各带归因层，标注按 query 定位到轮次，与该轮的召回片段、行为标签一起落 trace，可直接聚类成 badcase 与修复项；**标错了可以改**（重新标注以最后一次为准，历史保留、不覆盖）
+- **回复评价（标注回流）**：每条机器人回复下方可点「👍 有用 / 👎 无用」；无用需选一个原因（没找到/召回错、知识库没有、答非所问、答错了、答得不全、太啰嗦/格式乱、其他），可再补一句说明。原因按「第一个出错的环节」收敛、各带归因层，标注按 `(date, turn_index)` 锚点定位到轮次，与该轮的召回片段、行为标签一起落 trace，可直接聚类成 badcase 与修复项；**标错了可以改**（重新标注以最后一次为准，历史保留、不覆盖）；**刷新历史会话时从 trace 回读反馈并恢复显示**，不修改 context 原文
 
 ## 技术栈
 
@@ -178,9 +178,9 @@ clean_robot_agent/
 | `service/op_executors.py` | 操作执行体注册表：追问 / 型号详情 / 型号筛选 / 网点 / SOP，返回 `ExecOutcome`（`Reply / NotMine`） |
 | `service/generation.py` | 流式生成与兜底：闲聊 / RAG Prompt、生成失败话术、答案硬事实校验接线 |
 | `service/chat_service.py` | 一轮对话生命周期：会话锁、停止标志、user/assistant 收尾、标题与 meta 事件；webapp 只做 HTTP/SSE 转换 |
-| `service/feedback_service.py` | 反馈用例：rating/reason 校验、按锚点或 query 定位轮次、写 trace 旁路；返回 `FeedbackResult`，HTTP 码由 Controller 映射 |
+| `service/feedback_service.py` | 反馈用例：rating/reason 校验、按锚点或 query 定位轮次、写 trace 旁路、给历史消息补回已保存反馈；返回 `FeedbackResult`，HTTP 码由 Controller 映射 |
 | `service/knowledge_service.py` | 知识库用例：上传入库、清空、collection 统计、快照/运行时缓存失效与热更新线程启动 |
-| `service/session_service.py` | 会话上下文门面：session_id 校验、列表、历史消息、删除与失败轮回滚 |
+| `service/session_service.py` | 会话上下文门面：session_id 校验、列表、历史消息（含反馈回填）、删除与失败轮回滚 |
 | `service/status_service.py` | 运行状态门面：当前 RAG 模式、展示标签与模型名 |
 | `service/operations.py` | 操作判别器：把"这一轮算哪个操作"（追问 / 型号详情 / 售后网点 / SOP 触发 / 型号筛选）从编排的 if 链里抽出来，变成可断言、可留痕的一次判定。6 个操作各配一组**关键句**，用稠密 + BM25 双路打分，主链路按**三段过滤**派发：分数过 `floor` → 词表/结构判据命中 → 前两名分差小于 `gap` 时问用户选哪个；判定与分数落 trace 的 `route.ops` |
 | `service/hybrid_match.py` | 公共词表判别：精确命中优先；精确未中时用同一套词表做稠密 + BM25 混合召回，混合不可用自动降级精确匹配；`shadow/on/off` 与 stage 阈值由 `agent.yaml` 的 `match` 控制 |

@@ -534,7 +534,11 @@
         }
         const div = appendMessage('bot', m.content || '');
         // 历史消息同样可标；栏上带创建时的会话与锚点，切走后再点也不会打到别的会话/别的轮次上
-        if (div && lastUser) div.after(makeFeedbackBar(lastUser, sid, lastAnchor));
+        if (div && lastUser) {
+          const bar = makeFeedbackBar(lastUser, sid, lastAnchor);
+          div.after(bar);
+          if (m.feedback) renderFeedbackSaved(bar, sid, lastUser, lastAnchor, m.feedback, false);
+        }
       });
     } catch (e) { /* 忽略加载失败 */ }
   }
@@ -907,6 +911,28 @@
     makeFeedbackBar(query, sid, anchor, bar);
   }
 
+  // 刷新历史会话时用 trace 补回的反馈，和提交成功后共用同一套已保存状态
+  function renderFeedbackSaved(bar, sid, query, anchor, fb, updated) {
+    const ratingLabel = fb && fb.rating === 'useful' ? '👍 有用' : '👎 无用';
+    let detail = '';
+    if (fb && fb.rating === 'useless') {
+      const reason = (FEEDBACK_REASONS.find(r => r.key === fb.reason) || {}).label
+        || fb.reason || '';
+      if (reason) detail += ` · ${reason}`;
+      if (fb.note) detail += `：${fb.note}`;
+    }
+    const date = (fb && fb.date) || (anchor && anchor.date) || '';
+    const turn = fb && fb.turn_index != null
+      ? fb.turn_index : (anchor && anchor.turn_index != null ? anchor.turn_index : '');
+    const nextAnchor = date && turn !== '' ? {date, turn_index: turn} : anchor;
+    const action = updated ? '已更新标注' : '已记录';
+    bar.innerHTML = `<span class="fb-done">${action}：${h(ratingLabel)}${h(detail)} ✓`
+                  + `（${h(String(date))} 第 ${h(String(turn))} 轮）</span>`
+                  + '<span class="fb-submit fb-again">改</span>';
+    bar.querySelector('.fb-again').addEventListener('click',
+      () => reopenFeedbackBar(bar, sid, query, nextAnchor));
+  }
+
   async function submitFeedback(bar, sid, query, rating, reason, note, anchor) {
     if (bar.dataset.busy) return;   // 防手快双击：一条栏只发一次
     bar.dataset.busy = '1';
@@ -922,10 +948,16 @@
       });
       const d = await r.json();
       if (d.status === 'ok') {
-        bar.innerHTML = `<span class="fb-done">${d.updated ? '已更新标注' : '已记录'}，谢谢反馈 ✓`
-                      + `（${d.date} 第 ${d.turn_index} 轮）</span>`
-                      + '<span class="fb-submit fb-again">改</span>';
-        bar.querySelector('.fb-again').addEventListener('click', () => reopenFeedbackBar(bar, sid, query, anchor));
+        const nextAnchor = {
+          date: d.date || (anchor && anchor.date) || '',
+          turn_index: d.turn_index != null
+            ? d.turn_index : (anchor && anchor.turn_index != null ? anchor.turn_index : null),
+        };
+        renderFeedbackSaved(bar, sid, query, nextAnchor, {
+          rating, reason, note,
+          date: nextAnchor.date,
+          turn_index: nextAnchor.turn_index,
+        }, !!d.updated);
       } else {
         bar.innerHTML = `<span class="fb-fail">未记录：${d.message || '找不到对应轮次'}</span>`;
       }

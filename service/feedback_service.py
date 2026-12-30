@@ -13,6 +13,45 @@ def reasons() -> dict:
     return FEEDBACK_REASONS
 
 
+def attach_feedback(session_id: str, messages: list) -> list:
+    """返回带 trace 反馈的历史消息副本，修复刷新后评价状态丢失。"""
+    if not messages:
+        return []
+    try:
+        saved = trace_store.effective_feedbacks_by_anchor(session_id)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[Feedback] load feedback failed: session=%s err=%s", session_id, e)
+        saved = {}
+    out = []
+    anchor = None
+    query = ""
+    for raw in messages:
+        if not isinstance(raw, dict):
+            out.append(raw)
+            continue
+        msg = dict(raw)
+        role = msg.get("role")
+        if role == "user":
+            trace = msg.get("trace")
+            anchor = trace if isinstance(trace, dict) else None
+            query = str(msg.get("content") or "")
+        elif role == "assistant" and anchor:
+            date = anchor.get("date")
+            turn_index = anchor.get("turn_index")
+            rec = saved.get((date, turn_index))
+            if rec and rec.get("query") == query:
+                msg["feedback"] = {
+                    "rating": rec.get("rating"),
+                    "reason": rec.get("reason") or "",
+                    "note": rec.get("note") or "",
+                    "ts": rec.get("ts") or "",
+                    "date": date,
+                    "turn_index": turn_index,
+                }
+        out.append(msg)
+    return out
+
+
 def submit(request: FeedbackRequest) -> FeedbackResult:
     """校验并写入反馈；Controller 只负责把 status 映射成 HTTP 码。"""
     session_id = request.session_id
