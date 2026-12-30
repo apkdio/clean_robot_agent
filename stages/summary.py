@@ -135,7 +135,7 @@ class SummaryStage:
                 lc.budgets["current_turn"] = 1
                 outcome, fail_code = call_model_once(
                     self.provider, sc, lc, call_spec,
-                    stage=self.stage_id, attempt=1,
+                    stage=self.stage_id, attempt=1, query=ctx.raw_query,
                     stop_check=stop_check,
                 )
                 if (fail_code == "aborted"

@@ -181,10 +181,10 @@ $tool_skill
 $schema"""
 
 DEFAULT_OPS_USER_PROMPT = (
-    "## 历史会话\n$history\n\n"
     "## 当前输入\n原始 query：$raw_query\n"
     "标准问（effective_query）：$effective_query\n"
-    "已选工具：$op_name"
+    "已选工具：$op_name\n\n"
+    "## 历史会话\n$history"
 )
 
 
@@ -293,6 +293,10 @@ class OpsLoopStage:
         supports_direct_reply = bool(service.get("supports_direct_reply"))
         stop_check = getattr(ctx, "stop_check", None)
         budgets = {"max_turns": self.max_turns}
+        logger.info(
+            "[OpsLoop] start op=%s max_turns=%d direct_reply=%s query=%r",
+            op_name, self.max_turns, supports_direct_reply,
+            str(ctx.raw_query or "")[:60])
         system_prompt, user_prompt, history_meta = self.render_stage_prompt(
             ctx, op_name, service)
 
@@ -382,7 +386,7 @@ class OpsLoopStage:
 
             outcome, fail_code = call_model_once(
                 self.provider, sc, lc, call_spec,
-                stage=self.stage_id, attempt=attempt,
+                stage=self.stage_id, attempt=attempt, query=ctx.raw_query,
                 op=op_name, stop_check=stop_check,
             )
             if fail_code == "aborted":
@@ -404,6 +408,9 @@ class OpsLoopStage:
                         "text": answer_text, "citations": [],
                     }
                     lc.stop_reason = "sufficient"
+                    logger.info(
+                        "[OpsLoop] op=%s attempt=%d/%d model answer chars=%d",
+                        op_name, attempt, self.max_turns, len(answer_text))
                     return
 
                 if not self._execute_args_step(
@@ -518,6 +525,12 @@ class OpsLoopStage:
             return False
 
         lc.exec_step += 1
+        args_summary = json.dumps(args, ensure_ascii=False, default=str)
+        if len(args_summary) > 240:
+            args_summary = args_summary[:240] + "..."
+        logger.info(
+            "[OpsLoop] execute tool=%s attempt=%d/%d step=%d args=%s",
+            op_name, attempt, self.max_turns, lc.exec_step, args_summary)
         call_id = "call_%s_%s" % (
             ctx.turn_index if ctx.turn_index is not None else 0, lc.exec_step)
         self._append_context(
@@ -589,6 +602,9 @@ class OpsLoopStage:
             }
             lc.artifacts["direct_reply"] = True
             lc.stop_reason = "sufficient"
+            logger.info(
+                "[OpsLoop] op=%s attempt=%d/%d direct_reply chars=%d",
+                op_name, attempt, self.max_turns, len(reply.text or ""))
             return False
 
         lc.attempts.append({
@@ -690,7 +706,9 @@ class OpsLoopStage:
         except Exception as exc:  # noqa: BLE001
             ms = int((time.perf_counter() - t0) * 1000)
             exc_name = type(exc).__name__
-            logger.warning("[OpsLoop] executor raised: %s", exc_name)
+            logger.warning(
+                "[OpsLoop] op=%s step=%d executor raised: %s",
+                op_name, lc.exec_step, exc_name)
             trace_store.end_span(
                 span_id, status="error", by="executor_error",
                 out={"error": exc_name}, ms=ms,
@@ -711,6 +729,11 @@ class OpsLoopStage:
             out = {"need_llm": bool(result.need_llm), **compact}
             span_status = "degraded" if compact.get("rerank_degraded") else "ok"
             trace_store.end_span(span_id, status=span_status, out=out, ms=ms)
+            logger.info(
+                "[OpsLoop] op=%s step=%d tool result=reply ms=%d "
+                "need_llm=%s behavior=%s",
+                op_name, lc.exec_step, ms, bool(result.need_llm),
+                result.behavior or "-")
             closed = True
             return result
         if isinstance(result, OpError):
@@ -719,8 +742,14 @@ class OpsLoopStage:
                 span_id, status=span_status, by=result.code,
                 out={"retryable": bool(result.retryable)}, ms=ms,
             )
+            logger.warning(
+                "[OpsLoop] op=%s step=%d tool result=error ms=%d code=%s retryable=%s",
+                op_name, lc.exec_step, ms, result.code, bool(result.retryable))
             closed = True
             return result
+        logger.warning(
+            "[OpsLoop] op=%s step=%d tool result=invalid ms=%d type=%s",
+            op_name, lc.exec_step, ms, type(result).__name__)
         trace_store.end_span(
             span_id, status="error", by="invalid_result",
             out={"type": type(result).__name__}, ms=ms,

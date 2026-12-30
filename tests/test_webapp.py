@@ -64,10 +64,13 @@ class WebappTests(unittest.TestCase):
         self.assertNotIn("welcome.remove()", html)
         self.assertNotIn('id="typing"', html)
         self.assertIn("m.role !== 'assistant'", html)
+        self.assertIn("if (!content.trim()) return;", html)
+        self.assertIn("renderFeedbackSaved", html)
         self.assertIn("makeRetryBtn", html)
         self.assertIn("sessionLoadSeq", html)
         self.assertIn("TAB_SESSION_KEY", html)
         self.assertIn("LAST_SESSION_KEY", html)
+        self.assertIn("charCount", html)
         static = client.get("/static/vendor/marked.min.js")
         self.assertEqual(static.status_code, 200)
         static.close()
@@ -81,6 +84,7 @@ class WebappTests(unittest.TestCase):
         self.assertIn("mode", body)
         self.assertIn("mode_label", body)
         self.assertIn("model", body)
+        self.assertGreater(int(body.get("max_input_chars") or 0), 0)
 
     def test_sessions_list_messages_and_delete(self):
         session_store.append_message(self.sid, "user", "你好")
@@ -107,6 +111,30 @@ class WebappTests(unittest.TestCase):
         self.assertEqual((r.get_json() or {}).get("deleted"), True)
         self.assertEqual(session_store.get_recent(self.sid), [])
 
+    def test_session_messages_returns_feedback_sidecar(self):
+        from trace import sidecar
+        trace_file = "20261230/%s" % self.sid
+        session_store.append_message(self.sid, "user", "你好", trace_file=trace_file,
+                                     trace_index=[1])
+        session_store.append_message(self.sid, "assistant", "你好呀", trace_file=trace_file,
+                                     trace_index=[1])
+        sidecar.feedback_turn({
+            "session_id": self.sid, "trace_file": trace_file, "trace_index": 1,
+            "query": "你好",
+        }, rating="useful")
+        client = self._client()
+        r = client.get("/api/sessions/%s/messages" % self.sid)
+        self.assertEqual(r.status_code, 200)
+        body = r.get_json() or {}
+        rows = body.get("messages") or []
+        self.assertEqual(len(rows), 2)
+        self.assertNotIn("feedback", rows[1])
+        feedbacks = body.get("feedbacks") or []
+        self.assertEqual(len(feedbacks), 1)
+        self.assertEqual(feedbacks[0].get("rating"), "useful")
+        self.assertEqual(feedbacks[0].get("trace_file"), trace_file)
+        self.assertEqual(feedbacks[0].get("trace_index"), 1)
+
     def test_stream_validation_and_busy_lock(self):
         client = self._client()
         self.assertEqual(client.post("/api/chat/stream", json={}).status_code, 400)
@@ -120,6 +148,25 @@ class WebappTests(unittest.TestCase):
             self.assertEqual((r.get_json() or {}).get("status"), "busy")
         finally:
             cs.release_turn_lock(self.sid)
+
+    def test_input_too_long_rejects_without_session_or_trace(self):
+        from trace import read as trace_read
+        client = self._client()
+        limit = int((client.get("/api/config").get_json() or {})["max_input_chars"])
+        long_query = "字" * (limit + 1)
+        with mock.patch("webapp.app.logger.warning") as warn:
+            r = client.post("/api/chat/stream",
+                            json={"query": long_query, "session_id": self.sid})
+        self.assertEqual(r.status_code, 400)
+        body = r.get_json() or {}
+        self.assertEqual(body.get("status"), "error")
+        self.assertIn("输入长度过长", body.get("message") or "")
+        self.assertTrue(warn.called)
+        self.assertEqual(session_store.get_recent(self.sid), [])
+        self.assertIsNone(session_store.get_session_title(self.sid))
+        self.assertEqual(trace_read.read_turns(self.sid), [])
+        self.assertTrue(cs.acquire_turn_lock(self.sid))
+        cs.release_turn_lock(self.sid)
 
     def test_stream_normal_sse_and_session(self):
         client = self._client()

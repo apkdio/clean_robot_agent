@@ -131,6 +131,21 @@ class StageContextBuildTests(unittest.TestCase):
         self.assertEqual(len(msgs_out), 1)
         self.assertTrue(summary["truncated"])
 
+        user_prompt = (
+            "## 当前输入\n原始 query：当前问题\n\n"
+            "## 历史会话\n" + "旧历史 " * 500
+        )
+        sys_out2, msgs_out2, summary2 = fit_context_budget(
+            "sys",
+            [{"role": "user", "content": user_prompt}],
+            budget=ContextBudget(max_history_msgs=8, max_history_tokens=2000,
+                                 max_context_tokens=100),
+        )
+        self.assertTrue(sys_out2)
+        self.assertTrue(summary2["truncated"])
+        self.assertTrue(msgs_out2[0]["content"].startswith("## 当前输入"))
+        self.assertIn("原始 query：当前问题", msgs_out2[0]["content"])
+
     def test_history_source_and_concurrency_isolation(self):
         class Source:
             def get_recent(self, session_id):

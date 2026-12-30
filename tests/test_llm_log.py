@@ -32,7 +32,8 @@ class LLMRawLogTests(unittest.TestCase):
         spec = CallSpec(stage="ops_loop", system="sys")
         outcome = provider.run(
             spec, [{"role": "user", "content": "ping"}],
-            log_meta={"session_id": "log-sid", "turn_index": 3, "loop_id": "l1"})
+            log_meta={"session_id": "log-sid", "turn_index": 3,
+                      "query": "云顶 X2 价格", "loop_id": "l1"})
         self.assertTrue(outcome.ok)
         self.assertTrue(os.path.isfile(self._path))
         with open(self._path, encoding="utf-8") as f:
@@ -41,7 +42,10 @@ class LLMRawLogTests(unittest.TestCase):
         row = rows[0]
         self.assertEqual(row["session_id"], "log-sid")
         self.assertEqual(row["turn_index"], 3)
+        self.assertEqual(row["query"], "云顶 X2 价格")
         self.assertEqual(row["stage"], "ops_loop")
+        self.assertLess(list(row.keys()).index("query"),
+                        list(row.keys()).index("request"))
         last = row["request"]["messages"][-1]
         self.assertEqual(last,
                          {"role": "user", "loop_stage": "ops_loop",

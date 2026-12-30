@@ -18,12 +18,13 @@ trace:
 
 llm_raw_log:
   enabled: true
-  path: data/logs/llm_raw.jsonl
+  path: data/llm_raw/llm_raw.jsonl
 
 context:
   max_history_msgs: 8
   max_history_tokens: 2000
-  max_context_tokens: 4000
+  max_context_tokens: 12000
+  max_input_chars: 200
   summary_every_turns: 3
   summary_max_chars: 1000
 

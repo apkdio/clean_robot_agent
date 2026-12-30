@@ -1,14 +1,31 @@
 """knowledge_search 的 ToolTemplate 声明与动态提示词契约。"""
 from __future__ import annotations
 
+import json
 from typing import Any
 
-from common.word_dict import DOMAIN_FILES
+from common.word_dict import DOMAIN_FILES, domain_filter
 from ops.base import OpError, OpReply
 from service.base import ToolField, ToolTemplate
 
 from .executor import _execute_knowledge_search
 from .schema import KNOWLEDGE_SEARCH_ARGS_SCHEMA
+
+
+def _domain_file_map_text() -> str:
+    """由 domain_filter 生成 domain -> 知识文件名 KV 映射，供 skill 提示词使用。"""
+    mapping = {}
+    for domain in DOMAIN_FILES:
+        value = domain_filter(domain)
+        if isinstance(value, str):
+            mapping[domain] = value
+        elif isinstance(value, dict) and "$in" in value:
+            mapping[domain] = list(value["$in"])
+        elif isinstance(value, (list, tuple)):
+            mapping[domain] = list(value)
+        else:
+            mapping[domain] = value
+    return json.dumps(mapping, ensure_ascii=False, separators=(",", ":"))
 
 
 class KnowledgeSearchTool(ToolTemplate):
@@ -25,7 +42,14 @@ class KnowledgeSearchTool(ToolTemplate):
         "维护耗材和操作指南等资料。`domain` 用于限定检索知识域；不确定时传 null，"
         "会走全库检索并可能触发撤域二次召回。工具返回 observation 中的 `full_kb` "
         "表示本次检索是否最终覆盖全库；请结合用户原始问题（改写后的 effective query "
-        "或结合最近上下文的问题）判断证据是否足够。"
+        "或结合最近上下文的问题）判断证据是否足够。\n\n"
+        "知识域与知识文件映射（由 domain_filter 生成）：\n"
+        + _domain_file_map_text()
+        + "\n跨文件引用处理：如果 observation 的 usable[].text 中出现「参见/详见《某文档》」"
+        "等跨文件说明，且引用文件与当前 usable[].file 不同，可在下一轮结合映射表改用对应 "
+        "domain 再检索相关条目。注意：输出 args.domain 时仍然只能填枚举值 "
+        "brand / consulting / model / repair / aftersales / maintain / operation 或 null，"
+        "不要输出知识文件名或文档标题；最后一轮必须直接输出 answer，不再调用工具。"
     )
     args_schema = KNOWLEDGE_SEARCH_ARGS_SCHEMA
     args_fields = (

@@ -238,6 +238,8 @@ class PromptTemplateTests(unittest.TestCase):
         self.assertEqual(placeholders(dl_sys), set())
         self.assertEqual(placeholders(dl_user), set())
         self.assertIn("原始 query：云顶 X2 价格", dl_user)
+        self.assertLess(dl_user.index("原始 query：云顶 X2 价格"),
+                        dl_user.index("## 历史会话"))
         self.assertIn("MainDecision", dl_sys)
         self.assertEqual(dl_meta["history_msgs"], 0)
 

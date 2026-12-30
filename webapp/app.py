@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 from pathlib import Path
@@ -16,9 +17,10 @@ sys.path.insert(0, _PROJECT_ROOT)
 from flask import Flask, Response, jsonify, render_template, request, stream_with_context
 
 from common import config as _project_config
-from common.config import ensure_env_loaded, get_config, get_loop_config
+from common.config import ensure_env_loaded, get_config, get_context_config, get_loop_config
 from common.logging import get_logger
 from context import store as session_store
+from trace import sidecar as trace_sidecar
 from app_service import chat_service as _chat_service_module
 from app_service import feedback_service
 from app_service.chat_service import (
@@ -49,6 +51,30 @@ _CHAT_SERVICE_PATH = _assert_project_module(
     _chat_service_module, "app_service.chat_service")
 
 _INTERNAL_ERROR_MSG = "内部错误，请查看服务端日志"
+DEFAULT_MAX_INPUT_CHARS = 200
+
+
+def _max_input_chars() -> int:
+    raw = (get_context_config() or {}).get("max_input_chars",
+                                            DEFAULT_MAX_INPUT_CHARS)
+    try:
+        return max(1, int(raw))
+    except (TypeError, ValueError):
+        return DEFAULT_MAX_INPUT_CHARS
+
+
+def _configure_werkzeug_logger() -> None:
+    """Werkzeug access log 默认写 stderr；转到 stdout，避免 IDE 把整屏 INFO 标红。"""
+    wlog = logging.getLogger("werkzeug")
+    if not wlog.handlers:
+        handler = logging.StreamHandler(sys.stdout)
+        handler.setFormatter(logging.Formatter("%(message)s"))
+        wlog.addHandler(handler)
+        return
+    for handler in list(wlog.handlers):
+        if isinstance(handler, logging.StreamHandler):
+            handler.setStream(sys.stdout)
+
 
 def _default_provider():
     if os.environ.get("AGENTLOOP_PROVIDER", "real").strip().lower() == "mock":
@@ -70,6 +96,7 @@ def _hot_ingest_requested(value: bool | None) -> bool:
 def create_app(*, provider=None, ask_stream_func=None, mode=None,
                hot_ingest: bool | None = None) -> Flask:
     ensure_env_loaded()
+    _configure_werkzeug_logger()
     app = Flask(__name__)
     app.config["PROVIDER"] = provider if provider is not None else _default_provider()
     app.config["ASK_STREAM_FUNC"] = ask_stream_func
@@ -96,7 +123,8 @@ def create_app(*, provider=None, ask_stream_func=None, mode=None,
     @app.route("/", methods=["GET"])
     def index():
         return render_template("index.html",
-                               feedback_reasons=feedback_service.reasons())
+                               feedback_reasons=feedback_service.reasons(),
+                               max_input_chars=_max_input_chars())
 
     @app.route("/api/health", methods=["GET"])
     def health():
@@ -113,6 +141,7 @@ def create_app(*, provider=None, ask_stream_func=None, mode=None,
             "mode_label": "Mock 模式" if mode == "mock" else "AgentLoop 模式",
             "model": loop_cfg.get("model", ""),
             "collection_name": chroma_cfg.get("collection_name", ""),
+            "max_input_chars": _max_input_chars(),
         })
 
     @app.route("/api/feedback", methods=["POST"])
@@ -152,6 +181,18 @@ def create_app(*, provider=None, ask_stream_func=None, mode=None,
         query = str(data.get("query") or "").strip()
         if not query:
             return jsonify({"status": "error", "message": "Empty query."}), 400
+        max_input_chars = _max_input_chars()
+        query_len = len(query)
+        if query_len > max_input_chars:
+            session_id = session_store.normalize_session_id(
+                data.get("session_id", ""))
+            logger.warning(
+                "[Stream] input too long: chars=%d max=%d session=%s query=%r",
+                query_len, max_input_chars, session_id, query[:60])
+            return jsonify({
+                "status": "error",
+                "message": "输入长度过长，最多 %d 字" % max_input_chars,
+            }), 400
         session_id = session_store.normalize_session_id(data.get("session_id", ""))
         retry = bool(data.get("retry"))
         try:
@@ -243,7 +284,13 @@ def create_app(*, provider=None, ask_stream_func=None, mode=None,
             return jsonify({"status": "error", "message": "Invalid session id."}), 400
         try:
             msgs = session_store.get_recent(sid, n=1000)
-            return jsonify({"status": "ok", "messages": msgs})
+            trace_file = next(
+                (str(m.get("trace_file")) for m in msgs
+                 if isinstance(m, dict) and m.get("trace_file")), "")
+            feedbacks = trace_sidecar.feedbacks_of(
+                sid, trace_file=trace_file) if trace_file else []
+            return jsonify({"status": "ok", "messages": msgs,
+                            "feedbacks": feedbacks})
         except Exception as exc:  # noqa: BLE001
             logger.error("[SessionMessages] %s", exc)
             return jsonify({"status": "error", "message": _INTERNAL_ERROR_MSG}), 500

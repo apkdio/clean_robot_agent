@@ -327,9 +327,10 @@ class LoopProvider:
             "session_id": str(meta.get("session_id") or ""),
             "turn_index": meta.get("turn_index"),
             "trace_index": meta.get("trace_index"),
-            "loop_id": str(meta.get("loop_id") or ""),
+            "query": str(meta.get("query") or ""),
             "stage": stage,
             "model": model,
+            "loop_id": str(meta.get("loop_id") or ""),
             "request": {
                 "messages": _tag_messages_with_stage(messages, stage),
                 "params": params,

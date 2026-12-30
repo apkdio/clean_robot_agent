@@ -1,4 +1,4 @@
-"""独立 LLM 原始请求/响应日志（JSONL，默认 data/logs/llm_raw.jsonl）。
+"""独立 LLM 原始请求/响应日志（JSONL，默认 data/llm_raw/llm_raw.jsonl）。
 
 用于排查 JSON 解析失败、空输出、reasoning token 截断和耗时问题；
 不写 API Key / Authorization header。
@@ -26,7 +26,7 @@ def raw_log_path() -> str:
     override = os.environ.get("AGENTLOOP_LLM_RAW_LOG")
     if override:
         return str(Path(override))
-    path = _cfg().get("path") or "data/logs/llm_raw.jsonl"
+    path = _cfg().get("path") or "data/llm_raw/llm_raw.jsonl"
     return str(resolve_path(path))
 
 

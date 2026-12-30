@@ -226,3 +226,24 @@ def feedback_of(session_id: str, date: str = "", turn_index=None, *,
     except OSError:
         pass
     return found
+
+
+def feedbacks_of(session_id: str, *, trace_file: str = "") -> list[dict]:
+    """读取会话全部反馈记录（按文件顺序，调用方可按 trace_file+trace_index 取最后一条）。"""
+    path = _sidecar_path(session_id, FEEDBACK_KIND, trace_file=trace_file)
+    out: list[dict] = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(rec, dict):
+                    out.append(rec)
+    except OSError:
+        pass
+    return out

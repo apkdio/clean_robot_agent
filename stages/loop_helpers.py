@@ -18,6 +18,7 @@ def call_model_once(
     stage: str,
     attempt: int,
     op: str | None = None,
+    query: str | None = None,
     stop_check: Callable[[], bool] | None = None,
 ) -> tuple[LoopOutcome | None, str | None]:
     """记录本轮 context 摘要并执行一次 provider.run，返回 (outcome, fail_code)。"""
@@ -30,6 +31,7 @@ def call_model_once(
         "session_id": lc.session_id,
         "turn_index": lc.turn_index,
         "trace_index": lc.trace_index,
+        "query": str(query or ""),
         "loop_id": lc.loop_id,
     }
     outcome: LoopOutcome = provider.run(

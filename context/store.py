@@ -187,10 +187,6 @@ def _load_meta(session_id: str) -> dict:
         return {}
 
 
-def get_meta(session_id: str) -> dict:
-    return dict(_load_meta(session_id))
-
-
 def update_meta(session_id: str, **fields) -> dict:
     with _lock:
         path = _meta_path_for(session_id, create=True)

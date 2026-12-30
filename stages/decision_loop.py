@@ -220,9 +220,9 @@ DEFAULT_MAIN_SYSTEM_PROMPT = (
 )
 
 DEFAULT_MAIN_USER_PROMPT = (
-    "## 历史会话\n$history\n\n"
     "## 当前输入\n原始 query：$raw_query\n\n"
-    "$session_title_instruction"
+    "$session_title_instruction\n\n"
+    "## 历史会话\n$history"
 )
 
 
@@ -329,7 +329,8 @@ class DecisionLoopStage:
             call_spec = sc.call_spec()
 
             with sc.open_loop(budgets=budgets) as lc:
-                self._run_loop(sc, lc, call_spec, stop_check=stop_check)
+                self._run_loop(sc, lc, call_spec, stop_check=stop_check,
+                               query=ctx.raw_query)
 
             loop_result = sc.loop_result
             if loop_result is None:
@@ -353,7 +354,8 @@ class DecisionLoopStage:
             return Continue(handoff=Handoff(target="generation"))
 
     def _run_loop(self, sc: Any, lc: LoopContext, call_spec: CallSpec, *,
-                  stop_check: Callable[[], bool] | None) -> None:
+                  stop_check: Callable[[], bool] | None,
+                  query: str = "") -> None:
 
         for attempt in range(1, self.max_attempts + 1):
             lc.budgets["current_turn"] = attempt
@@ -363,7 +365,8 @@ class DecisionLoopStage:
 
             outcome, fail_code = call_model_once(
                 self.provider, sc, lc, call_spec,
-                stage=self.stage_id, attempt=attempt, stop_check=stop_check,
+                stage=self.stage_id, attempt=attempt, query=query,
+                stop_check=stop_check,
             )
             if fail_code == "aborted":
                 self._mark_aborted(lc, attempt, outcome)
@@ -381,9 +384,15 @@ class DecisionLoopStage:
                 lc.artifacts["decision"] = parsed
                 lc.artifacts["validation"] = validation.to_dict()
                 lc.stop_reason = "sufficient"
+                selected_op = ""
+                if validation.state == "execute_ops":
+                    ops_obj = parsed.get("ops") if isinstance(parsed, dict) else None
+                    if isinstance(ops_obj, dict):
+                        selected_op = str(ops_obj.get("name") or "").strip()
+                suffix = " op=%s" % selected_op if selected_op else ""
                 logger.info(
-                    "[DecisionLoop] attempt=%d/%d accepted state=%s",
-                    attempt, self.max_attempts, validation.state)
+                    "[DecisionLoop] attempt=%d/%d accepted state=%s%s",
+                    attempt, self.max_attempts, validation.state, suffix)
                 return
 
             self._record_attempt(

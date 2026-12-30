@@ -423,5 +423,23 @@ class KnowledgeSearchOpsLoopTests(unittest.TestCase):
         )
 
 
+class KnowledgeSearchSkillTests(unittest.TestCase):
+    def test_skill_contains_domain_file_mapping_and_keeps_domain_enum(self):
+        from service import bootstrap_services, get_service_tool
+
+        bootstrap_services()
+        tool = get_service_tool("knowledge_search")
+        prompt = tool.render()
+        self.assertIn('"brand":"不染一尘品牌介绍.txt"', prompt)
+        self.assertIn('"model":"不染一尘具体型号.txt"', prompt)
+        self.assertIn('"repair":"不染一尘常见维修问题.txt"', prompt)
+        self.assertIn('"maintain":"不染一尘常见维修问题.txt"', prompt)
+        self.assertIn('"aftersales":"不染一尘售后服务.txt"', prompt)
+        self.assertIn("不要输出知识文件名或文档标题", prompt)
+        self.assertIn("最后一轮必须直接输出 answer", prompt)
+        enum = tool.args_schema["properties"]["domain"]["enum"]
+        self.assertNotIn("不染一尘具体型号.txt", enum)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -127,6 +127,11 @@
       line-height: 1.5; max-height: 120px; transition: border-color .2s;
     }
     .chat-input-area textarea:focus { border-color: #409eff; }
+    .chat-input-area .char-count {
+      font-size: 11px; color: #909399; min-width: 44px; text-align: right;
+      flex-shrink: 0; user-select: none;
+    }
+    .chat-input-area .char-count.over { color: #f56c6c; font-weight: 600; }
     .chat-input-area button {
       width: 42px; height: 42px; border-radius: 50%; border: none;
       background: #409eff; color: #fff; font-size: 18px; cursor: pointer;
@@ -217,6 +222,7 @@
 
     <div class="chat-input-area">
       <textarea id="chatInput" rows="1" placeholder="输入你的问题…" onkeydown="handleKey(event)"></textarea>
+      <span id="charCount" class="char-count" title="输入字数">0/{{ max_input_chars }}</span>
       <button id="sendBtn" onclick="handleSendBtn()" title="发送">➤</button>
     </div>
   </div>
@@ -437,6 +443,11 @@
       const data = await r.json();
       if (seq !== sessionLoadSeq || sid !== sessionId) return;   // 过期响应：期间已切到别的会话或新建对话
       const messages = data.messages || [];
+      const feedbackByAnchor = {};
+      (data.feedbacks || []).forEach(f => {
+        const key = feedbackAnchorKey(f.trace_file, f.trace_index);
+        if (key) feedbackByAnchor[key] = f;   // 同一轮多次反馈按文件顺序取最后一条
+      });
       if (welcome) welcome.style.display = messages.length ? 'none' : 'block';
       if (!messages.length) return;
       let lastUser = '', lastAnchor = null;
@@ -452,9 +463,19 @@
           return;
         }
         if (m.role !== 'assistant') return;
-        const div = appendMessage('bot', m.content || '');
-        // 历史消息同样可标；栏上带创建时的会话与锚点，切走后再点也不会打到别的会话/别的轮次上
-        if (div && lastUser) div.after(makeFeedbackBar(lastUser, sid, lastAnchor));
+        // 工具调用会落一条 content="" + tool_calls 的 assistant 占位消息；历史只展示最终回答
+        const content = String(m.content || '');
+        if (!content.trim()) return;
+        const div = appendMessage('bot', content);
+        // 历史消息同样可标；反馈正文直接来自该轮最终 assistant 消息的 context 字段
+        if (div && lastUser) {
+          const bar = makeFeedbackBar(lastUser, sid, lastAnchor);
+          div.after(bar);
+          const fb = lastAnchor
+            ? feedbackByAnchor[feedbackAnchorKey(lastAnchor.trace_file, lastAnchor.trace_index)]
+            : null;
+          if (fb) renderFeedbackSaved(bar, sid, lastUser, lastAnchor, fb);
+        }
         lastBotDiv = div;
         lastTurnUser = lastUser;
         hasDanglingUser = false;
@@ -468,10 +489,22 @@
   // ── Chat ──
   const chatMessages = document.getElementById('chatMessages');
   const chatInput = document.getElementById('chatInput');
+  const charCount = document.getElementById('charCount');
   const sendBtn = document.getElementById('sendBtn');
   const welcome = chatMessages.querySelector('.welcome');
+  let maxInputChars = {{ max_input_chars }};
   let isStreaming = false;   // 是否正在流式回答（阻止按钮 + enter 重复发送）
   let streamingSid = null;   // 当前流的会话：切会话后「停止」仍要打到发起它的那个会话
+
+  function charLength(text) {
+    return Array.from(text || '').length;
+  }
+
+  function updateCharCount() {
+    const n = charLength(chatInput.value.trim());
+    charCount.textContent = `${n}/${maxInputChars}`;
+    charCount.classList.toggle('over', n > maxInputChars);
+  }
 
   function handleKey(e) {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
@@ -479,6 +512,7 @@
   chatInput.addEventListener('input', () => {
     chatInput.style.height = 'auto';
     chatInput.style.height = Math.min(chatInput.scrollHeight, 120) + 'px';
+    updateCharCount();
   });
 
   async function streamAnswer(query, botDiv, bubble, retry, isRetry, userBubble, boundSid) {
@@ -626,12 +660,18 @@
     if (isStreaming) return;   // 正在回答，忽略新消息（按钮 + enter 双保险）
     const query = chatInput.value.trim();
     if (!query) return;
+    if (charLength(query) > maxInputChars) {
+      updateCharCount();
+      chatInput.focus();
+      return;
+    }
     if (welcome) welcome.style.display = 'none';
     // 移除之前所有"重新回答"按钮，只保留最新一条
     document.querySelectorAll('.retry-btn').forEach(el => el.remove());
     appendMessage('user', query);
     chatInput.value = '';
     chatInput.style.height = 'auto';
+    updateCharCount();
     const sidAtSend = sessionId;
     saveSessionId(sidAtSend);
     isStreaming = true;
@@ -675,6 +715,31 @@
 
   // ── 回复评价：有用/无用（+理由），带 trace_file/trace_index 时精确回标该轮 ──
   const FEEDBACK_REASONS = {{ feedback_reasons | tojson }};
+
+  function feedbackAnchorKey(traceFile, traceIndex) {
+    return traceFile && traceIndex != null ? `${traceFile}#${traceIndex}` : '';
+  }
+
+  function renderFeedbackSaved(bar, sid, query, anchor, fb, updated) {
+    const ratingLabel = fb && fb.rating === 'useful' ? '👍 有用' : '👎 无用';
+    let detail = '';
+    if (fb && fb.rating === 'useless') {
+      const reason = (FEEDBACK_REASONS.find(r => r.key === fb.reason) || {}).label
+        || fb.reason || '';
+      if (reason) detail += ` · ${reason}`;
+      if (fb.note) detail += `：${fb.note}`;
+    }
+    const tf = (fb && fb.trace_file) || (anchor && anchor.trace_file) || '';
+    const ti = fb && fb.trace_index != null
+      ? fb.trace_index : (anchor && anchor.trace_index != null ? anchor.trace_index : '');
+    const nextAnchor = tf && ti !== '' ? {trace_file: tf, trace_index: ti} : anchor;
+    const action = updated ? '已更新标注' : '已记录';
+    bar.innerHTML = `<span class="fb-done">${action}：${h(ratingLabel)}${h(detail)} ✓`
+                  + `（${h(String(tf))} / ${h(String(ti))}）</span>`
+                  + '<span class="fb-submit fb-again">改</span>';
+    bar.querySelector('.fb-again').addEventListener('click',
+      () => reopenFeedbackBar(bar, sid, query, nextAnchor));
+  }
 
   // 「改」走同一条路径重建内容：监听器闭包里的 bar 必须始终是**页面上**那个节点
   //（早期版本把新建栏的子节点搬过来，闭包仍指向脱离文档的那个 → 提交成功但页面没反应、且防双击位被置上）
@@ -736,10 +801,15 @@
       });
       const d = await r.json();
       if (d.status === 'ok') {
-        bar.innerHTML = `<span class="fb-done">${d.updated ? '已更新标注' : '已记录'}，谢谢反馈 ✓`
-                      + `（${h(String(d.trace_file || ''))} / ${h(String(d.trace_index ?? ''))}）</span>`
-                      + '<span class="fb-submit fb-again">改</span>';
-        bar.querySelector('.fb-again').addEventListener('click', () => reopenFeedbackBar(bar, sid, query, anchor));
+        const nextAnchor = {
+          trace_file: d.trace_file || (anchor && anchor.trace_file) || '',
+          trace_index: d.trace_index != null ? d.trace_index
+            : (anchor && anchor.trace_index != null ? anchor.trace_index : null),
+        };
+        renderFeedbackSaved(bar, sid, query, nextAnchor, {
+          rating, reason, note, trace_file: nextAnchor.trace_file,
+          trace_index: nextAnchor.trace_index,
+        }, !!d.updated);
       } else {
         bar.innerHTML = `<span class="fb-fail">未记录：${h(d.message || '找不到对应轮次')}</span>`;
       }
@@ -794,6 +864,11 @@
         const badge = document.getElementById('modeBadge');
         badge.textContent = `${d.mode_label}`;
         badge.title = `模型: ${d.model}`;
+        const configuredMax = Number(d.max_input_chars);
+        if (Number.isFinite(configuredMax) && configuredMax > 0) {
+          maxInputChars = configuredMax;
+          updateCharCount();
+        }
       }
     } catch(e) { document.getElementById('modeBadge').textContent = 'RAG'; }
   }
