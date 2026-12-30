@@ -1,0 +1,239 @@
+tests/test_loop_provider.py
+  s_d8da3deee92e99::t_732d4b7ee8b45b 198
+  s_d8da3deee92e99::t_50ad7963600fa8 225-262
+tests/test_service_point.py
+  s_d8da3deee92e99::t_8b909377b1683e 11-13
+  s_d8da3deee92e99::t_99a2987647d324 161-163
+tests/test_service.py
+  s_d8da3deee92e99::t_19e090b3a62653 3,10
+  s_d8da3deee92e99::t_9f69944b0f6d35 30-31
+prompts/main_decision_system.md
+  s_d8da3deee92e99::t_bf26cba8b3da53 59-62
+.gitignore
+  s_d8da3deee92e99::t_51226e27de2ea5 13-20
+evals/_version.py
+  s_0a7c7fefc739c7::t_927440d78b6039 27-28,30-31,33
+  s_0a7c7fefc739c7::t_b3b8535b59a05f 506-507
+  s_0a7c7fefc739c7::t_1a8565ec7dd5de 121-125,130-133,155-169
+tests/test_session_store.py
+  s_d8da3deee92e99::t_1695cd91d3af3e 32,41-46
+  s_d8da3deee92e99::t_ca1aceb55ee717 64,68,71,73-74
+context/turn_context.py
+  s_d8da3deee92e99::t_e817919fa4550d 78-79
+  s_d8da3deee92e99::t_d45f2db84abca1 98,106
+  s_d8da3deee92e99::t_e09e72d5c52573 193
+  s_d8da3deee92e99::t_44e0312bad9429 4,10-19
+  s_d8da3deee92e99::t_6604b7b0daa516 149-152
+  s_d8da3deee92e99::t_3b02b638f05b73 187-190,199
+  s_d8da3deee92e99::t_94cb32f1829950 71-75,85,93-97,100-101,103-104,107,113-126
+evals/run_evals.py
+  s_0a7c7fefc739c7::t_0bce28d962c693 1,11-12,14
+  s_0a7c7fefc739c7::t_993d2e68c2f426 68-69,81-82,99-102
+tests/test_find_models.py
+  s_d8da3deee92e99::t_e431f4cd6bbea6 417-421
+  s_d8da3deee92e99::t_a5b5791fe78a98 12
+  s_d8da3deee92e99::t_1fef44b15de739 279,281
+tests/test_evals.py
+  s_0a7c7fefc739c7::t_7961f6989e79f2 9
+  s_d8da3deee92e99::t_a56beeec527f08 326-327
+  s_0a7c7fefc739c7::t_821424e4912d42 349-368
+  s_d8da3deee92e99::t_af5bdd069e0681 247,255,264,271
+webapp/app.py
+  s_d8da3deee92e99::t_bbfdd5e907ea37 129-130
+context/loop_context.py
+  s_d8da3deee92e99::t_58192154555b5f 31
+tests/test_workflow.py
+  s_d8da3deee92e99::t_78c6ffab95412c 121-122,126-127
+  s_d8da3deee92e99::t_45d9d809d3d45f 48-49,51-53
+tests/test_trace_v5.py
+  s_d8da3deee92e99::t_ea7f663f1012ac 150-151
+  s_d8da3deee92e99::t_c33845c1aa1c97 267
+  s_d8da3deee92e99::t_a850f48864b1ee 208-213
+app_service/feedback_service.py
+  s_d8da3deee92e99::t_9d4c67d2bd8582 1,23-24,37-46,53-54,66,93-95,97-102,108,110-113,117-118,120-121,123
+provider/loop_provider.py
+  s_d8da3deee92e99::t_7bc9c843deb60b 329
+trace/read.py
+  s_d8da3deee92e99::t_1c4775636a01ac 1,11,30-50,57,59,61-62,64-68,71-72,75-78,86-99,104-107,111-126,131-137
+tests/test_webapp.py
+  s_d8da3deee92e99::t_2db5ebe1e2165b 217-220,230-231
+tests/test_context.py
+  s_d8da3deee92e99::t_25f7c83900887d 112
+  s_d8da3deee92e99::t_34a946d5ba4b7f 113-121
+tests/test_decision.py
+  s_d8da3deee92e99::t_aaf7b25a451600 161
+  s_d8da3deee92e99::t_94d1aeb956a678 177,213
+  s_d8da3deee92e99::t_6f2b807c0db4f9 194,206
+tests/test_chat_service.py
+  s_d8da3deee92e99::t_a0f6c8001cbe3e 182-183
+  s_d8da3deee92e99::t_057029849dd017 208-244
+  s_d8da3deee92e99::t_dd1f552a47ebfd 1
+tests/test_decision_loop.py
+  s_d8da3deee92e99::t_a11903eb83747d 271-301
+stages/decision_loop.py
+  s_d8da3deee92e99::t_9df4d7cea84bc4 301-302,306-315
+webapp/templates/index.html
+  s_d8da3deee92e99::t_81e6cc8cee0ccd 501
+  s_d8da3deee92e99::t_7a224424fd38dc 447-449
+common/llm_log.py
+  s_d8da3deee92e99::t_803b2296729906 50
+  s_d8da3deee92e99::t_858ffbd6fefc7a 15
+evals/tracks/decision_eval.py
+  s_0a7c7fefc739c7::t_57c4cdfda080d2 194,196-198,200-201
+  s_0a7c7fefc739c7::t_de222b9d4cbc3d 64,66-67,71-72,76-77
+  s_0a7c7fefc739c7::t_a8c4c1f5a90a51 15,21-31
+  s_0a7c7fefc739c7::t_90faa0ab125ff1 152-157
+evals/README.md
+  s_0a7c7fefc739c7::t_4161e176b52293 134
+  s_0a7c7fefc739c7::t_53babf0621114a 122,125-127
+  s_0a7c7fefc739c7::t_4fb2f1186b3fa2 27-34
+  s_0a7c7fefc739c7::t_f3127168692aaf 6
+  s_d8da3deee92e99::t_c8fb5cef6f0188 99,102
+prompts/summary_system.md
+  s_d8da3deee92e99::t_ddd7c0dfe7f517 1-5
+evals/_harness.py
+  s_0a7c7fefc739c7::t_1c389a1de126e8 235-241,244,249-266,270-271,276-277
+provider/types.py
+  s_d8da3deee92e99::t_c8344f773811f3 11,15
+context/builder.py
+  s_d8da3deee92e99::t_095040ddec0c89 10,59-85,99-103,105,110,114-116,120-126,148,213,225-227,230-233,235-244,246,248-258,273-276,282-283
+  s_d8da3deee92e99::t_4f390dadca2f52 217-224,228-229,234,247
+  s_d8da3deee92e99::t_88fbac84b17ff0 9,13
+  s_d8da3deee92e99::t_f63c819bbc13ac 162-180
+  s_d8da3deee92e99::t_4c2648a4c885f9 86-98
+stages/ops_loop.py
+  s_d8da3deee92e99::t_4649792bf12041 222,230-231
+  s_d8da3deee92e99::t_260941433e5ad2 647-648,652-671
+  s_d8da3deee92e99::t_edf30748acb9f1 521-527,530
+  s_d8da3deee92e99::t_e20925bd584f33 649-651
+  s_d8da3deee92e99::t_f04b8c86d78df3 19
+app_service/chat_service.py
+  s_d8da3deee92e99::t_25e1018e835dd3 161
+  s_d8da3deee92e99::t_aa75ebff70f2f7 162,164-176,178,193,195,197-199,208-209,215,227,232
+  s_d8da3deee92e99::t_bf05f3a80e4868 156
+  s_d8da3deee92e99::t_c71135c9f9119b 273
+stages/record_user.py
+  s_d8da3deee92e99::t_e694d962b8c2a7 6
+  s_d8da3deee92e99::t_92d94a6a2a8d6e 22
+provider/transport.py
+  s_d8da3deee92e99::t_36a01891e9b2de 9
+  s_d8da3deee92e99::t_76aa33e5851b3b 173-174,188-191
+evals/tracks/contract.py
+  s_d8da3deee92e99::t_fba7ea5609401d 107
+  s_d8da3deee92e99::t_da43b6919b5b53 369-370
+  s_d8da3deee92e99::t_63281981cd868c 150-151
+  s_0a7c7fefc739c7::t_ae116a91f81b51 567
+  s_0a7c7fefc739c7::t_a3aba1e36d1abf 261-263
+  s_d8da3deee92e99::t_2677128aa637f7 62-65
+  s_0a7c7fefc739c7::t_d9f9dd35fc9caf 70-71,75-77
+  s_0a7c7fefc739c7::t_8cd9d149009209 193-194,200
+  s_d8da3deee92e99::t_4ddc18c1f23480 501-502
+  s_d8da3deee92e99::t_c37e72c3b3846d 115-116
+  s_0a7c7fefc739c7::t_2d8d70630c8a3f 615-616
+  s_0a7c7fefc739c7::t_caeaebc0d7abfd 461-500,503-566,568-569,592
+  s_d8da3deee92e99::t_3fa231b3ec87c2 579-580
+  s_0a7c7fefc739c7::t_b0bf8f387d731b 321
+prompts/summary_user.md
+  s_d8da3deee92e99::t_80ba043d8cd2d8 1-5
+evals/tracks/params_eval.py
+  s_0a7c7fefc739c7::t_caf5c91b85fb19 50,52-53,57-58,70-71
+tests/test_generation.py
+  s_d8da3deee92e99::t_0d93f6f2628eee 124-126
+trace/report.py
+  s_d8da3deee92e99::t_80351e46153f10 12-13
+trace/sidecar.py
+  s_d8da3deee92e99::t_2156e21f96bf6c 9,30-31,45-46,57,59-61,76-90,107-109,112,127-128,149-152,164-165,176-178,185-188,190,193,195-197,204-206,209-214,223-224
+tests/test_import_isolation.py
+  s_d8da3deee92e99::t_81f488d9e66702 57
+  s_d8da3deee92e99::t_f48e670170e6d6 9
+prompts/main_decision_user.md
+  s_d8da3deee92e99::t_7ced3127edd0a0 6-7
+stages/summary.py
+  s_d8da3deee92e99::t_7bc4412196c7c9 168
+  s_d8da3deee92e99::t_8dfcf9b43f20e1 34-35
+  s_d8da3deee92e99::t_13322ccd95079b 1-14,16,25-27,29-33,36-66,68-69,73-82,84-88,90-99,106-107,109-123,127,169,174-176,183-185,187-194,196-201,204,213-214,216,218-220
+  s_d8da3deee92e99::t_c10122b302df2a 129-130
+  s_d8da3deee92e99::t_01fb76bdb54fd8 15,17-24,28,67,70-72,83,89,103,108,124-126,128,131-167,170-173,177-182,186,195,202-203,205-212,215,217
+  s_d8da3deee92e99::t_9e884fc026f322 100-102,104-105
+common/time_utils.py
+  s_d8da3deee92e99::t_4473bb54ec4da6 1-46
+tests/test_ops.py
+  s_d8da3deee92e99::t_b2b17d3428af33 33
+tests/test_summary_trace_tool.py
+  s_d8da3deee92e99::t_a036636464ae56 1-138,142-145,149-155,159-212,214-216,218-327
+  s_d8da3deee92e99::t_3ecfbd08e4d641 139-141,146-148,156-158
+  s_d8da3deee92e99::t_9d3654a1a6e395 213,217
+README.md
+  s_d8da3deee92e99::t_6b034896f7595c 122
+  s_d8da3deee92e99::t_cb31e5e4f4f31e 171
+  s_d8da3deee92e99::t_296bf0bdd3b5ef 177
+  s_d8da3deee92e99::t_49436d6d0f4183 106
+  s_d8da3deee92e99::t_2fe4764dbbf68a 105
+  s_d8da3deee92e99::t_962d21f7ec81fc 148-152
+  s_d8da3deee92e99::t_f9b6914034ed1d 107
+context/store.py
+  s_d8da3deee92e99::t_2408c2f0ea6856 1-9,20,22,80,137-139,245-273,277-345,347-361,366,369-397,407,445-450,454-482,485-494,498-502,507-508,510-530
+  s_d8da3deee92e99::t_b416ccfed94fb6 274-276
+  s_d8da3deee92e99::t_fa2ebe08a6231c 346
+trace/store.py
+  s_d8da3deee92e99::t_b44a48923c5094 11
+  s_d8da3deee92e99::t_0fcdc308531a13 526-531
+  s_d8da3deee92e99::t_1df192a7f36d19 592
+  s_d8da3deee92e99::t_3a8586aab00ed9 514,516-525,532,543-545
+  s_d8da3deee92e99::t_366421b6b18096 35,39,61-63
+  s_d8da3deee92e99::t_dcb55978e6cefd 484-485
+  s_d8da3deee92e99::t_acd8926392c381 42-60,65-68
+  s_d8da3deee92e99::t_04c15238cbaf64 97-98,100-103,105-107,109-110,118-119,124-126,144
+trace/schema.py
+  s_d8da3deee92e99::t_66d94ba2b706c7 17
+context/stage_context.py
+  s_d8da3deee92e99::t_1ccae496c5d925 21
+  s_d8da3deee92e99::t_fa244ebed54e8e 31-33
+  s_d8da3deee92e99::t_827a636ebb658d 77
+workflow.py
+  s_d8da3deee92e99::t_63ef160e7b9596 18
+  s_d8da3deee92e99::t_018e3113488197 248
+  s_d8da3deee92e99::t_ee0dc1c825a94a 20,30-31,38,45,54-104,134-141,156,158-162,167-171,173-177,186-192,194,196-201,203-204,218,246-247,253-254,258,285-286,291
+  s_d8da3deee92e99::t_55202d17257443 221
+  s_d8da3deee92e99::t_f1fc6476de9bab 32
+  s_d8da3deee92e99::t_d5122d9a4ecf6f 9
+  s_d8da3deee92e99::t_5de2cca96b6114 157,163-166,178-182
+  s_d8da3deee92e99::t_50cb468898c8a1 184-185,193,202
+  s_d8da3deee92e99::t_8f9a2fd4d10b94 105-115
+stages/loop_helpers.py
+  s_d8da3deee92e99::t_54590eb19af756 32
+stages/inject_guard.py
+  s_d8da3deee92e99::t_c0eb60d8b414b7 33
+  s_d8da3deee92e99::t_ae43bed40746b6 8
+trace/paths.py
+  s_d8da3deee92e99::t_77ce2a7f13d26f 1,6,12,23,28-32,34,40-55,57-60,95-122
+  s_d8da3deee92e99::t_8433bc8c6d74e4 9
+tests/test_knowledge_search.py
+  s_d8da3deee92e99::t_bc8782d273b1e7 12
+config/agent_template.yaml
+  s_d8da3deee92e99::t_c9c04d26acd631 27-28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "b3cfbec6511fad25bb265f3dbea0a922aa494741",
+  "prompts": {},
+  "sessions": {
+    "s_0a7c7fefc739c7": {
+      "agent_id": {
+        "tool": "chengxiaobang",
+        "id": "s_60ly909k9gz2",
+        "model": "DeepSeek-V4.1-Flash"
+      },
+      "human_author": "apkdio <apkdio@163.com>"
+    },
+    "s_d8da3deee92e99": {
+      "agent_id": {
+        "tool": "chengxiaobang",
+        "id": "s_aitmef2wkuv6",
+        "model": "DeepSeek-V4.1-Flash"
+      },
+      "human_author": "apkdio <apkdio@163.com>"
+    }
+  }
+}
