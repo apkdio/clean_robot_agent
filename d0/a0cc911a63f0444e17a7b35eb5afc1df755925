@@ -1,0 +1,107 @@
+stages/ops_loop.py
+  s_d8da3deee92e99::t_bf23fbec3297aa 186-187
+  s_d8da3deee92e99::t_7ff613e70e9dce 709-711
+  s_d8da3deee92e99::t_f08d8e85a35c1e 732-736,745-747,750-752
+  s_d8da3deee92e99::t_37135da88cd2ea 605-607
+  s_d8da3deee92e99::t_cea3bbe2bb69e2 389
+webapp/templates/index.html
+  s_d8da3deee92e99::t_af848b88d7aa1b 446-450
+  s_d8da3deee92e99::t_dbe4f0560b3989 492,499-508,515
+  s_d8da3deee92e99::t_23bb51c3dc6a24 674
+  s_d8da3deee92e99::t_04b517f7fe2181 663-667
+  s_d8da3deee92e99::t_a999d8f7c0490c 225
+  s_d8da3deee92e99::t_cb21418098721e 495
+  s_d8da3deee92e99::t_f0613af02c224a 130-134
+  s_d8da3deee92e99::t_b45a00b5086b95 466-469
+  s_d8da3deee92e99::t_336e59708a5473 723-743
+  s_d8da3deee92e99::t_0e3903b9cb248c 470,475-477
+  s_d8da3deee92e99::t_860da70c8a398e 471-473,478
+  s_d8da3deee92e99::t_95947de805032f 804-812
+  s_d8da3deee92e99::t_14777eb8e5c7c8 867-871
+prompts/main_decision_user.md
+  s_d8da3deee92e99::t_22ade9db7c9927 5-7
+common/llm_log.py
+  s_d8da3deee92e99::t_94cb1d55c52ff5 1
+  s_d8da3deee92e99::t_88799d46a8d706 29
+tests/test_context.py
+  s_d8da3deee92e99::t_2bef22c77a675b 134-148
+tests/test_llm_log.py
+  s_d8da3deee92e99::t_27e96c2bdd259f 35-36
+  s_d8da3deee92e99::t_43a89f370dc521 45,47-48
+README.md
+  s_d8da3deee92e99::t_cb9311095c794b 122
+  s_d8da3deee92e99::t_35dc612739fd74 123
+service/knowledge_search/tool.py
+  s_d8da3deee92e99::t_06c91da87276f7 45-52
+  s_d8da3deee92e99::t_bb3d9e2bcfdb01 4,7,15-28
+tests/test_knowledge_search.py
+  s_d8da3deee92e99::t_9055978ca5eaaa 426-443
+provider/loop_provider.py
+  s_d8da3deee92e99::t_26870bd059f39f 330,333
+config/agent_template.yaml
+  s_d8da3deee92e99::t_2dd35ec3b91a85 21,26-27
+stages/decision_loop.py
+  s_d8da3deee92e99::t_6adcbeb4a45494 332-333
+  s_d8da3deee92e99::t_8884014bc00e9b 369
+  s_d8da3deee92e99::t_e9983913d8c575 387-392,394-395
+  s_d8da3deee92e99::t_99ddc5ae55bba0 224-225
+trace/sidecar.py
+  s_d8da3deee92e99::t_79dccef415b8a5 229-249
+tests/test_webapp.py
+  s_d8da3deee92e99::t_12677ede7ab029 116-120,125-128,137
+  s_d8da3deee92e99::t_a931d13a729731 166
+  s_d8da3deee92e99::t_429c489091c33e 68
+  s_d8da3deee92e99::t_5eaf8696eb1b13 129-130
+  s_d8da3deee92e99::t_f578b92e23fee8 114-115,121-124,131-136
+  s_d8da3deee92e99::t_8f97df2541749c 87
+  s_d8da3deee92e99::t_57ce4c8ff573a8 152-165,167-169
+  s_d8da3deee92e99::t_f0eadf88e1983a 67
+  s_d8da3deee92e99::t_08eab94cffab8c 73
+.gitignore
+  s_d8da3deee92e99::t_e07f49b593a423 20-23
+stages/summary.py
+  s_d8da3deee92e99::t_eb397741525fd4 138
+prompts/ops_loop_user.md
+  s_d8da3deee92e99::t_ca7cdda476d6c7 5-7
+tests/test_tool_template.py
+  s_d8da3deee92e99::t_e996ce2fa86303 241-242
+common/logging.py
+  s_d8da3deee92e99::t_f18066b9224918 1,5-6,8-16,20-26,29-43,49,58-60
+  s_d8da3deee92e99::t_98f24c19f9be5f 7,17-19,27-28,50-57
+data/knowledge/不染一尘选购指南.txt
+  s_d8da3deee92e99::t_b59290f7b4c1fd 4
+webapp/app.py
+  s_d8da3deee92e99::t_0cb014178f0eac 99
+  s_d8da3deee92e99::t_7a24a483e13995 126-127
+  s_d8da3deee92e99::t_1d6a8021e32c6f 20
+  s_d8da3deee92e99::t_8c89b866eae0d3 54-64
+  s_d8da3deee92e99::t_1008a1b113de28 144
+  s_d8da3deee92e99::t_068d7618b1741d 23
+  s_d8da3deee92e99::t_b66b04611539ce 5
+  s_d8da3deee92e99::t_44c6fa04d85d2f 287-293
+  s_d8da3deee92e99::t_df34f98b569b81 184-195
+  s_d8da3deee92e99::t_e179f8fb784aab 66-77
+stages/loop_helpers.py
+  s_d8da3deee92e99::t_8bcd25207eb10b 21,34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "d0a0cc911a63f0444e17a7b35eb5afc1df755925",
+  "prompts": {},
+  "humans": {
+    "h_26b9a38f4942dd": {
+      "author": "apkdio <apkdio@163.com>"
+    }
+  },
+  "sessions": {
+    "s_d8da3deee92e99": {
+      "agent_id": {
+        "tool": "chengxiaobang",
+        "id": "s_aitmef2wkuv6",
+        "model": "DeepSeek-V4.1-Flash"
+      },
+      "human_author": null
+    }
+  }
+}
