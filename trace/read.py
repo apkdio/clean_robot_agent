@@ -1,16 +1,14 @@
-"""Trace v5 读取侧：只读取 v5 主 trace，旧版本文件保留但不误读。"""
+"""Trace v5 读取侧：按单会话 trace 文件 / trace_file 标识读取。"""
 from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timedelta
 
 from trace import paths, sidecar
 from trace.schema import TRACE_VERSION
 
 
-def _read_rows(session_id: str, day: str = "") -> list[dict]:
-    path = paths.path(session_id, day=day)
+def _read_path_rows(path: str) -> list[dict]:
     rows = []
     try:
         with open(path, encoding="utf-8") as f:
@@ -29,33 +27,55 @@ def _read_rows(session_id: str, day: str = "") -> list[dict]:
     return rows
 
 
-def read_turns(session_id: str, day: str = "") -> list[dict]:
-    return _read_rows(session_id, day=day)
+def _resolve_input_path(session_id: str, date: str = "", trace_file: str = "") -> str:
+    tf = trace_file or (date if "/" in str(date or "") else "")
+    if tf:
+        return paths.path_from_trace_file(tf)
+    return paths.path(session_id, day=date)
+
+
+def _read_rows(session_id: str, day: str = "", *, trace_file: str = "") -> list[dict]:
+    return _read_path_rows(_resolve_input_path(session_id, day, trace_file))
+
+
+def read_turns(session_id: str, day: str = "", *, trace_file: str = "") -> list[dict]:
+    return _read_rows(session_id, day=day, trace_file=trace_file)
+
+
+def _trace_file_for_path(path: str) -> str:
+    try:
+        rel = os.path.relpath(os.path.dirname(path), paths.root_dir())
+    except ValueError:
+        return ""
+    return rel.replace("\\", "/")
 
 
 def latest_turn(session_id: str) -> dict:
     if not session_id:
         return {}
     candidates = []
+    sid = paths._safe_session_id(session_id)
     for directory in paths.session_dirs():
-        if os.path.basename(directory) != paths._safe_session_id(session_id):
+        if os.path.basename(directory) != sid:
             continue
-        day_key = os.path.basename(os.path.dirname(directory))
-        day = ("%s-%s-%s" % (day_key[:4], day_key[4:6], day_key[6:])
-               if len(day_key) == 8 else day_key)
-        rows = _read_rows(session_id, day=day)
+        path = os.path.join(directory, sid + ".jsonl")
+        rows = _read_path_rows(path)
         if rows:
-            candidates.append((directory, rows[-1]))
+            try:
+                mtime = os.path.getmtime(path)
+            except OSError:
+                mtime = 0.0
+            candidates.append((mtime, path, rows[-1]))
     if not candidates:
         return {}
-    directory, rec = sorted(candidates, key=lambda x: x[0])[-1]
-    day_key = os.path.basename(os.path.dirname(directory))
-    day = ("%s-%s-%s" % (day_key[:4], day_key[4:6], day_key[6:])
-           if len(day_key) == 8 else day_key)
+    _mtime, path, rec = max(candidates, key=lambda item: item[0])
+    trace_index = rec.get("trace_index", rec.get("turn_index"))
     return {
         "session_id": session_id,
-        "date": day,
-        "turn_index": rec.get("turn_index"),
+        "date": paths.date_of_path(path),
+        "trace_file": _trace_file_for_path(path),
+        "trace_index": trace_index,
+        "turn_index": trace_index,
         "query": rec.get("query"),
         "tag": rec.get("tag"),
         "branch": rec.get("branch"),
@@ -63,34 +83,55 @@ def latest_turn(session_id: str) -> dict:
     }
 
 
-def find_turn_by_index(session_id: str, date: str, turn_index: int) -> dict:
-    for rec in _read_rows(session_id, day=date):
-        if rec.get("turn_index") == turn_index:
+def find_turn_by_index(session_id: str, date: str = "", turn_index=None, *,
+                       trace_file: str = "", trace_index=None) -> dict:
+    index = trace_index if trace_index is not None else turn_index
+    for rec in _read_rows(session_id, day=date, trace_file=trace_file):
+        idx = rec.get("trace_index", rec.get("turn_index"))
+        if idx == index:
             return rec
     return {}
 
 
-def read_turn(session_id: str, date: str, turn_index: int) -> dict:
-    return find_turn_by_index(session_id, date, turn_index)
+def find_turn_by_trace_file(trace_file: str, trace_index: int) -> dict:
+    for rec in _read_path_rows(paths.path_from_trace_file(trace_file)):
+        idx = rec.get("trace_index", rec.get("turn_index"))
+        if idx == trace_index:
+            return rec
+    return {}
+
+
+def read_turn(session_id: str, date: str = "", turn_index=None, *,
+              trace_file: str = "", trace_index=None) -> dict:
+    return find_turn_by_index(
+        session_id, date, turn_index, trace_file=trace_file, trace_index=trace_index)
 
 
 def find_turn(session_id: str, query: str, days: int = 7) -> dict:
-    for offset in range(days):
-        day = (datetime.now() - timedelta(days=offset)).strftime("%Y-%m-%d")
-        rows = _read_rows(session_id, day=day)
-        for rec in reversed(rows):
-            if rec.get("query") == query and not rec.get("aborted"):
-                return {
-                    "session_id": session_id,
-                    "date": day,
-                    "turn_index": rec.get("turn_index"),
-                    "query": rec.get("query"),
-                    "tag": rec.get("tag"),
-                    "branch": rec.get("branch"),
-                }
+    trace_file = paths.trace_file_id(session_id)
+    path = paths.path(session_id)
+    for rec in reversed(_read_path_rows(path)):
+        if rec.get("query") == query and not rec.get("aborted"):
+            trace_index = rec.get("trace_index", rec.get("turn_index"))
+            return {
+                "session_id": session_id,
+                "date": paths.date_of_path(path),
+                "trace_file": trace_file,
+                "trace_index": trace_index,
+                "turn_index": trace_index,
+                "context_turn_index": rec.get("context_turn_index"),
+                "query": rec.get("query"),
+                "tag": rec.get("tag"),
+                "branch": rec.get("branch"),
+            }
     return {}
 
 
 def read_chunks(session_id: str, date: str = "", turn_index: int | None = None,
-                step: int | None = None) -> list[dict]:
-    return sidecar.read_chunks(session_id, day=date, turn_index=turn_index, step=step)
+                step: int | None = None, *, trace_file: str = "",
+                trace_index: int | None = None) -> list[dict]:
+    tf = trace_file or (date if "/" in str(date or "") else "")
+    day = "" if tf else date
+    return sidecar.read_chunks(
+        session_id, day=day, turn_index=turn_index, step=step,
+        trace_file=tf, trace_index=trace_index)

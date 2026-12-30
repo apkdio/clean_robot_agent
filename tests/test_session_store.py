@@ -29,6 +29,7 @@ class SessionStoreTests(unittest.TestCase):
 
     def test_roles_and_metadata_persist(self):
         session_store.append_message("s1", "user", "云顶 X2 价格")
+        session_store.append_message("s1", "assistant", "")
         session_store.append_message("s1", "tool", "mock result",
                                      tool_call_id="c1", name="search")
         session_store.append_message("s1", "assistant", "参考价 7999")
@@ -37,9 +38,12 @@ class SessionStoreTests(unittest.TestCase):
         self.assertIn("s1_", os.path.basename(files[0]))
         with open(files[0], encoding="utf-8") as f:
             rows = [json.loads(line) for line in f if line.strip()]
-        self.assertEqual([r["role"] for r in rows], ["user", "tool", "assistant"])
-        self.assertEqual(rows[1]["tool_call_id"], "c1")
-        self.assertEqual(rows[1]["name"], "search")
+        self.assertEqual([r["role"] for r in rows],
+                         ["user", "assistant", "tool", "assistant"])
+        self.assertEqual(rows[2]["tool_call_id"], "c1")
+        self.assertEqual(rows[2]["name"], "search")
+        self.assertEqual([r["turn_index"] for r in rows], [1, 1, 1, 1])
+        self.assertEqual([r["msg_index"] for r in rows], [1, 2, 3, 4])
         self.assertEqual([r["content"] for r in session_store.get_recent("s1", n=2)],
                          ["mock result", "参考价 7999"])
 
@@ -57,14 +61,17 @@ class SessionStoreTests(unittest.TestCase):
 
     def test_cleanup_keeps_completed_turn_removes_trailing_partial(self):
         session_store.append_message("s1", "user", "第一问")
+        session_store.append_message("s1", "assistant", "")
         session_store.append_message("s1", "tool", "结果")
         session_store.append_message("s1", "assistant", "第一答")
         session_store.append_message("s1", "user", "第二问")
+        session_store.append_message("s1", "assistant", "")
         session_store.append_message("s1", "tool", "半截结果")
         removed = session_store.cleanup_interrupted_turn("s1")
-        self.assertEqual(removed, 2)
+        self.assertEqual(removed, 3)
         rows = session_store.get_recent("s1")
-        self.assertEqual([r["role"] for r in rows], ["user", "tool", "assistant"])
+        self.assertEqual([r["role"] for r in rows],
+                         ["user", "assistant", "tool", "assistant"])
         self.assertEqual(rows[0]["content"], "第一问")
         self.assertEqual(session_store.cleanup_interrupted_turn("s1"), 0)
 

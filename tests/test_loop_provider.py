@@ -195,7 +195,7 @@ class LoopProviderTests(unittest.TestCase):
         self.assertEqual(empty.max_tokens, 2048)
         self.assertEqual(
             {f.name for f in fields(CallSpec)},
-            {"stage", "system"},
+            {"stage", "system", "reasoning"},
         )
         self.assertEqual(
             {f.name for f in fields(ProviderConfig)},
@@ -221,6 +221,44 @@ class LoopProviderTests(unittest.TestCase):
                 api_key="k", base_url="http://example/v1"
             ).complete([{"role": "user", "content": "hi"}])
         self.assertEqual(ctx_model.exception.code, "missing_model")
+
+    def test_call_spec_reasoning_is_forwarded_and_transport_uses_extra_body(self):
+        from types import SimpleNamespace
+        from provider.transport import OpenRouterTransport
+
+        transport = FakeTransport(['{"ok":true}'])
+        outcome = _provider(transport).run(
+            CallSpec(stage="summary", reasoning={"effort": "none"}), [])
+        self.assertTrue(outcome.ok)
+        self.assertEqual(transport.calls[0].get("reasoning"),
+                         {"effort": "none"})
+
+        transport2 = FakeTransport(['{"ok":true}'])
+        _provider(transport2).run(CallSpec(stage="decision_loop"), [])
+        self.assertNotIn("reasoning", transport2.calls[0])
+
+        seen = {}
+
+        class Completions:
+            def create(self, **kwargs):
+                seen.update(kwargs)
+                message = SimpleNamespace(content="ok")
+                choice = SimpleNamespace(message=message, finish_reason="stop")
+                return SimpleNamespace(choices=[choice], usage=None)
+
+        client = SimpleNamespace(chat=SimpleNamespace(completions=Completions()))
+        real_transport = OpenRouterTransport(
+            api_key="k", base_url="http://example/v1", model="m",
+            client_factory=lambda *a, **kw: client,
+            max_retries=0,
+        )
+        resp = real_transport.complete(
+            [{"role": "user", "content": "hi"}],
+            reasoning={"effort": "none"})
+        self.assertEqual(resp.text, "ok")
+        self.assertEqual(seen.get("extra_body"),
+                         {"reasoning": {"effort": "none"}})
+        self.assertNotIn("reasoning", seen)
 
 
 if __name__ == "__main__":

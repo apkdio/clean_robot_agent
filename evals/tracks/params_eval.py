@@ -47,15 +47,15 @@ def _stub_search(query, domain=None, *, question=None, step=1):
 
 
 def _build_registry():
+    """复用新服务架构的 ToolTemplate.run（含 validate_args → execute），仅检索本体用桩。"""
     from ops import ExecutorRegistry, OpReply
-    from service import bootstrap_services
+    from service import SERVICE_MANIFEST, bootstrap_services
+
     bootstrap_services()
-    from service.find_models.executor import execute_find_models
-    from service.knowledge_search.executor import execute_knowledge_search
-    from service.service_point.executor import execute_service_point
 
     def knowledge_search(ctx, args):
-        return execute_knowledge_search(ctx, args, search_fn=_stub_search)
+        return SERVICE_MANIFEST["knowledge_search"].run(
+            ctx, args, search_fn=_stub_search)
 
     def single_call(fn):
         def wrapped(ctx, args):
@@ -67,8 +67,8 @@ def _build_registry():
 
     return ExecutorRegistry({
         "knowledge_search": single_call(knowledge_search),
-        "find_models": single_call(execute_find_models),
-        "service_point": single_call(execute_service_point),
+        "find_models": single_call(SERVICE_MANIFEST["find_models"].run),
+        "service_point": single_call(SERVICE_MANIFEST["service_point"].run),
     })
 
 

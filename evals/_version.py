@@ -24,10 +24,13 @@ _PROMPT_CONTRACT_FILES = (
     "common/word_dict.py",
     "common/prompts.py",
     "common/json_schema.py",
+    "common/decision_contract.py",
+    "context/builder.py",
     "stages/decision_loop.py",
+    "stages/ops_loop.py",
+    "stages/summary.py",
     "trace/schema.py",
-    "service/tool_template.py",
-    "service/manifest.py",
+    "service/base/tool_template.py",
 )
 _ENV_POLICY_KEYS = (
     "AGENTLOOP_PROVIDER_MAX_RETRIES",
@@ -115,11 +118,19 @@ def collect_prompts() -> dict:
 
     rendered: dict = {}
     try:
-        from common.config import get_decision_config, get_loop_config
+        from common.config import (
+            get_context_config,
+            get_decision_config,
+            get_loop_config,
+        )
         from common.prompts import load_prompt, render_text
         from service import get_service_spec, render_tool_menu
         from stages.decision_loop import _default_system_prompt
         from stages.ops_loop import build_ops_loop_system_prompt
+        from stages.summary import (
+            DEFAULT_SUMMARY_SYSTEM_PROMPT,
+            DEFAULT_SUMMARY_USER_PROMPT,
+        )
 
         allowed = tuple(get_decision_config().get("allowed_ops") or ())
         if allowed:
@@ -141,6 +152,21 @@ def collect_prompts() -> dict:
                 }
             rendered["ops_loop"] = ops_prompts
             rendered["ops_loop_max_turns"] = max_turns
+        summary_max_chars = int(
+            (get_context_config() or {}).get("summary_max_chars") or 1000)
+        summary_sys_tpl = load_prompt("summary_system", DEFAULT_SUMMARY_SYSTEM_PROMPT)
+        summary_sys = render_text("summary_system", summary_sys_tpl,
+                                  {"max_chars": summary_max_chars})
+        summary_user_tpl = load_prompt("summary_user", DEFAULT_SUMMARY_USER_PROMPT)
+        summary_user = render_text("summary_user", summary_user_tpl,
+                                   {"previous_summary": "无", "messages": "无"})
+        rendered["summary"] = {
+            "system_sha256": hashlib.sha256(summary_sys.encode("utf-8")).hexdigest()[:12],
+            "system_chars": len(summary_sys),
+            "user_sha256": hashlib.sha256(summary_user.encode("utf-8")).hexdigest()[:12],
+            "user_chars": len(summary_user),
+            "summary_max_chars": summary_max_chars,
+        }
     except Exception as exc:  # noqa: BLE001 - 渲染失败不能拦住评测，但必须显式可见
         rendered = {"error": f"{type(exc).__name__}: {exc}"}
 
@@ -390,6 +416,7 @@ def print_env(env: dict) -> None:
         print(f"  [提示词渲染] decision_loop={rendered.get('decision_loop')}"
               f" · ops_loop(max_turns={rendered.get('ops_loop_max_turns')})="
               f"{rendered.get('ops_loop')}")
+        print(f"  [提示词渲染] summary={rendered.get('summary')}")
     kb = env.get("kb") or {}
     if kb.get("error"):
         print(f"  [知识库] ⚠ 指纹采集失败：{kb['error']}")
@@ -476,6 +503,8 @@ def compare_env(cur: dict, base: dict) -> None:
         for name in sorted(set(co) | set(bo)):
             if co.get(name) != bo.get(name):
                 print(f"    ⚠ ops_loop[{name}] 渲染提示词: {bo.get(name)} → {co.get(name)}")
+        if cr.get("summary") != br.get("summary"):
+            print(f"    ⚠ summary 渲染提示词: {br.get('summary')} → {cr.get('summary')}")
     ckb, bkb = cur.get("kb") or {}, base.get("kb") or {}
     crec, brec = ckb.get("record") or {}, bkb.get("record") or {}
     print(f"  知识库  : content_fp={ckb.get('content_fingerprint')} "

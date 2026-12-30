@@ -9,7 +9,7 @@ from context.turn_context import TurnContext
 from ops import OpError, OpReply, get_executor
 from provider.loop_provider import LoopProvider
 from provider.mock_client import MockLLMClient
-from service.find_models import execute_find_models
+from service.find_models.executor import execute_find_models
 from stages.ops_loop import OpsLoopStage, ReadOnlyTurnView
 from trace import read
 from trace import store as trace_store
@@ -276,8 +276,9 @@ class FindModelsExecutorTests(unittest.TestCase):
         self.assertEqual(bad_range.code, "invalid_args")
 
     def test_unknown_field_rejected_and_budget_alias_cleaned(self):
-        from service.find_models.validator import validate_find_models
+        from service.find_models.tool import FindModelsTool
 
+        validate_find_models = FindModelsTool.validate_args
         unknown = execute_find_models(self.ctx, {"budget_maxx": 3000})
         self.assertIsInstance(unknown, OpError)
         self.assertEqual(unknown.code, "invalid_args")
@@ -413,8 +414,11 @@ class FindModelsOpsLoopTests(unittest.TestCase):
         self.assertIn("云顶 X2", result.text)
         self.assertEqual(len(client.calls), 2)
         rows = session_store.get_recent("fm-wf")
-        self.assertEqual([r["role"] for r in rows], ["user", "assistant"])
-        self.assertEqual(rows[1]["content"], result.text)
+        self.assertEqual([r["role"] for r in rows],
+                         ["user", "assistant", "tool", "assistant"])
+        self.assertEqual(rows[1]["tool_calls"][0]["name"], "find_models")
+        self.assertEqual(rows[2]["name"], "find_models")
+        self.assertEqual(rows[3]["content"], result.text)
 
         row = self._latest("fm-wf")
         nodes = {n["node"]: n["status"] for n in row["path"]}

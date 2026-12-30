@@ -121,8 +121,9 @@ class GenerationStageTests(unittest.TestCase):
         self.assertEqual(len(pieces), 3)
         self.assertEqual("".join(pieces), "找到 2 款型号。")
         rows = session_store.get_recent(sid)
-        self.assertEqual([r["role"] for r in rows], ["user", "assistant"])
-        self.assertEqual(rows[1]["content"], "找到 2 款型号。")
+        self.assertEqual([r["role"] for r in rows],
+                         ["user", "assistant", "tool", "assistant"])
+        self.assertEqual(rows[3]["content"], "找到 2 款型号。")
 
         latest = read.latest_turn(sid)
         row = read.read_turn(sid, latest["date"], latest["turn_index"])

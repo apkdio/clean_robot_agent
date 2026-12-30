@@ -9,7 +9,7 @@ from ops import OpError, OpReply, get_executor
 from provider.loop_provider import LoopProvider
 from provider.mock_client import MockLLMClient
 from retrieval.service import SearchKnowledgeResult, search_knowledge
-from service.knowledge_search import execute_knowledge_search
+from service.knowledge_search.executor import execute_knowledge_search
 from trace import read
 from trace import store as trace_store
 from workflow import run_turn

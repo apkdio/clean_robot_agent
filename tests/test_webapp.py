@@ -214,8 +214,10 @@ class WebappTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         r.get_data(as_text=True)
         latest = trace_read.latest_turn(self.sid)
-        self.assertTrue(latest.get("date"))
-        anchor = {"date": latest["date"], "turn_index": latest["turn_index"]}
+        self.assertTrue(latest.get("trace_file"))
+        self.assertEqual(latest.get("trace_index"), 1)
+        anchor = {"trace_file": latest["trace_file"],
+                  "trace_index": latest["trace_index"]}
 
         payload = {
             "session_id": self.sid, "query": "你好", "rating": "useful",
@@ -225,8 +227,8 @@ class WebappTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         body = r.get_json() or {}
         self.assertEqual((body.get("status"), body.get("updated")), ("ok", False))
-        self.assertEqual((body.get("date"), body.get("turn_index")),
-                         (anchor["date"], anchor["turn_index"]))
+        self.assertEqual((body.get("trace_file"), body.get("trace_index")),
+                         (anchor["trace_file"], anchor["trace_index"]))
 
         r = client.post("/api/feedback", json=payload)
         self.assertEqual(r.status_code, 200)

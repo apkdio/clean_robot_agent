@@ -268,6 +268,37 @@ class DecisionLoopStageTests(unittest.TestCase):
                                  decision["ops"]["name"])
                 self.assertNotIn("args", row["route"]["ops"])
 
+    def test_session_title_prompt_and_extraction(self):
+        decision = _decision(
+            answer={"text": "推荐一款适合小户型的机型", "citations": []},
+            session_title="《扫地机选购》。",
+        )
+        client = MockLLMClient(responses=[_json(decision)])
+        stage = DecisionLoopStage(provider=_provider_from_client(client))
+        trace_store.begin_turn(self.sid, "预算3000推荐一款扫地机")
+        ctx = TurnContext.from_query(
+            self.sid, "预算3000推荐一款扫地机",
+            turn_index=1, need_session_title=True)
+        outcome = stage(ctx)
+        trace_store.end_turn(reply="")
+        self.assertIsInstance(outcome, Continue)
+        self.assertEqual(ctx.session_title, "扫地机选购")
+        user_prompt = client.calls[0]["messages"][-1]["content"]
+        self.assertIn("session_title", user_prompt)
+        self.assertIn("会话首轮且尚无标题", user_prompt)
+
+        client2 = MockLLMClient(responses=[_json(_decision(
+            session_title="不应写入"))])
+        stage2 = DecisionLoopStage(provider=_provider_from_client(client2))
+        sid2 = self.sid + "-2"
+        trace_store.begin_turn(sid2, "你好")
+        ctx2 = TurnContext.from_query(
+            sid2, "你好", turn_index=2, need_session_title=False)
+        stage2(ctx2)
+        trace_store.end_turn(reply="")
+        self.assertEqual(ctx2.session_title, "")
+        self.assertIn("无需生成", client2.calls[0]["messages"][-1]["content"])
+
     def test_main_loop_selects_tool_only_and_ignores_args(self):
         decision = _decision(
             domain="robot", answer=None, emotion="good",

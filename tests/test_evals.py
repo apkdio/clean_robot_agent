@@ -6,7 +6,7 @@ import unittest
 from evals import _harness as H
 from evals import _real as R
 from evals import _version as V
-from evals.tracks import context_eval, params_eval
+from evals.tracks import context_eval, decision_eval, params_eval
 from provider.loop_provider import LoopProvider
 from provider.mock_client import MockLLMClient
 
@@ -215,15 +215,6 @@ class EvalInfraTests(unittest.TestCase):
         self.assertEqual(actual["outcome"], "answer")
         self.assertEqual(len(client2.calls), 1)
 
-    def test_datasets_validate_cleanly(self):
-        H.reset()
-        from evals.tracks import contract
-
-        contract.test_dataset_contracts()
-        passed, total, skipped = H.stats()
-        self.assertEqual(passed, total)
-        self.assertGreaterEqual(total, 4)
-
     def test_failure_classification(self):
         infra_record = {
             "decision_loop": {"state": "invalid", "refuse_reason": "provider_timeout"},
@@ -253,7 +244,7 @@ class EvalInfraTests(unittest.TestCase):
         self.assertEqual(R.classify_agent_failure(semantic_record, []), "ok")
 
         ops_infra = {
-            "decision_loop": {"state": "knowledge_search"},
+            "decision_loop": {"state": "execute_ops"},
             "ops_loop": {"state": "invalid", "stop_reason": "provider_timeout",
                          "refuse_reason": "provider_timeout", "attempt_log": []},
             "route": {},
@@ -261,7 +252,7 @@ class EvalInfraTests(unittest.TestCase):
         self.assertEqual(
             R.classify_ops_failure(ops_infra, ["x"]), "infra_error")
         ops_model = {
-            "decision_loop": {"state": "knowledge_search"},
+            "decision_loop": {"state": "execute_ops"},
             "ops_loop": {"state": "invalid", "stop_reason": "eval_single_call_limit",
                          "refuse_reason": "eval_single_call_limit",
                          "attempt_log": [{"status": "invalid_json"}]},
@@ -270,14 +261,14 @@ class EvalInfraTests(unittest.TestCase):
         self.assertEqual(
             R.classify_ops_failure(ops_model, ["x"]), "model_fail")
         ops_tool = {
-            "decision_loop": {"state": "knowledge_search"},
+            "decision_loop": {"state": "execute_ops"},
             "ops_loop": {"state": "invalid", "stop_reason": "tool_error",
                          "refuse_reason": "tool_error", "attempt_log": []},
             "route": {},
         }
         self.assertEqual(R.classify_ops_failure(ops_tool, ["x"]), "tool_fail")
         ops_semantic = {
-            "decision_loop": {"state": "knowledge_search"},
+            "decision_loop": {"state": "execute_ops"},
             "ops_loop": {"state": "answer", "stop_reason": "sufficient",
                          "attempt_log": [{"status": "direct_reply"}]},
             "route": {"ops": {"outcome": "reply", "args": {"city": "北京"}}},
@@ -332,8 +323,8 @@ class EvalInfraTests(unittest.TestCase):
 
     def test_counts_exclude_infra_from_semantic_denominator(self):
         results = [
-            {"expect": {"state": "knowledge_search", "op": "knowledge_search"},
-             "actual": {"state": "knowledge_search", "op": "knowledge_search",
+            {"expect": {"state": "execute_ops", "op": "knowledge_search"},
+             "actual": {"state": "execute_ops", "op": "knowledge_search",
                         "valid_state": True},
              "kind": "ok", "must_pass": True, "problems": []},
             {"expect": {"state": "safety_stop", "op": None},
@@ -354,6 +345,26 @@ class EvalInfraTests(unittest.TestCase):
         self.assertEqual(counts["op_expected_matched"], 1)
         self.assertEqual(counts["semantic_fail"], 1)
         self.assertEqual(counts["xfail"], 1)
+
+    def test_models_compare_is_order_insensitive(self):
+        expected = ["不染一尘净白 S1", "不染一尘净白 S2", "不染一尘净白 S3"]
+        self.assertTrue(decision_eval._models_equal(
+            ["不染一尘净白 S3", "不染一尘净白 S1", "不染一尘净白 S2"], expected))
+        self.assertTrue(decision_eval._models_equal(
+            [" 不染一尘净白S2 ", "不染一尘净白 S1", "不染一尘净白 S3"], expected))
+        self.assertFalse(decision_eval._models_equal(
+            ["不染一尘净白 S1", "不染一尘净白 S2"], expected))
+
+    def test_eval_stages_can_override_summary_threshold(self):
+        stages = H.build_eval_stages(
+            LoopProvider(transport=MockLLMClient()),
+            summary_every_turns=10 ** 6)
+        summary = next(s for s in stages if getattr(s, "stage_id", "") == "summary")
+        self.assertEqual(summary.every_turns, 10 ** 6)
+        self.assertEqual(
+            [s.stage_id for s in stages],
+            ["inject_guard", "summary", "record_user",
+             "decision_loop", "ops_loop", "generation"])
 
 
 if __name__ == "__main__":

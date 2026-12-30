@@ -11,3 +11,10 @@ data/*
 config/agent.yaml
 config/rag.yaml
 config/chroma.yaml
+
+# IDE
+.idea/
+*.iml
+
+# 本地临时文件
+temp/

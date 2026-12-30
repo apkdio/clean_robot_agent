@@ -126,8 +126,8 @@ def create_app(*, provider=None, ask_stream_func=None, mode=None,
                 rating=data.get("rating") or "",
                 reason=data.get("reason") or "",
                 note=data.get("note") or "",
-                date=data.get("date") or None,
-                turn_index=data.get("turn_index"),
+                trace_file=data.get("trace_file") or None,
+                trace_index=data.get("trace_index"),
             )
         except ValueError as exc:
             return jsonify({"status": "error", "message": str(exc)}), 400

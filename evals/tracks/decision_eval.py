@@ -12,9 +12,23 @@ last_turn_args 拒答、max_attempts 兜底拒答、多轮历史注入。
 from __future__ import annotations
 
 import json
+import re
 
 from evals import _harness as H
 from evals._harness import _assert, _skip
+
+
+def _models_equal(actual, expected) -> bool:
+    """find_models 允许随机顺序，模型清单按无序集合比较。"""
+    if actual is None:
+        actual = []
+    if not isinstance(actual, list) or not isinstance(expected, list):
+        return False
+
+    def norm(value):
+        return re.sub(r"\s+", "", str(value or "")).casefold()
+
+    return sorted(norm(x) for x in actual) == sorted(norm(x) for x in expected)
 
 
 def _script_text(item):
@@ -47,20 +61,20 @@ def _stub_search(query, domain=None, *, question=None, step=1):
 
 
 def _build_registry():
+    """复用新服务架构的 ToolTemplate.run（含 validate_args → execute），仅检索本体用桩。"""
     from ops import ExecutorRegistry
-    from service import bootstrap_services
+    from service import SERVICE_MANIFEST, bootstrap_services
+
     bootstrap_services()
-    from service.find_models.executor import execute_find_models
-    from service.knowledge_search.executor import execute_knowledge_search
-    from service.service_point.executor import execute_service_point
 
     def knowledge_search(ctx, args):
-        return execute_knowledge_search(ctx, args, search_fn=_stub_search)
+        return SERVICE_MANIFEST["knowledge_search"].run(
+            ctx, args, search_fn=_stub_search)
 
     return ExecutorRegistry({
         "knowledge_search": knowledge_search,
-        "find_models": execute_find_models,
-        "service_point": execute_service_point,
+        "find_models": SERVICE_MANIFEST["find_models"].run,
+        "service_point": SERVICE_MANIFEST["service_point"].run,
     })
 
 
@@ -109,7 +123,6 @@ def _check_expect(expect: dict, record: dict, reply: str, client) -> list[str]:
         "llm_calls": lambda v: len(record.get("llm_calls") or []),
         "retrieval_rounds": lambda v: len(rounds),
         "retrieval_domains": lambda v: [r.get("domain") for r in rounds],
-        "route_models_equals": lambda v: route_ops.get("models"),
         "n_models": lambda v: route_ops.get("n_models"),
         "service_point_city": lambda v: route_ops.get("city"),
         "service_point_n_points": lambda v: route_ops.get("n_points"),
@@ -135,6 +148,12 @@ def _check_expect(expect: dict, record: dict, reply: str, client) -> list[str]:
             hit = [w for w in words if w in reply]
             if hit:
                 add(f"回复不应包含 {hit!r}（回复：{reply[:120]!r}）")
+
+    if "route_models_equals" in expect:
+        got = route_ops.get("models")
+        if not _models_equal(got, expect["route_models_equals"]):
+            add(f"route_models_equals 应为 {expect['route_models_equals']!r}，"
+                f"实际 {got!r}")
 
     if "ops_exec_skipped_by" in expect:
         skipped = [n.get("by") for n in exec_nodes if n.get("status") == "skipped"]
@@ -172,10 +191,14 @@ def _run_case(case: dict) -> tuple[list[tuple[int, list[str], dict, str]], int]:
             client = MockLLMClient(responses=scripts)
             provider = LoopProvider(
                 transport=client,
-                config={"model": "mock-model", "max_turns": 1, "invalid_retries": 1},
+                config={"model": "mock-model", "temperature": 0.0},
             )
+            # 脚本化离线轨默认禁用 SummaryStage 的隐式 LLM 调用；
+            # 需要测摘要时在 case 上写 enable_summary=true（由契约轨先覆盖摘要路径）。
+            summary_every_turns = None if case.get("enable_summary") else 10 ** 6
             result, record = H.run_workflow_turn(
-                sid, turn.get("q") or "", provider=provider, ops_registry=registry)
+                sid, turn.get("q") or "", provider=provider,
+                ops_registry=registry, summary_every_turns=summary_every_turns)
             problems = _check_expect(turn.get("expect") or {}, record,
                                      result.text, client)
             results.append((index, problems, record, result.text))

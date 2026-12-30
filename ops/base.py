@@ -82,9 +82,6 @@ class ExecutorRegistry:
     def executors(self) -> dict[str, Callable]:
         return dict(self._executors)
 
-    def has(self, op_name: str) -> bool:
-        return str(op_name or "") in self._executors
-
     def get(self, op_name: str) -> Callable | None:
         return self._executors.get(str(op_name or ""))
 

@@ -232,25 +232,49 @@ def evalset_meta(path: str | os.PathLike) -> dict:
 # ──────────────────────────────────────────────────────────────
 
 def build_eval_stages(provider: Any, *, message_sink: Any = None,
-                      ops_registry: Any = None):
-    """直接复用 workflow.default_stages，只把 GenerationStage 的节流关掉。"""
+                      ops_registry: Any = None,
+                      summary_every_turns: int | None = None):
+    """直接复用 workflow.default_stages，只把 GenerationStage 的节流关掉。
+
+    summary_every_turns 不为 None 时替换 SummaryStage 的触发阈值（脚本化离线轨用它避免
+    隐藏的摘要 LLM 调用打乱 scripts；摘要行为由契约轨单独验证）。
+    """
     from workflow import default_stages
 
-    return default_stages(
+    stages = list(default_stages(
         message_sink=message_sink,
         provider=provider,
         ops_registry=ops_registry,
         chunk_delay_ms=0,
-    )
+    ))
+    if summary_every_turns is not None:
+        from stages.summary import SummaryStage
+
+        rebuilt = []
+        for stage in stages:
+            if getattr(stage, "stage_id", "") == "summary":
+                rebuilt.append(SummaryStage(
+                    provider=stage.provider,
+                    history_source=stage.history_source,
+                    budget=stage.budget,
+                    every_turns=summary_every_turns,
+                    max_chars=stage.max_chars,
+                ))
+            else:
+                rebuilt.append(stage)
+        stages = rebuilt
+    return tuple(stages)
 
 
 def run_workflow_turn(sid: str, query: str, *, provider: Any,
-                      ops_registry: Any = None, message_sink: Any = None):
+                      ops_registry: Any = None, message_sink: Any = None,
+                      summary_every_turns: int | None = None):
     """跑一轮真实 Workflow，返回 (WorkflowResult, 本轮 trace 记录)。"""
     from workflow import Workflow
 
     workflow = Workflow(build_eval_stages(
-        provider, message_sink=message_sink, ops_registry=ops_registry))
+        provider, message_sink=message_sink, ops_registry=ops_registry,
+        summary_every_turns=summary_every_turns))
     result = workflow.run(sid, query)
     return result, last_trace_record(sid)
 

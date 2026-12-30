@@ -109,7 +109,16 @@ class StageContextBuildTests(unittest.TestCase):
         self.assertTrue(sc.summary["truncated"])
         self.assertLessEqual(sc.summary["est_tokens"], 40)
         self.assertEqual(sc.call_spec(), CallSpec(stage="decision_loop", system=sc.system))
-        self.assertEqual(sc.to_messages()[0]["role"], "system")
+        self.assertEqual(sc.messages[0]["role"], "user")
+        sc_reasoning = StageContext(
+            stage="summary", turn_ctx=turn,
+            reasoning={"effort": "none"},
+        ).set_context(system="摘要", user_prompt="内容")
+        self.assertEqual(
+            sc_reasoning.call_spec(),
+            CallSpec(stage="summary", system="摘要",
+                     reasoning={"effort": "none"}),
+        )
 
         sys_out, msgs_out, summary = fit_context_budget(
             "sys",

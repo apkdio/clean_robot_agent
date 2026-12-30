@@ -8,11 +8,11 @@ from __future__ import annotations
 import json
 import os
 import threading
-from datetime import datetime
 from pathlib import Path
 
 from common.config import get_config, resolve_path
 from common.logging import get_logger
+from common.time_utils import now_iso
 
 logger = get_logger("common.llm_log")
 _lock = threading.RLock()
@@ -47,7 +47,7 @@ def write_llm_exchange(record: dict, *, transport=None) -> None:
             return
     path = raw_log_path()
     payload = {
-        "ts": datetime.now().isoformat(timespec="seconds"),
+        "ts": now_iso(),
         **dict(record or {}),
     }
     try:

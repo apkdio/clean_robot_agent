@@ -8,12 +8,9 @@ from context.turn_context import TurnContext
 from ops import OpError, OpReply
 from provider.loop_provider import LoopProvider
 from provider.mock_client import MockLLMClient
-from service import load_service_prompts, service_prompt_block
-from service.service_point import (
-    SERVICE_POINT_ARGS_SCHEMA,
-    load_prompt,
-    execute_service_point,
-)
+from service.service_point.executor import execute_service_point
+from service.service_point.schema import SERVICE_POINT_ARGS_SCHEMA
+from service.service_point.tool import ServicePointTool
 from trace import read
 from trace import store as trace_store
 from workflow import run_turn
@@ -48,13 +45,11 @@ class ServicePointExecutorTests(unittest.TestCase):
     def test_schema_and_prompt_loaded(self):
         self.assertEqual(SERVICE_POINT_ARGS_SCHEMA["required"], ["city"])
         self.assertIn("city", SERVICE_POINT_ARGS_SCHEMA["properties"])
-        prompt = load_prompt()
+        prompt = ServicePointTool.render()
         self.assertIn("服务名称", prompt)
         self.assertIn("服务网点查询（service_point）", prompt)
         self.assertIn("city", prompt)
         self.assertIn("预期返回形式", prompt)
-        self.assertIn("service_point", load_service_prompts())
-        self.assertIn(prompt, service_prompt_block())
 
     def test_standard_city_returns_points(self):
         result = execute_service_point(self.ctx, {"city": "上海"})
@@ -163,8 +158,9 @@ class ServicePointDispatchTests(unittest.TestCase):
             result = run_turn(sid, "%s有售后网点吗" % city, provider=provider)
             self.assertIn(expected, result.text)
             rows = session_store.get_recent(sid)
-            self.assertEqual([r["role"] for r in rows], ["user", "assistant"])
-            self.assertEqual(rows[1]["content"], result.text)
+            self.assertEqual([r["role"] for r in rows],
+                             ["user", "assistant", "tool", "assistant"])
+            self.assertEqual(rows[3]["content"], result.text)
 
             latest = read.latest_turn(sid)
             row = read.read_turn(sid, latest["date"], latest["turn_index"])

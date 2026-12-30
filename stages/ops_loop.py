@@ -16,7 +16,7 @@ from common.prompts import (
 )
 from common.word_dict import REFUSE_REPLY
 from context import store as session_store
-from context.builder import ContextBudget, last_assistant_text, make_history
+from context.builder import ContextBudget, append_message, last_assistant_text, make_history
 from context.loop_context import LoopContext, LoopResult
 from context.stage_context import StageContext
 from context.turn_context import TurnContext
@@ -219,6 +219,7 @@ class OpsLoopStage:
                  budget: ContextBudget | None = None,
                  registry: ExecutorRegistry | None = None,
                  history_source: Any = None,
+                 message_sink: Any = None,
                  max_turns: int | None = None,
                  schema: dict | None = None,
                  max_observation_chars: int | None = None):
@@ -226,6 +227,8 @@ class OpsLoopStage:
         self.budget = budget
         self.history_source = (history_source if history_source is not None
                                else session_store)
+        self.message_sink = (message_sink if message_sink is not None
+                             else self.history_source)
         if registry is None:
             bootstrap_services()
             self.registry = ExecutorRegistry()
@@ -515,8 +518,16 @@ class OpsLoopStage:
             return False
 
         lc.exec_step += 1
+        call_id = "call_%s_%s" % (
+            ctx.turn_index if ctx.turn_index is not None else 0, lc.exec_step)
+        self._append_context(
+            ctx, "assistant", "",
+            tool_calls=[{"id": call_id, "name": op_name,
+                         "arguments": dict(args)}],
+        )
         exec_res = self._call_executor_with_span(
             lc, ctx, op_name, executor, args)
+        self._append_tool_result(ctx, op_name, call_id, exec_res)
 
         if callable(stop_check) and stop_check():
             self._mark_aborted(lc, attempt, outcome, op_name=op_name)
@@ -632,6 +643,31 @@ class OpsLoopStage:
             attempt + 1, self.max_turns,
             supports_direct_reply=supports_direct_reply)
         return True
+
+    def _append_context(self, ctx: TurnContext, role: str, content: str,
+                        **meta) -> None:
+        payload = dict(ctx.message_meta())
+        payload.update(meta)
+        append_message(self.message_sink, ctx.session_id, role, content, **payload)
+
+    def _append_tool_result(self, ctx: TurnContext, op_name: str,
+                            call_id: str, result: Any) -> None:
+        if isinstance(result, OpReply):
+            content = str(result.text or "")
+        elif isinstance(result, OpError):
+            payload = {"error": result.code, "message": result.message,
+                       "retryable": bool(result.retryable)}
+            safe = _safe_error_details(result.details)
+            if safe:
+                payload["details"] = safe
+            content = json.dumps(payload, ensure_ascii=False, default=str)
+        else:
+            content = json.dumps({
+                "error": "invalid_result",
+                "type": type(result).__name__,
+            }, ensure_ascii=False)
+        self._append_context(ctx, "tool", content,
+                             name=op_name, tool_call_id=call_id)
 
     def _call_executor_with_span(
         self, lc: LoopContext, ctx: TurnContext, op_name: str,

@@ -7,8 +7,6 @@ from provider.mock_client import MockLLMClient
 from stages.decision_loop import (
     DecisionLoopStage,
     DecisionValidator,
-    build_main_decision_schema,
-    validate_main_decision,
 )
 
 
@@ -160,12 +158,8 @@ class DecisionPipelineValidationTests(unittest.TestCase):
         self.assertIn("answer_ops_conflict", errors_c)
 
         # 若 schema 允许某 op 但状态机 allowed_ops 收紧，状态机能报 unknown_op。
-        broader_schema = build_main_decision_schema(
-            ("knowledge_search", "find_models", "service_point"))
-        res_u = validate_main_decision(
+        res_u = DecisionValidator(allowed_ops=("knowledge_search",)).validate(
             _decision(ops={"name": "find_models"}),
-            allowed_ops=("knowledge_search",),
-            schema=broader_schema,
         )
         self.assertFalse(res_u.ok)
         self.assertEqual(res_u.state, "invalid")
@@ -180,7 +174,7 @@ class TurnContextTests(unittest.TestCase):
             ops={"name": "knowledge_search"},
             emotion="bad",
         )
-        result = ctx.apply_decision(decision, validate_main_decision(decision))
+        result = ctx.apply_decision(decision, DecisionValidator().validate(decision))
         self.assertTrue(result["ok"])
         self.assertEqual(ctx.validation["state"], "execute_ops")
         self.assertEqual(ctx.effective_query, "云顶 X2 当前价格")
@@ -197,7 +191,7 @@ class TurnContextTests(unittest.TestCase):
             ops={"name": "knowledge_search"},
             emotion="bad",
         )
-        ctx.apply_decision(decision, validate_main_decision(decision))
+        ctx.apply_decision(decision, DecisionValidator().validate(decision))
         self.assertEqual(ctx.validation["state"], "safety_stop")
         self.assertIsNone(ctx.ops)
         self.assertEqual(ctx.reply_policy.prefix_kind, "none")
@@ -209,14 +203,14 @@ class TurnContextTests(unittest.TestCase):
             answer={"text": "你好，我是客服", "citations": []},
             emotion="good",
         )
-        ctx.apply_decision(decision, validate_main_decision(decision))
+        ctx.apply_decision(decision, DecisionValidator().validate(decision))
         self.assertEqual(ctx.direct_answer["text"], "你好，我是客服")
         self.assertIsNone(ctx.ops)
 
     def test_invalid_or_missing_validation_does_not_project_ops(self):
         ctx = TurnContext.from_query("s1", "q")
         decision = _decision(domain="robot", ops=None)
-        result = ctx.apply_decision(decision, validate_main_decision(decision))
+        result = ctx.apply_decision(decision, DecisionValidator().validate(decision))
         self.assertEqual(result["state"], "invalid")
         self.assertEqual(ctx.validation["state"], "invalid")
         self.assertIsNone(ctx.ops)

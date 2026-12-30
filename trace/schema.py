@@ -14,6 +14,7 @@ TRACE_VERSION = 5
 # 当前 Loop 版本活跃 trace 节点；旧算法阶段节点不再登记。
 TRACE_NODE_LABELS = {
     "stage.inject_guard": "阶段：注入守卫",
+    "stage.summary": "阶段：会话摘要",
     "stage.record_user": "阶段：记录用户消息",
     "stage.decision_loop": "阶段：DecisionLoop",
     "decision_loop.decision": "主决策",
@@ -165,9 +166,3 @@ FACT_BLOCKS = (
     "understanding", "context", "llm_calls", "decision_loop", "ops_loop",
     "retrieval", "route", "answer",
 )
-
-
-def is_valid_reason(group: str, value: str | None) -> bool:
-    if value is None:
-        return True
-    return value in REASON_SETS.get(group, ())

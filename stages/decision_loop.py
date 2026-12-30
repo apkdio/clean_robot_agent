@@ -103,6 +103,9 @@ def build_main_decision_schema(allowed_ops=None) -> dict:
                     "changed": {"type": "boolean"},
                 },
             },
+            "session_title": {
+                "type": ["string", "null"],
+            },
             "ops": {
                 "type": ["object", "null"],
                 "required": ["name"],
@@ -208,19 +211,6 @@ class DecisionValidator:
         return ValidationResult(not errors, state, errors)
 
 
-def validate_main_decision(obj: Any, *, allowed_ops=None,
-                           schema: dict | None = None) -> ValidationResult:
-    """全链路校验入口：先过通用 JSON Schema，再过 DecisionValidator 状态机。"""
-    if not isinstance(obj, dict):
-        return ValidationResult(False, "invalid", ["invalid_json"])
-    ops = (tuple(allowed_ops) if allowed_ops is not None
-           else _configured_allowed_ops())
-    target_schema = schema if schema is not None else build_main_decision_schema(ops)
-    schema_errors = validate_schema(obj, target_schema)
-    if schema_errors:
-        return ValidationResult(False, "invalid", list(schema_errors))
-    return DecisionValidator(allowed_ops=ops).validate(obj)
-
 DEFAULT_MAIN_SYSTEM_PROMPT = (
     "你是扫地机器人客服的主决策助手。读取最近对话与当前 query，输出一个 MainDecision JSON；"
     "只输出 JSON 对象，不要解释或代码块。\n\n"
@@ -231,7 +221,8 @@ DEFAULT_MAIN_SYSTEM_PROMPT = (
 
 DEFAULT_MAIN_USER_PROMPT = (
     "## 历史会话\n$history\n\n"
-    "## 当前输入\n原始 query：$raw_query"
+    "## 当前输入\n原始 query：$raw_query\n\n"
+    "$session_title_instruction"
 )
 
 
@@ -307,8 +298,21 @@ class DecisionLoopStage:
         user_text = render_with_resolvers("main_decision_user", user_template, (
             ("history", _resolve_history),
             ("raw_query", lambda: ctx.raw_query),
+            ("session_title_instruction",
+             lambda: self._session_title_instruction(ctx)),
         ))
         return system_text, user_text, history_meta
+
+    @staticmethod
+    def _session_title_instruction(ctx: TurnContext) -> str:
+        if bool(getattr(ctx, "need_session_title", False)):
+            return (
+                "## 会话标题\n"
+                "本次是会话首轮且尚无标题：请根据当前用户输入（可结合历史）"
+                "在 MainDecision JSON 中额外输出 session_title 字段，"
+                "为 6~10 个中文字符的简短标题，不要包含引号、书名号、序号或标点符号。"
+            )
+        return "## 会话标题\n本会话已有标题或无需生成：session_title 可省略或输出 null。"
 
     def __call__(self, ctx: TurnContext) -> StageOutcome:
         stop_check = getattr(ctx, "stop_check", None)

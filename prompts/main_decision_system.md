@@ -56,6 +56,10 @@ $tool_menu
 $reason_enums
 - 结合历史才能看出是机器人问题时用 context_robot；当前 query 本身就明确是机器人问题时用 explicit_robot。
 
+### 8. session_title（可选）
+- 仅当用户消息中的“会话标题”说明要求生成时，根据用户当前输入（可结合历史）输出 6~10 个中文字符的简短标题，放在 `session_title` 字段；不要包含引号、书名号、序号或标点符号。
+- 不要求生成时，`session_title` 可省略或输出 null。
+
 ## 互斥约束（必须同时满足）
 1. safety.level=stop：ops=null，answer=null，优先于其他所有判断。
 2. domain=chitchat：ops=null，answer.text 非空。

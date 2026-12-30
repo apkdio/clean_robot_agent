@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import time
@@ -178,8 +179,8 @@ class ChatServiceTests(unittest.TestCase):
         self.assertEqual([r["role"] for r in rows], ["user", "assistant"])
         meta = next(e for e in events if e.kind == "meta").meta
         self.assertEqual(meta["branch"], "chitchat")
-        self.assertEqual(meta["anchor"]["turn_index"], 1)
-        self.assertTrue(meta["anchor"]["date"])
+        self.assertEqual(meta["anchor"]["trace_index"], 1)
+        self.assertTrue(meta["anchor"]["trace_file"])
         latest = read.latest_turn(self.sid)
         self.assertEqual(latest["branch"], "chitchat")
 
@@ -203,6 +204,43 @@ class ChatServiceTests(unittest.TestCase):
         latest = read.latest_turn(self.sid)
         self.assertTrue(latest["aborted"])
         self.assertFalse(cs.is_stopped(self.sid))
+
+    def test_session_title_produced_by_decision_loop(self):
+        decision = {
+            "schema_version": 1,
+            "domain": "chitchat",
+            "safety": {"level": "none", "labels": []},
+            "rewrite": {"text": "预算3000推荐一款扫地机", "changed": False},
+            "ops": None,
+            "answer": {"text": "推荐一款适合小户型的机型", "citations": []},
+            "emotion": "good",
+            "confidence": {"domain": 0.9, "safety": 0.9, "ops": None},
+            "reason": {
+                "domain": "chitchat", "safety": "no_danger_signal",
+                "rewrite": "none", "ops": "none",
+                "emotion": "no_negative_signal",
+            },
+            "session_title": "《选购指南》。",
+        }
+        client = MockLLMClient(responses=[json.dumps(decision, ensure_ascii=False)])
+        provider = LoopProvider(transport=client, config={"model": "mock-model"})
+        events = list(cs.stream_turn(
+            cs.ChatRequest("预算3000推荐一款扫地机", self.sid),
+            provider=provider))
+        self.assertEqual([e.kind for e in events[-2:]], ["meta", "done"])
+        self.assertEqual(session_store.get_session_title(self.sid), "选购指南")
+        self.assertIn("session_title",
+                      client.calls[0]["messages"][-1]["content"])
+
+        decision2 = dict(decision, session_title=None)
+        client2 = MockLLMClient(responses=[json.dumps(decision2, ensure_ascii=False)])
+        provider2 = LoopProvider(transport=client2, config={"model": "mock-model"})
+        events2 = list(cs.stream_turn(
+            cs.ChatRequest("下一轮问题", self.sid), provider=provider2))
+        self.assertEqual([e.kind for e in events2[-2:]], ["meta", "done"])
+        self.assertEqual(session_store.get_session_title(self.sid), "选购指南")
+        second_prompt = client2.calls[0]["messages"][-1]["content"]
+        self.assertIn("无需生成", second_prompt)
 
     def test_stop_during_model_call_aborts_via_stage_provider(self):
         base = MockLLMClient()

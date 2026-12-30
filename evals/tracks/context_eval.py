@@ -2,7 +2,7 @@
 
 判定 DecisionLoop 的最终输出：
   - 是否通过状态机（DecisionValidator 输出合法 state，非 invalid）；
-  - 是否命中目标状态（safety_stop / chitchat / refuse / knowledge_search / execute_ops）；
+  - 是否命中目标状态（safety_stop / chitchat / refuse / execute_ops）；
   - 是否命中目标工具（ops.name：knowledge_search / find_models / service_point / null）。
 
 多轮上下文使用静态 history 夹具（不回放前缀）；每条用例一个 SingleCallProvider，
@@ -53,7 +53,7 @@ def _actual_of(record: dict) -> dict:
     return {
         "state": state,
         "valid_state": state in ("safety_stop", "chitchat", "refuse",
-                                 "execute_ops", "knowledge_search"),
+                                 "execute_ops"),
         "op": op,
         "domain": understanding.get("domain"),
         "safety": understanding.get("safety"),

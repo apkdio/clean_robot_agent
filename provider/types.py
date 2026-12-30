@@ -8,10 +8,11 @@ from typing import Any
 
 @dataclass(frozen=True)
 class CallSpec:
-    """单轮模型调用契约：只标识归属阶段与系统提示词。"""
+    """单轮模型调用契约：标识归属阶段、系统提示词与可选的单次推理配置。"""
 
     stage: str = ""
     system: str = ""
+    reasoning: dict | None = None
 
 
 @dataclass

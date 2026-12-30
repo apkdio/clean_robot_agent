@@ -295,6 +295,8 @@ class LoopProvider:
             "max_tokens": self.config.max_tokens,
             "timeout_ms": self.config.timeout_ms,
         }
+        if spec.reasoning is not None:
+            params["reasoning"] = dict(spec.reasoning)
         request_snapshot = copy.deepcopy(messages)
         started = time.perf_counter()
         try:
@@ -324,6 +326,7 @@ class LoopProvider:
         write_llm_exchange({
             "session_id": str(meta.get("session_id") or ""),
             "turn_index": meta.get("turn_index"),
+            "trace_index": meta.get("trace_index"),
             "loop_id": str(meta.get("loop_id") or ""),
             "stage": stage,
             "model": model,

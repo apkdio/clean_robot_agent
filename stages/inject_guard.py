@@ -5,9 +5,9 @@ from typing import Any
 
 from common.logging import get_logger
 from common.word_dict import BLOCK_INJECT_REPLY, INJECT_RE
+from context.builder import append_message
 from context.turn_context import TurnContext
 from stages.contracts import Continue, Finish, StageOutcome
-from stages.record_user import append_message
 from trace import store as trace_store
 
 logger = get_logger("stages.inject_guard")
@@ -30,7 +30,7 @@ class InjectGuard:
         if not hit:
             return Continue()
         append_message(self.message_sink, ctx.session_id, "user", ctx.raw_query,
-                       blocked="inject", trace=trace_store.turn_anchor())
+                       blocked="inject", **ctx.message_meta())
         trace_store.set_outcome("block_inject", tag="block_inject")
         logger.warning("[Guard] injection blocked: %s", text[:60])
         return Finish(text=self.reply)

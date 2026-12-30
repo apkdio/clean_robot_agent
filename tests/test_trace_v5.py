@@ -147,8 +147,8 @@ class TraceV5Tests(unittest.TestCase):
 
         path = read.paths.path(self.sid, create=True)
         with open(path, "a", encoding="utf-8") as f:
-            f.write(json.dumps({"v": 4, "turn_index": 99, "query": "old"}) + "\n")
-        self.assertNotIn(99, [r.get("turn_index") for r in read.read_turns(self.sid)])
+            f.write(json.dumps({"v": 4, "trace_index": 99, "query": "old"}) + "\n")
+        self.assertNotIn(99, [r.get("trace_index") for r in read.read_turns(self.sid)])
 
     def test_invalid_node_and_status_raise(self):
         with self.assertRaises(ValueError):
@@ -205,12 +205,12 @@ class TraceV5Tests(unittest.TestCase):
         self.assertEqual(schema.BRANCHES,
                          ("block_inject", "safety_alert", "chitchat",
                           "refuse", "clarify", "structured", "answer"))
-        self.assertTrue(schema.is_valid_reason("branch", "answer"))
-        self.assertTrue(schema.is_valid_reason("behavior_tag", "ask_clarify"))
-        self.assertTrue(schema.is_valid_reason("ops_loop_stop", "provider_rate_limit"))
-        self.assertTrue(schema.is_valid_reason("fallback", "provider_rate_limit"))
-        self.assertFalse(schema.is_valid_reason("filter", "自由文本"))
-        self.assertFalse(schema.is_valid_reason("branch", "start_sop"))
+        self.assertIn("answer", schema.REASON_SETS["branch"])
+        self.assertIn("ask_clarify", schema.REASON_SETS["behavior_tag"])
+        self.assertIn("provider_rate_limit", schema.REASON_SETS["ops_loop_stop"])
+        self.assertIn("provider_rate_limit", schema.REASON_SETS["fallback"])
+        self.assertNotIn("自由文本", schema.REASON_SETS["filter"])
+        self.assertNotIn("start_sop", schema.REASON_SETS["branch"])
 
     def test_behavior_tag_does_not_derive_branch(self):
         trace_store.note_behavior("retrieve_answer")
@@ -264,7 +264,7 @@ class TraceV5Tests(unittest.TestCase):
         step_node = next(n for n in row["path"] if n["node"] == "ops.step")
         self.assertEqual(step_node["parent"], exec_node["id"])
         self.assertEqual(step_node["in"]["step"], "worker")
-        self.assertIs(trace_store.event_turn()["turn_index"], 1)
+        self.assertIs(trace_store.event_turn()["trace_index"], 1)
 
         trace_store.reset_session_seq(self.sid)
         self.assertFalse(any(k[1] == self.sid for k in trace_store._SEQ))

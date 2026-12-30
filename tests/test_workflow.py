@@ -45,12 +45,12 @@ class WorkflowTests(unittest.TestCase):
     def test_default_stages_chain(self):
         stages = default_stages()
         self.assertEqual([s.stage_id for s in stages],
-                         ["inject_guard", "record_user", "decision_loop",
-                          "ops_loop", "generation"])
+                         ["inject_guard", "summary", "record_user",
+                          "decision_loop", "ops_loop", "generation"])
         self.assertEqual([s.trace_node for s in stages],
-                         ["stage.inject_guard", "stage.record_user",
-                          "stage.decision_loop", "stage.ops_loop",
-                          "stage.generate"])
+                         ["stage.inject_guard", "stage.summary",
+                          "stage.record_user", "stage.decision_loop",
+                          "stage.ops_loop", "stage.generate"])
 
     def test_default_turn_persists_user_and_assistant(self):
         result = run_turn("wf-roles", "云顶 X2 价格")
@@ -118,12 +118,13 @@ class WorkflowTests(unittest.TestCase):
             trace_store.set_outcome("answer", tag="retrieve_answer")
             return Finish(prefix="A", stream=stream())
 
-        stages = [StageSpec("ops_loop", "stage.ops_loop", stage)]
+        stages = [RecordUserGuard(session_store),
+                  StageSpec("ops_loop", "stage.ops_loop", stage)]
         pieces = list(Workflow(stages).iter_run("wf-stream", "q"))
         self.assertEqual(pieces, ["A", "B", "C"])
         rows = session_store.get_recent("wf-stream")
-        self.assertEqual([r["role"] for r in rows], ["assistant"])
-        self.assertEqual(rows[0]["content"], "ABC")
+        self.assertEqual([r["role"] for r in rows], ["user", "assistant"])
+        self.assertEqual(rows[1]["content"], "ABC")
         row = self._latest("wf-stream")
         self.assertFalse(row["aborted"])
         node = next(n for n in row["path"] if n["node"] == "stage.ops_loop")

@@ -153,37 +153,50 @@ def _rollback_user(session_id: str, sink: Any = None) -> None:
 
 
 def generate_session_title(query: str) -> str:
-    """当前独立项目默认用 query 截断作为标题，不额外发起标题模型请求。"""
+    """未由 DecisionLoop 产出标题时的兜底：使用 query 截断。"""
     return (str(query or "").strip()[:20] or "新会话")
 
 
 def _finish_turn(session_id: str, query: str, answer: str,
-                 sink: Any = None) -> dict:
-    """正常收尾：assistant 落盘、首轮生成标题、返回 meta。"""
-    from trace import read as trace_read
-
+                 sink: Any = None, state: dict | None = None) -> dict:
+    """正常收尾：assistant 落盘、首轮生成标题、返回 meta（trace_file + trace_index）。"""
     target = sink if sink is not None else session_store
+    meta_fields: dict[str, Any] = {}
+    if isinstance(state, dict) and state:
+        if state.get("turn_index") is not None:
+            meta_fields["turn_index"] = state["turn_index"]
+        if state.get("trace_file"):
+            meta_fields["trace_file"] = state["trace_file"]
+        trace_indices = state.get("trace_indices")
+        if trace_indices:
+            meta_fields["trace_index"] = list(trace_indices)
+        elif state.get("trace_index") is not None:
+            meta_fields["trace_index"] = [state["trace_index"]]
+        if state.get("retry"):
+            meta_fields["retry"] = True
     if hasattr(target, "append_message"):
-        target.append_message(session_id, "assistant", answer)
+        target.append_message(session_id, "assistant", answer, **meta_fields)
     try:
         get_title = getattr(target, "get_session_title", None)
         set_title = getattr(target, "set_session_title", None)
         if callable(get_title) and callable(set_title) and not get_title(session_id):
-            set_title(session_id, generate_session_title(query))
+            title = ""
+            if isinstance(state, dict):
+                title = str(state.get("session_title") or "").strip()
+            set_title(session_id, title or generate_session_title(query))
     except Exception as exc:  # noqa: BLE001
         logger.warning("[ChatService] set title failed: %s", exc)
     meta: dict[str, Any] = {"branch": "", "anchor": None}
     try:
         from trace import store as trace_store
         meta = trace_store.last_turn_meta(session_id) or meta
-        if not meta.get("anchor"):
-            turn = trace_read.find_turn(session_id, query) or {}
+        if not meta.get("anchor") and isinstance(state, dict) and state.get("trace_index") is not None:
             meta = {
-                "branch": turn.get("branch") or "",
+                "branch": "",
                 "anchor": {
-                    "date": turn.get("date"),
-                    "turn_index": turn.get("turn_index"),
-                } if turn else None,
+                    "trace_file": state.get("trace_file") or "",
+                    "trace_index": state.get("trace_index"),
+                },
             }
     except Exception as exc:  # noqa: BLE001
         logger.warning("[ChatService] build meta failed: %s", exc)
@@ -192,33 +205,15 @@ def _finish_turn(session_id: str, query: str, answer: str,
 
 def _default_ask_stream(request: ChatRequest, *,
                         provider: Any = None, message_sink: Any = None,
-                        ops_registry: Any = None, stop_check=None):
+                        ops_registry: Any = None, stop_check=None,
+                        state_out: dict | None = None):
     # Workflow 负责记录 user、stage/trace 与中断回滚；assistant 由 _finish_turn 统一落盘。
     return iter_run_turn(
         request.session_id, request.query,
         provider=provider, message_sink=message_sink,
         ops_registry=ops_registry, persist_assistant=False,
-        retry=request.retry, stop_check=stop_check,
+        retry=request.retry, stop_check=stop_check, state_out=state_out,
     )
-
-
-def _rollback_retry_if_same_query(session_id: str, query: str,
-                                  sink: Any = None) -> None:
-    """保留外层「重新回答」语义：上一轮 user 与本次 query 相同时先回滚上一轮。"""
-    target = sink if sink is not None else session_store
-    get_recent = getattr(target, "get_recent", None)
-    rollback = getattr(target, "rollback_last_user_message", None)
-    if not callable(get_recent) or not callable(rollback):
-        return
-    try:
-        rows = get_recent(session_id)
-    except Exception:  # noqa: BLE001
-        return
-    for row in reversed(rows or []):
-        if row.get("role") == "user":
-            if str(row.get("content") or "").strip() == str(query or "").strip():
-                rollback(session_id)
-            break
 
 
 def stream_turn(request: ChatRequest, ask_stream_func=None, *,
@@ -229,11 +224,12 @@ def stream_turn(request: ChatRequest, ask_stream_func=None, *,
     调用方需先 acquire_turn_lock_lease（或兼容的 acquire_turn_lock）；
     停止/异常/断连在这里统一回滚与清理。
     """
+    state: dict = {}
     if ask_stream_func is None:
         def ask_stream_func(req, **kwargs):
             return _default_ask_stream(
                 req, provider=provider, message_sink=message_sink,
-                ops_registry=ops_registry, **kwargs)
+                ops_registry=ops_registry, state_out=state, **kwargs)
 
     sid = request.session_id
     sink = message_sink if message_sink is not None else session_store
@@ -244,8 +240,6 @@ def stream_turn(request: ChatRequest, ask_stream_func=None, *,
     stream = None
     try:
         _rollback_user(sid, sink)
-        if request.retry:
-            _rollback_retry_if_same_query(sid, request.query, sink)
         try:
             stream = ask_stream_func(request, stop_check=probe)
             for chunk in stream:
@@ -276,7 +270,7 @@ def stream_turn(request: ChatRequest, ask_stream_func=None, *,
             completed = True
             return
         try:
-            meta = _finish_turn(sid, request.query, "".join(parts), sink)
+            meta = _finish_turn(sid, request.query, "".join(parts), sink, state=state)
         except Exception as exc:  # noqa: BLE001
             logger.error("[ChatService] finish turn failed: %s", exc)
             _rollback_user(sid, sink)

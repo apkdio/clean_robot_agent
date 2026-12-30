@@ -1,4 +1,12 @@
-"""会话消息落盘：按创建日期分目录的 jsonl，一轮以 assistant 结尾。"""
+"""会话消息落盘：按创建日期分目录的 jsonl，一轮以 assistant 结尾。
+
+每条消息字段：
+  role: user / assistant / tool / summary
+  content / ts（+08:00 ISO）
+  turn_index（context 轮次，重答覆盖复用）/ msg_index（轮内序号）
+  trace_file（<YYYYMMDD>/<session_id>）/ trace_index（本 context 轮关联的 trace_index 列表）
+  retry: true（重答轮消息）
+"""
 from __future__ import annotations
 
 import json
@@ -6,12 +14,12 @@ import os
 import re
 import threading
 import uuid
-from datetime import datetime
 from pathlib import Path
 
 from common.config import resolve_path
+from common.time_utils import now, now_iso
 
-ROLES = ("user", "assistant", "tool")
+ROLES = ("user", "assistant", "tool", "summary")
 _TS_FORMAT = "%Y%m%d_%H%M"
 _TS_SUFFIX_RE = re.compile(r"_(\d{8}_\d{4})$")
 _lock = threading.RLock()
@@ -69,6 +77,7 @@ def list_sessions() -> list[dict]:
             created = ""
             if match:
                 try:
+                    from datetime import datetime
                     created = datetime.strptime(
                         match.group(1), _TS_FORMAT).isoformat(timespec="minutes")
                 except ValueError:
@@ -125,9 +134,9 @@ def _find_file(session_id: str) -> str | None:
 
 
 def _new_file(session_id: str) -> str:
-    now = datetime.now()
-    day = now.strftime("%Y%m%d")
-    created = now.strftime(_TS_FORMAT)
+    clock = now()
+    day = clock.strftime("%Y%m%d")
+    created = clock.strftime(_TS_FORMAT)
     return os.path.join(_root(), day, "%s_%s.jsonl" % (_safe_session_id(session_id), created))
 
 
@@ -233,16 +242,159 @@ def _read_rows(path: str) -> list[tuple[str, dict]]:
     return rows
 
 
-def append_message(session_id: str, role: str, content: str, **meta) -> None:
+def _read_messages(path: str | None) -> list[dict]:
+    return [msg for _raw, msg in _read_rows(path or "")]
+
+
+def _write_messages(path: str, rows: list[dict]) -> bool:
+    tmp = path + ".tmp"
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as f:
+            for msg in rows:
+                f.write(json.dumps(msg, ensure_ascii=False, default=str) + "\n")
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
+        return False
+
+
+def _turn_index(msg: dict) -> int | None:
+    value = msg.get("turn_index")
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+turn_index_of = _turn_index
+
+
+def _msg_index(msg: dict) -> int | None:
+    value = msg.get("msg_index")
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def _group_rows(rows: list[dict]) -> list[dict]:
+    """按 context turn_index 分组；旧数据无该字段时按 user 边界兜底分组。"""
+    has_turn = any(_turn_index(msg) is not None for msg in rows)
+    groups: list[dict] = []
+    if has_turn:
+        by_index: dict[int, dict] = {}
+        for pos, msg in enumerate(rows):
+            idx = _turn_index(msg)
+            if idx is None:
+                idx = groups[-1]["turn_index"] if groups else 0
+            group = by_index.get(idx)
+            if group is None:
+                group = {"turn_index": idx, "indices": []}
+                by_index[idx] = group
+                groups.append(group)
+            group["indices"].append(pos)
+        return groups
+    current = None
+    for pos, msg in enumerate(rows):
+        if msg.get("role") == "user" or current is None:
+            current = {"turn_index": len(groups) + 1, "indices": []}
+            groups.append(current)
+        current["indices"].append(pos)
+    return groups
+
+
+def _valid_turn_roles(roles: list[str]) -> bool:
+    """完整 turn 序列：user (assistant tool+)* assistant（允许一轮多次工具调用）。"""
+    if len(roles) < 2 or roles[0] != "user" or roles[-1] != "assistant":
+        return False
+    i = 1
+    while i < len(roles) - 1:
+        if roles[i] != "assistant":
+            return False
+        i += 1
+        if i >= len(roles) or roles[i] != "tool":
+            return False
+        while i < len(roles) and roles[i] == "tool":
+            i += 1
+    return roles[-1] == "assistant"
+
+
+def _normalize_trace_index(value) -> list[int] | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return None
+    items = [value] if isinstance(value, int) else list(value) if isinstance(value, (list, tuple)) else []
+    out = sorted({int(v) for v in items if isinstance(v, int) and not isinstance(v, bool)})
+    return out
+
+
+def last_turn_index(session_id: str) -> int:
+    """当前会话已落盘的最大 context turn_index；无则 0。"""
+    rows = _read_messages(_file_for(session_id))
+    return max((_turn_index(msg) for msg in rows if _turn_index(msg) is not None), default=0)
+
+
+def next_turn_index(session_id: str) -> int:
+    return last_turn_index(session_id) + 1
+
+
+def last_turn_user_text(session_id: str) -> str:
+    """最后一条带 user 的 context 消息内容（供重答同 query 判定）。"""
+    rows = _read_messages(_file_for(session_id))
+    for msg in reversed(rows):
+        if msg.get("role") == "user":
+            return str(msg.get("content") or "")
+    return ""
+
+
+def append_message(session_id: str, role: str, content: str, *,
+                   turn_index: int | None = None,
+                   msg_index: int | None = None,
+                   trace_file: str | None = None,
+                   trace_index=None,
+                   retry: bool | None = None,
+                   **meta) -> None:
     role = str(role or "").strip().lower()
     if role not in ROLES:
         raise ValueError("role 不在闭集内：%r" % role)
     text = "" if content is None else str(content)
-    msg = {"role": role, "content": text,
-           "ts": datetime.now().isoformat(timespec="seconds")}
-    msg.update(meta)
+    trace_indices = _normalize_trace_index(trace_index)
     with _lock:
         path = _file_for(session_id, create=True)
+        rows = _read_messages(path)
+        if turn_index is None:
+            last = max((_turn_index(m) or 0 for m in rows), default=0)
+            if role == "user" or last <= 0:
+                turn_index = last + 1
+            elif role == "summary":
+                turn_index = last
+            else:
+                last_ti = _turn_index(rows[-1]) if rows else None
+                turn_index = last_ti if last_ti is not None else last
+                if turn_index <= 0:
+                    turn_index = 1
+        if msg_index is None:
+            same = [m for m in rows if _turn_index(m) == turn_index]
+            msg_index = max((_msg_index(m) or 0 for m in same), default=0) + 1
+        msg = dict(meta)
+        msg.update({
+            "role": role,
+            "content": text,
+            "ts": now_iso(),
+            "turn_index": int(turn_index),
+            "msg_index": int(msg_index),
+        })
+        if trace_file:
+            msg["trace_file"] = str(trace_file)
+        if trace_indices is not None:
+            msg["trace_index"] = trace_indices
+        if retry:
+            msg["retry"] = True
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(msg, ensure_ascii=False, default=str) + "\n")
@@ -252,7 +404,7 @@ def get_recent(session_id: str, n: int | None = None) -> list[dict]:
     path = _file_for(session_id)
     if not path:
         return []
-    rows = [msg for _raw, msg in _read_rows(path)]
+    rows = _read_messages(path)
     if n is not None and n > 0:
         rows = rows[-n:]
     return rows
@@ -290,68 +442,90 @@ def delete_session(session_id: str) -> bool:
         return had_file
 
 
-def rollback_last_user_message(session_id: str) -> int:
-    """删除最后一条 user 及其后的消息；用于 retry / 停止回滚。"""
+def rollback_turn(session_id: str, turn_index: int | None = None) -> dict:
+    """删除指定（默认最后一个）context 轮次及覆盖到该轮的 summary。
+
+    返回 {"turn_index", "removed", "trace_indices"}；无变化返回 {}。
+    用于重答覆盖、停止/异常回滚。
+    """
     with _lock:
         path = _file_for(session_id)
         if not path or not os.path.isfile(path):
-            return 0
-        parsed = _read_rows(path)
-        cutoff = None
-        for index in range(len(parsed) - 1, -1, -1):
-            if parsed[index][1].get("role") == "user":
-                cutoff = index
-                break
-        if cutoff is None:
-            return 0
-        kept = parsed[:cutoff]
-        removed = len(parsed) - len(kept)
+            return {}
+        rows = _read_messages(path)
+        if not rows:
+            return {}
+        groups = _group_rows(rows)
+        if not groups:
+            return {}
+        if turn_index is None:
+            target_group = groups[-1]
+        else:
+            target_group = next(
+                (g for g in groups if g.get("turn_index") == int(turn_index)), None)
+        if target_group is None:
+            return {}
+        target = int(target_group["turn_index"])
+        remove = set(target_group["indices"])
+        has_field_turns = any(_turn_index(m) is not None for m in rows)
+        if has_field_turns:
+            for i, msg in enumerate(rows):
+                ti = _turn_index(msg)
+                if msg.get("role") == "summary" and ti is not None and ti >= target:
+                    remove.add(i)
+        removed_msgs = [rows[i] for i in sorted(remove)]
+        kept = [msg for i, msg in enumerate(rows) if i not in remove]
+        trace_indices = sorted({
+            int(v) for msg in removed_msgs
+            for v in (msg.get("trace_index") or [])
+            if isinstance(v, int) and not isinstance(v, bool)
+        })
         if not kept:
             delete_session(session_id)
-            return removed
-        tmp = path + ".tmp"
-        try:
-            with open(tmp, "w", encoding="utf-8") as f:
-                for raw, _msg in kept:
-                    f.write(raw + "\n")
-            os.replace(tmp, path)
-        except OSError:
-            try:
-                if os.path.exists(tmp):
-                    os.remove(tmp)
-            except OSError:
-                pass
-            return 0
-        return removed
+        elif not _write_messages(path, kept):
+            return {}
+        return {"turn_index": target, "removed": len(removed_msgs),
+                "trace_indices": trace_indices}
+
+
+def rollback_last_user_message(session_id: str) -> int:
+    """兼容入口：回滚最后一个 context 轮次，返回删除条数。"""
+    result = rollback_turn(session_id)
+    return int(result.get("removed") or 0)
 
 
 def cleanup_interrupted_turn(session_id: str) -> int:
-    """回滚末尾未以 assistant 结尾的轮次；回滚后会话为空则删除整个会话文件。"""
+    """清理尾部未完成的 turn（不在合法 role 枚举内则整轮删除）。
+
+    合法序列：user, assistant | user, (assistant, tool+)*, assistant；
+    末尾允许附加 summary（不参与枚举校验）。summary 本身不会被误删。
+    """
     with _lock:
         path = _file_for(session_id)
         if not path:
             return 0
-        parsed = _read_rows(path)
-        if not parsed or parsed[-1][1].get("role") == "assistant":
+        rows = _read_messages(path)
+        if not rows:
             return 0
-        cut = len(parsed)
-        while cut > 0 and parsed[cut - 1][1].get("role") != "assistant":
-            cut -= 1
-        removed = len(parsed) - cut
-        if cut == 0:
-            delete_session(session_id)
-            return removed
-        tmp = path + ".tmp"
-        try:
-            with open(tmp, "w", encoding="utf-8") as f:
-                for raw, _msg in parsed[:cut]:
-                    f.write(raw + "\n")
-            os.replace(tmp, path)
-        except OSError:
-            try:
-                if os.path.exists(tmp):
-                    os.remove(tmp)
-            except OSError:
-                pass
-            return 0
+        removed = 0
+        while rows:
+            groups = _group_rows(rows)
+            if not groups:
+                break
+            last = groups[-1]
+            group_msgs = [rows[i] for i in last["indices"]]
+            roles = [str(msg.get("role") or "") for msg in group_msgs]
+            core = list(roles)
+            while core and core[-1] == "summary":
+                core.pop()
+            if _valid_turn_roles(core):
+                break
+            remove = set(last["indices"])
+            rows = [msg for i, msg in enumerate(rows) if i not in remove]
+            removed += len(remove)
+        if removed:
+            if not rows:
+                delete_session(session_id)
+            else:
+                _write_messages(path, rows)
         return removed

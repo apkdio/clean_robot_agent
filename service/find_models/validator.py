@@ -257,9 +257,3 @@ def validate_find_models_business(args: dict, ctx: Any = None) -> dict | OpError
                 )
 
     return args
-
-
-def validate_find_models(args: dict | None, ctx: Any = None) -> dict | OpError:
-    from .tool import FindModelsTool
-
-    return FindModelsTool.validate_args(args, ctx)

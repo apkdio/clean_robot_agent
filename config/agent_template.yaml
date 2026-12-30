@@ -24,6 +24,8 @@ context:
   max_history_msgs: 8
   max_history_tokens: 2000
   max_context_tokens: 4000
+  summary_every_turns: 3
+  summary_max_chars: 1000
 
 decision:
   allowed_ops:

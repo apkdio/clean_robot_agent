@@ -9,8 +9,8 @@ from trace import read
 def render_turn(turn: dict) -> str:
     lines = []
     lines.append("turn %s | v%s | %s | %s" % (
-        turn.get("turn_index"), turn.get("v"), turn.get("ts"),
-        turn.get("session_id")))
+        turn.get("trace_index", turn.get("turn_index")), turn.get("v"),
+        turn.get("ts"), turn.get("session_id")))
     lines.append("query: %s" % (turn.get("query") or ""))
     if turn.get("branch"):
         lines.append("branch: %s | tag: %s" % (turn.get("branch"), turn.get("tag")))

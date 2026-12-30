@@ -6,8 +6,11 @@ from dataclasses import dataclass
 from typing import Any
 
 from common.config import require_config_value
+from common.logging import get_logger
+from common.time_utils import format_minute
 from context.turn_context import TurnContext
 
+logger = get_logger("context.builder")
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 
@@ -53,21 +56,74 @@ def _trim_to_tokens(text: str, max_tokens: int) -> str:
     return (text[:lo] + marker) if lo < len(text) else text[:lo]
 
 
-def _sanitize_history(history: list | None, raw_query: str) -> list[dict]:
+def _split_summary(raw: list | None, turn_ctx: Any) -> tuple[str, str, list]:
+    """拆出最新 summary 与其后的消息；返回 (summary_text, summary_ts, raw_entries)。"""
+    items = list(raw or [])
+    tc_summary = getattr(turn_ctx, "history_summary", None)
+    tc_text = ""
+    tc_ts = ""
+    if isinstance(tc_summary, dict):
+        tc_text = str(tc_summary.get("content") or tc_summary.get("text") or "").strip()
+        tc_ts = str(tc_summary.get("ts") or "")
+    elif isinstance(tc_summary, str):
+        tc_text = tc_summary.strip()
+
+    last_summary_idx = None
+    last_summary = None
+    for idx, item in enumerate(items):
+        if isinstance(item, dict) and str(item.get("role") or "").lower() == "summary":
+            last_summary = item
+            last_summary_idx = idx
+
+    if last_summary_idx is not None:
+        text = str((last_summary or {}).get("content") or "").strip() or tc_text
+        ts = str((last_summary or {}).get("ts") or "") or tc_ts
+        entries = [it for it in items[last_summary_idx + 1:]
+                   if not (isinstance(it, dict)
+                           and str(it.get("role") or "").lower() == "summary")]
+        return text, ts, entries
+    if tc_text:
+        covered = None
+        if isinstance(tc_summary, dict):
+            covered = tc_summary.get("turn_index")
+        if isinstance(covered, int) and not isinstance(covered, bool):
+            entries = [it for it in items
+                       if not (isinstance(it, dict)
+                               and str(it.get("role") or "").lower() == "summary")
+                       and (it.get("turn_index") is None
+                            or not isinstance(it.get("turn_index"), int)
+                            or it.get("turn_index") > covered)]
+        else:
+            entries = items
+        return tc_text, tc_ts, entries
+    return "", "", items
+
+
+def _sanitize_history(history: list | None, raw_query: str,
+                      current_turn_index: int | None = None) -> list[dict]:
     out = []
+    query = (raw_query or "").strip()
     for item in history or []:
         if not isinstance(item, dict):
             continue
         role = str(item.get("role") or "").strip().lower()
-        if role not in ("user", "assistant"):
+        if role not in ("user", "assistant", "tool"):
             continue
         if item.get("blocked"):
+            continue
+        if (current_turn_index is not None
+                and item.get("turn_index") == current_turn_index):
             continue
         content = str(item.get("content") or "").strip()
         if not content:
             continue
-        out.append({"role": role, "content": content})
-    if out and out[-1].get("role") == "user" and out[-1].get("content") == (raw_query or "").strip():
+        row = {"role": role, "content": content}
+        if item.get("ts"):
+            row["ts"] = item.get("ts")
+        if item.get("name"):
+            row["name"] = item.get("name")
+        out.append(row)
+    if out and out[-1].get("role") == "user" and out[-1].get("content") == query:
         out.pop()
     return out
 
@@ -89,7 +145,7 @@ def _select_history(entries: list[dict], *, max_msgs: int,
         cost = estimate_tokens(content)
         if used + cost > max_tokens:
             remaining = max_tokens - used
-            if remaining > 0 and not selected and item.get("role") != "tool":
+            if remaining > 0 and not selected:
                 clipped = _trim_to_tokens(content, remaining)
                 if clipped:
                     selected.append({**item, "content": clipped})
@@ -101,6 +157,25 @@ def _select_history(entries: list[dict], *, max_msgs: int,
     if len(selected) < len(entries):
         truncated = True
     return selected, truncated
+
+
+def append_message(sink: Any, session_id: str, role: str, content: str,
+                   **meta) -> bool:
+    """通过注入的 message_sink 写一条消息；sink 缺失/失败只告警不抛出。"""
+    if sink is None:
+        return False
+    fn = getattr(sink, "append_message", None)
+    if not callable(fn) and callable(sink):
+        fn = sink
+    if not callable(fn):
+        return False
+    try:
+        fn(session_id, role, content, **meta)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[Context] append %s message failed: %s",
+                       role, type(exc).__name__)
+        return False
 
 
 def load_history(source: Any, turn_ctx: Any) -> list[dict]:
@@ -135,26 +210,52 @@ def _escape_history_markers(text: str) -> str:
         str(text or "")
         .replace("[会话开始]", "［会话开始］")
         .replace("[会话结束]", "［会话结束］")
+        .replace("[历史摘要]", "［历史摘要］")
     )
 
 
-def format_history(entries: list[dict]) -> str:
-    """将裁剪后的历史消息格式化为带边界的历史文本块。"""
-    if not entries:
-        return "（无历史会话）"
+def format_message_line(item: dict, *, allow_tool: bool = True,
+                        max_chars: int | None = None) -> str:
+    """格式化单条历史消息行（含可选的时间前缀/工具名）；空内容或未知角色返回空串。"""
+    role = str(item.get("role") or "")
+    if role not in ("user", "assistant", "tool"):
+        return ""
+    if role == "tool" and not allow_tool:
+        return ""
+    content = _escape_history_markers(item.get("content") or "").strip()
+    if not content:
+        return ""
+    if max_chars is not None and max_chars > 0 and len(content) > max_chars:
+        content = content[:max_chars]
+    if role == "user":
+        label = "User"
+    elif role == "assistant":
+        label = "Assistant"
+    else:
+        name = str(item.get("name") or "").strip()
+        label = ("Tool(%s)" % name) if name else "Tool"
+    stamp = format_minute(item.get("ts"))
+    prefix = ("[%s] " % stamp) if stamp else ""
+    return "%s%s: %s" % (prefix, label, content)
+
+
+def format_history(entries: list[dict], *,
+                   summary_text: str = "", summary_ts: str = "") -> str:
+    """将裁剪后的历史消息格式化为带边界的历史文本块（summary 在前，后续 history 在后）。"""
     lines: list[str] = []
-    for item in entries:
-        role = item.get("role")
-        content = _escape_history_markers(item.get("content") or "").strip()
-        if not content:
-            continue
-        if role == "user":
-            lines.append("User: " + content)
-        elif role == "assistant":
-            lines.append("Assistant: " + content)
-    if not lines:
-        return "（无历史会话）"
-    return "[会话开始]\n" + "\n".join(lines) + "\n[会话结束]"
+    for item in entries or []:
+        line = format_message_line(item)
+        if line:
+            lines.append(line)
+    summary = _escape_history_markers(summary_text or "").strip()
+    parts: list[str] = []
+    if summary:
+        stamp = format_minute(summary_ts)
+        prefix = ("[%s] " % stamp) if stamp else ""
+        parts.append("[历史摘要]\n%sSummary: %s" % (prefix, summary))
+    if lines:
+        parts.append("[会话开始]\n" + "\n".join(lines) + "\n[会话结束]")
+    return "\n\n".join(parts) if parts else "（无历史会话）"
 
 
 def make_history(
@@ -169,13 +270,17 @@ def make_history(
     raw = history
     if raw is None and history_source is not None:
         raw = _load_history(history_source, turn_ctx)
-    entries = _sanitize_history(raw or [], turn_ctx.raw_query)
+    summary_text, summary_ts, raw_entries = _split_summary(raw, turn_ctx)
+    entries = _sanitize_history(
+        raw_entries, turn_ctx.raw_query,
+        getattr(turn_ctx, "turn_index", None))
     selected, truncated = _select_history(
         entries,
         max_msgs=active_budget.max_history_msgs,
         max_tokens=active_budget.max_history_tokens,
     )
-    return format_history(selected), {
+    return format_history(
+        selected, summary_text=summary_text, summary_ts=summary_ts), {
         "history_msgs": len(selected),
         "truncated": bool(truncated),
     }

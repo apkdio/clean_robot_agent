@@ -102,7 +102,9 @@ Copy-Item config\chroma_template.yaml config\chroma.yaml
 
 ## 运行 workflow
 
-当前 MVP 的 Stage 链：`inject_guard` → `record_user` → `decision_loop` → `ops_loop` → `generation`。
+当前 MVP 的 Stage 链：`inject_guard` → `summary` → `record_user` → `decision_loop` → `ops_loop` → `generation`。
+`SummaryStage` 在 `DecisionLoop` 前按已完成轮次（`context.summary_every_turns`，默认 3）滚动生成会话摘要：摘要只总结 user/assistant（不含 tool），作为 `role="summary"` 消息挂到被覆盖的最后一轮末尾，并写入 `TurnContext.history_summary`；`make_history` 注入「最新 summary + summary 之后的普通历史」，不向用户展示。摘要调用通过 `CallSpec.reasoning={"effort": "none"}`（OpenRouter `reasoning` 顶层参数经 SDK `extra_body` 透传）关闭思考，减少等待；DecisionLoop/OpsLoop 不携带该覆盖项。
+会话标题由 `DecisionLoop` 在首轮且会话尚无标题时基于当前 query/历史可选产出 `session_title`（MainDecision schema 的可选字段，模型可按需输出，写入 `TurnContext.session_title` 并随 `state_out` 交给 `chat_service` 落 `.meta.json`）；若 DL 未产出或异常，则回退到 `query[:20]` 截断。已有标题不会覆盖。
 主决策提示词在 `prompts/main_decision_system.md` / `prompts/main_decision_user.md`，动态内容用 `$tool_menu`、`$reason_enums`、`$schema`、`$history`、`$raw_query` 占位，由 `common/prompts.py` 的 `string.Template` 风格校验并填充（缺参/残留/多余参数报错，空值显式渲染为 `无`）；完整 MainDecision schema 与互斥状态机由 `stages/decision_loop.py` 内的 `build_main_decision_schema` / `DecisionValidator` 维护；Ops Loop 提示词在 `prompts/ops_loop_system.md` / `prompts/ops_loop_user.md`，内嵌 `$tool_skill`；各 service 不再手写 `prompt.md`，而是继承 `service/base/tool_template.py::ToolTemplate`，由 DTO 声明动态生成 Tool prompt 并通过 `_run`（`validate_args -> execute`）串联校验与执行；`service/__init__.py` 的 `SERVICE_MANIFEST` 直接汇总各 `ToolTemplate` 子类，`bootstrap_services(allowed_ops)` 显式注册 `tool.run` 并校验 `decision.allowed_ops == manifest`（不一致直接 fail-fast）；
 主 DecisionLoop Stage 只做理解、场景判断和工具选择：由代码完成 JSON/schema 校验、互斥状态机校验（场景 + 工具）和最多 3 次尝试（1 次正常 + 2 次修复），不提取/校验 `args`，也不加载各服务参数 prompt；校验失败时只把 `assistant(上次原文) + user(校验反馈)` 放进 Stage 内存工作消息重试，不写入会话历史。
 `domain=robot` 选定工具后都会进入 `execute_ops` 状态并 Handoff 给 `ops_loop`。DecisionLoop 只把选中的工具名写入 `ctx.ops={"name": ...}`，并在 `route.ops` 记录选择来源与 `decision_loop` 校验结果。
@@ -117,7 +119,7 @@ OpsLoop 的工具结果会包在 `<<<UNTRUSTED_EXTERNAL_DATA>>>` / `<<<END_UNTRU
 主 DecisionLoop 与 OpsLoop 的 provider 故障 / 尝试耗尽 / 非法输出统一返回固定拒答 `REFUSE_REPLY`，不接旧危险词算法兜底；trace 分别写 `decision_loop` / `ops_loop` 的 `refuse_reason`、`route.fallback{kind,reason,stop_reason,attempts}`，通过 `set_outcome("refuse", tag="fallback_refuse")` 落 `branch=refuse`，并在报告里打印 `refuse: reason=...` / `ops_refuse: reason=...`。
 用户停止通过 `TurnContext.stop_check` 贯通 `chat_service -> workflow.iter_run -> StageRunner/TurnContext -> Stage -> LoopProvider`：在 attempt 前、provider 调用后、executor 前后和 Generation 分块间隔检查；命中后以 `TurnStopped` 退出，不落拒答/assistant，Workflow 收尾写 `aborted=true`，`chat_service` 回滚并输出 `[STOPPED]`。
 
-原始 LLM 请求/响应单独落盘到 `data/logs/llm_raw.jsonl`（JSONL，可在 `config/agent.yaml -> llm_raw_log` 配置，或用 `AGENTLOOP_LLM_RAW_LOG` 覆盖路径）：每次调用记录 `stage/session_id/turn_index/model/request.messages/request.params/response.text/response.reasoning/response.finish_reason/response.usage/error/ms`，且 `request.messages` 中每条消息在 `role` 后附带 `loop_stage`（`decision_loop` / `ops_loop`）便于区分阶段；不记录 API Key，mock transport 默认不写。
+原始 LLM 请求/响应单独落盘到 `data/logs/llm_raw.jsonl`（JSONL，可在 `config/agent.yaml -> llm_raw_log` 配置，或用 `AGENTLOOP_LLM_RAW_LOG` 覆盖路径）：每次调用记录 `stage/session_id/turn_index/model/request.messages/request.params/response.text/response.reasoning/response.finish_reason/response.usage/error/ms`，且 `request.messages` 中每条消息在 `role` 后附带 `loop_stage`（`decision_loop` / `ops_loop` / `summary`）便于区分阶段；不记录 API Key，mock transport 默认不写。
 JSON 解析使用增强版 `parse_json_object`：支持纯 JSON、Markdown 代码块、前后解释文本、多个对象以及对象尾逗号；同时将默认 `max_tokens` 提升到 2048，避免 reasoning 模型把输出预算耗在 reasoning_tokens 上导致 content 为空。
 
 Trace 闭集已按 Loop 版本收敛（见 `trace/schema.py`）：
@@ -143,9 +145,11 @@ Python 入口：`workflow.run_turn(session_id, query)`（流式用 `workflow.ite
 最外层会话入口在 `app_service/chat_service.py`：`ChatRequest(query, session_id, retry=False)` → `stream_turn(...)` 产出 `TurnEvent(delta/error/stopped/meta/done)`；负责会话锁 `acquire_turn_lock_lease/refresh_turn_lock/release_turn_lock`（token 校验 + 租约过期回收）、停止标志 `set_stop/is_stopped/clear_stop`（按 turn 生命周期清理，不设固定 TTL）、流式 chunk 透传、异常/停止回滚（含 `_finish_turn` 异常转 error+done）、孤儿 user 清理、assistant 落盘（Workflow 以 `persist_assistant=False` 避免重复写）、首轮标题与 trace meta（branch/anchor）。在无独立标题模型时标题默认取 query 前 20 字。
 会话 meta（`title`）与会话文件放在同一日期目录下的 `<session>_<ts>.meta.json`。
 
-会话消息按轮落盘到 `data/context/<YYYYMMDD>/<session_id>_<YYYYMMDD_HHMM>.jsonl`（每行一条 JSON，角色为 `user` / `assistant` / `tool`），meta 文件为同目录 `<session_id>_<YYYYMMDD_HHMM>.meta.json`（title），
-目录可用环境变量 `AGENTLOOP_CONTEXT_DIR` 覆盖。一轮以 assistant 回复结尾；异常、流中断或上次崩溃留下的未完成轮次会自动回滚，
-回滚后会话为空时自动删除整个会话文件。
+会话消息按轮落盘到 `data/context/<YYYYMMDD>/<session_id>_<YYYYMMDD_HHMM>.jsonl`（每行一条 JSON，角色为 `user` / `assistant` / `tool` / `summary`），
+每条消息带 `ts`（+08:00）、`turn_index`（context 会话轮次，重答覆盖复用）、`msg_index`（轮内序号）、`trace_file`（`<YYYYMMDD>/<session_id>`）与 `trace_index`（本 context 轮关联的 trace_index 列表；重答时合并旧尝试，如 `[3,4]`）；重答轮消息额外标 `retry: true`。
+meta 文件为同目录 `<session_id>_<YYYYMMDD_HHMM>.meta.json`（title），目录可用环境变量 `AGENTLOOP_CONTEXT_DIR` 覆盖。
+一轮合法序列为 `user, (assistant, tool+)*, assistant`（末尾允许 `summary`）；异常、流中断或上次崩溃留下的未完成轮次按此白名单自动回滚清理，回滚时覆盖到该轮的 summary 一并删除；回滚后会话为空时自动删除整个会话文件。
+Trace 按会话单文件落盘（固定在首次创建的日期目录 `<YYYYMMDD>/<session_id>/<session_id>.jsonl`，跨天追加同一文件）；trace 记录使用 `trace_index`（会话内单调、重答不复用）与 `context_turn_index` 对齐 context 轮次。
 
 ## 启动 Flask 服务
 
@@ -164,13 +168,13 @@ D:\clean_robot_agent\clean_robot_agentloop\.venv\Scripts\python.exe D:\clean_rob
 
 - 默认端口 `5050`（`PORT` 可覆盖）；默认使用真实 `LoopProvider`（只读取配置指定的 `robot_key`，不存在时不回退到其他 key 变量；支持项目根目录 `.env` 配置，且不覆盖已有环境变量），本地调试可设 `AGENTLOOP_PROVIDER=mock` 使用 mock LLM。
   - `.env` 示例：`robot_key=你的key`（`.env` 已在 `.gitignore` 中忽略）。
-- 前端 `webapp/templates/index.html` 基于外层项目复制改造：移除知识库管理按钮/抽屉及上传、清空、状态相关逻辑，保留聊天、历史会话、停止/重答与反馈条；欢迎区通过 `display` 显隐而不是删除节点；只有收到 `meta` 且正常结束才挂反馈条，错误帧/非 2xx/连接失败恢复重答按钮且不挂反馈条；历史消息只渲染 user/assistant（跳过 tool 角色），已移除遗留 typing DOM；反馈条服务端字段做 HTML 转义；`webapp/static/vendor/`（FontAwesome、marked.min.js）保留本地依赖；`/` 注入 `feedback_reasons` 后 `render_template`。
+- 前端 `webapp/templates/index.html` 基于外层项目复制改造：移除知识库管理按钮/抽屉及上传、清空、状态相关逻辑，保留聊天、历史会话、停止/重答与反馈条；欢迎区通过 `display` 显隐而不是删除节点；只有收到 `meta` 且正常结束才挂反馈条，错误帧/非 2xx/连接失败恢复重答按钮且不挂反馈条；历史消息只渲染 user/assistant（跳过 tool 与 summary 角色，summary 仅后端注入），已移除遗留 typing DOM；反馈条服务端字段做 HTML 转义；`webapp/static/vendor/`（FontAwesome、marked.min.js）保留本地依赖；`/` 注入 `feedback_reasons` 后 `render_template`。
 - 已接接口：
   - `GET /`：聊天页（含历史会话抽屉和反馈条）；
   - `GET /api/health`、`GET /api/config`（返回 `mode / mode_label / model / collection_name`）；
   - `POST /api/chat/stream`：JSON `{query, session_id?, retry?}`，SSE 输出 `data: "delta"` / `event: meta` / `data: [DONE]`（停止为 `data: [STOPPED]`，错误为 `event: error` 后接 `[DONE]`）；会话级锁被占用返回 409 `status=busy`；`retry=true` 且上一轮 user 与当前 query 相同时按外层语义先回滚上一轮再重答；流响应通过 `Response.call_on_close` + 生成器 `finally` 幂等释放锁和停止标志（覆盖生成器未启动/断连/响应构造异常）；
   - `POST /api/chat/stop`：设置停止标志；
-  - `POST /api/feedback`：反馈校验与 Trace feedback sidecar 写入（原因枚举与前端一致）；
+  - `POST /api/feedback`：接收 `trace_file + trace_index` 定位轮次并写 Trace feedback sidecar（原因枚举与前端一致），返回也带 `trace_file/trace_index`；
   - `GET /api/sessions`、`GET /api/sessions/<sid>/messages`、`DELETE /api/sessions/<sid>`。
 - 暂未接入：`/api/ingest`、`/api/reset`、`/api/stats`（页面入口已移除，知识入库走命令行 `python -m retrieval.ingest`）。
 

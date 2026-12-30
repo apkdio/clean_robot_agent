@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+OUTER_ROOT = (PROJECT_ROOT.parent / "clean_robot_agent").resolve()
 # 子项目现在也有自己的 service/ 与 webapp/ 包；外层模块路径由 test_no_loaded_first_party_module_from_outer_root 兜底。
 FORBIDDEN_TOP = {"mapper", "gateway", "utils", "function_tools"}
 
@@ -53,7 +54,7 @@ class ImportIsolationTests(unittest.TestCase):
             file_path = Path(path).resolve()
             if file_path.is_relative_to(PROJECT_ROOT):
                 continue
-            if file_path.is_relative_to(PROJECT_ROOT.parent):
+            if file_path.is_relative_to(OUTER_ROOT):
                 self.fail("检测到外层项目模块已加载：%s -> %s" % (name, file_path))
 
 

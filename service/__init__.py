@@ -78,20 +78,6 @@ def render_tool_menu(allowed_ops=None) -> str:
     return "\n".join(lines)
 
 
-def load_service_prompts() -> dict[str, str]:
-    prompts = {}
-    for name in SERVICE_MANIFEST:
-        tool = get_service_tool(name)
-        if tool is not None:
-            prompts[name] = tool.render()
-    return prompts
-
-
-def service_prompt_block() -> str:
-    prompts = load_service_prompts()
-    return "\n\n".join(text for text in prompts.values() if text)
-
-
 def get_service_spec(op_name: str) -> dict | None:
     """按选中的 ops.name 懒加载该服务的 ToolTemplate prompt / args schema / run 入口。"""
     tool = get_service_tool(op_name)
@@ -116,9 +102,7 @@ __all__ = [
     "bootstrap_services",
     "get_service_spec",
     "get_service_tool",
-    "load_service_prompts",
     "render_tool_menu",
-    "service_prompt_block",
     "validate_service_registry",
     "validate_service_tools",
 ]

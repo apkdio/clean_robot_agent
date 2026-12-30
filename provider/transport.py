@@ -6,6 +6,7 @@ import os
 import time
 from typing import Any, Callable
 
+from common.config import env_value
 from common.logging import get_logger
 from provider.types import LLMResponse
 
@@ -169,7 +170,8 @@ class OpenRouterTransport:
     def complete(self, messages: list[dict], *, model: str = "",
                  temperature: float = 0.0, max_tokens: int = 2048,
                  timeout_ms: int = 30000,
-                 response_format: dict | None = None) -> LLMResponse:
+                 response_format: dict | None = None,
+                 reasoning: dict | None = None) -> LLMResponse:
         model_name = model or self.model
         if not model_name:
             raise ProviderConfigError("missing_model")
@@ -183,6 +185,10 @@ class OpenRouterTransport:
         }
         if response_format:
             kwargs["response_format"] = response_format
+        if reasoning is not None:
+            # OpenRouter Chat Completions 的 reasoning 是顶层请求字段；
+            # OpenAI Python SDK 不识别该参数，需通过 extra_body 透传。
+            kwargs["extra_body"] = {"reasoning": dict(reasoning)}
         started = time.perf_counter()
         try:
             resp = self._call_with_retry(

@@ -29,6 +29,7 @@ def call_model_once(
     log_meta = {
         "session_id": lc.session_id,
         "turn_index": lc.turn_index,
+        "trace_index": lc.trace_index,
         "loop_id": lc.loop_id,
     }
     outcome: LoopOutcome = provider.run(

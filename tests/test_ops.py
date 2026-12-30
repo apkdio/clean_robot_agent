@@ -24,14 +24,13 @@ class OpsRegistryTests(unittest.TestCase):
         ))
 
         registry = ExecutorRegistry({"demo": executor})
-        self.assertTrue(registry.has("demo"))
         self.assertIs(registry.get("demo"), executor)
         self.assertIsNone(registry.get("missing"))
 
     def test_registry_local_register_and_validation(self):
         registry = ExecutorRegistry({})
         registry.register("demo", lambda ctx, args: OpReply(text="x"))
-        self.assertTrue(registry.has("demo"))
+        self.assertIsNotNone(registry.get("demo"))
         with self.assertRaises(ValueError):
             registry.register("", lambda ctx, args: None)
         with self.assertRaises(ValueError):

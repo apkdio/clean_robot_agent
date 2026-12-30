@@ -18,6 +18,7 @@ class StageContext:
     system: str = ""
     messages: list[dict] = field(default_factory=list)
     summary: dict = field(default_factory=dict)
+    reasoning: dict | None = None
     loop_result: LoopResult | None = field(default=None, repr=False, compare=False)
 
     def __enter__(self) -> "StageContext":
@@ -26,16 +27,10 @@ class StageContext:
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:
         self.clear()
 
-    def to_messages(self) -> list[dict]:
-        out = []
-        if self.system:
-            out.append({"role": "system", "content": self.system})
-        out.extend(dict(m) for m in self.messages)
-        return out
-
     def call_spec(self) -> CallSpec:
-        """导出当前 Stage 单轮模型调用所需的 (stage, system) 契约。"""
-        return CallSpec(stage=self.stage, system=self.system)
+        """导出当前 Stage 单轮模型调用所需的 (stage, system, reasoning) 契约。"""
+        return CallSpec(stage=self.stage, system=self.system,
+                        reasoning=self.reasoning)
 
     def set_context(
         self,
@@ -79,6 +74,7 @@ class StageContext:
         loop = LoopContext(
             session_id=self.turn_ctx.session_id,
             turn_index=self.turn_ctx.turn_index,
+            trace_index=getattr(self.turn_ctx, "trace_index", None),
             stage=self.stage,
             budgets=merged_budgets,
         )

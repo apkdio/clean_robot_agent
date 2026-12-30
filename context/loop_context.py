@@ -28,6 +28,7 @@ class LoopContext:
 
     session_id: str = ""
     turn_index: int | None = None
+    trace_index: int | None = None
     loop_id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     stage: str = ""
     budgets: dict = field(default_factory=dict)

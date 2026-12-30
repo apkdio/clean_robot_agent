@@ -4,9 +4,9 @@ from __future__ import annotations
 import json
 import os
 import threading
-from datetime import datetime
 
 from common.logging import get_logger
+from common.time_utils import now_iso
 from trace import paths
 
 logger = get_logger("trace.sidecar")
@@ -27,6 +27,8 @@ def _lock_for(path: str) -> threading.Lock:
 
 
 def append_jsonl(path: str, record: dict, durable: bool = False) -> bool:
+    if not path:
+        return False
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with _lock_for(path):
@@ -40,7 +42,8 @@ def append_jsonl(path: str, record: dict, durable: bool = False) -> bool:
         return False
 
 
-_ENVELOPE_KEYS = ("v", "ts", "session_id", "turn_index", "event")
+_ENVELOPE_KEYS = ("v", "ts", "session_id", "trace_index",
+                  "context_turn_index", "trace_file", "event")
 
 
 def event(event_name: str, *, turn: dict | None = None, **facts) -> None:
@@ -51,9 +54,11 @@ def event(event_name: str, *, turn: dict | None = None, **facts) -> None:
         path = paths.path(sid, EVENT_KIND, day=turn.get("_day") or "", create=True)
         rec = {
             "v": SIDE_VERSION,
-            "ts": datetime.now().isoformat(timespec="seconds"),
+            "ts": now_iso(),
             "session_id": sid,
-            "turn_index": turn.get("turn_index"),
+            "trace_index": turn.get("trace_index"),
+            "context_turn_index": turn.get("context_turn_index"),
+            "trace_file": turn.get("trace_file") or "",
             "event": event_name,
         }
         for key, value in (facts or {}).items():
@@ -68,8 +73,21 @@ def event(event_name: str, *, turn: dict | None = None, **facts) -> None:
         logger.warning("[Trace] sidecar event failed: %s", type(exc).__name__)
 
 
-def events_of(session_id: str, day: str = "") -> list[dict]:
-    path = paths.path(session_id, EVENT_KIND, day=day)
+def _sidecar_path(session_id: str, kind: str, day: str = "",
+                  trace_file: str = "", *, create: bool = False) -> str:
+    if trace_file:
+        parsed = paths.path_from_trace_file(trace_file, kind)
+        if parsed:
+            if create:
+                os.makedirs(os.path.dirname(parsed), exist_ok=True)
+            return parsed
+    if not session_id:
+        return ""
+    return paths.path(session_id, kind, day=day, create=create)
+
+
+def events_of(session_id: str, day: str = "", *, trace_file: str = "") -> list[dict]:
+    path = _sidecar_path(session_id, EVENT_KIND, day=day, trace_file=trace_file)
     out = []
     try:
         with open(path, encoding="utf-8") as f:
@@ -86,10 +104,12 @@ def events_of(session_id: str, day: str = "") -> list[dict]:
     return out
 
 
-def prune_turn_events(session_id: str, day: str, turn_index) -> int:
-    path = paths.path(session_id, EVENT_KIND, day=day)
+def prune_turn_events(session_id: str, day: str, turn_index=None, *,
+                      trace_index=None, trace_file: str = "") -> int:
+    path = _sidecar_path(session_id, EVENT_KIND, day=day, trace_file=trace_file)
     if not path or not os.path.isfile(path):
         return 0
+    target = trace_index if trace_index is not None else turn_index
     lock = _lock_for(path)
     if not lock.acquire(blocking=False):
         return -1
@@ -104,7 +124,8 @@ def prune_turn_events(session_id: str, day: str, turn_index) -> int:
                 except ValueError:
                     kept.append(raw if raw.endswith("\n") else raw + "\n")
                     continue
-                if str(rec.get("turn_index")) == str(turn_index):
+                idx = rec.get("trace_index", rec.get("turn_index"))
+                if str(idx) == str(target):
                     removed += 1
                 else:
                     kept.append(raw if raw.endswith("\n") else raw + "\n")
@@ -125,8 +146,10 @@ def prune_turn_events(session_id: str, day: str, turn_index) -> int:
 
 
 def read_chunks(session_id: str, day: str = "", turn_index: int | None = None,
-                step: int | None = None) -> list[dict]:
-    path = paths.path(session_id, CHUNK_KIND, day=day)
+                step: int | None = None, *, trace_file: str = "",
+                trace_index: int | None = None) -> list[dict]:
+    path = _sidecar_path(session_id, CHUNK_KIND, day=day, trace_file=trace_file)
+    target = trace_index if trace_index is not None else turn_index
     out = []
     try:
         with open(path, encoding="utf-8") as f:
@@ -138,7 +161,8 @@ def read_chunks(session_id: str, day: str = "", turn_index: int | None = None,
                     rec = json.loads(line)
                 except ValueError:
                     continue
-                if turn_index is not None and rec.get("turn_index") != turn_index:
+                idx = rec.get("trace_index", rec.get("turn_index"))
+                if target is not None and idx != target:
                     continue
                 if step is not None and rec.get("step") != step:
                     continue
@@ -149,34 +173,45 @@ def read_chunks(session_id: str, day: str = "", turn_index: int | None = None,
 
 
 def append_chunk_record(record: dict) -> str:
-    path = paths.path(record.get("session_id"), CHUNK_KIND,
-                      day=record.get("_day") or "", create=True)
+    path = _sidecar_path(record.get("session_id"), CHUNK_KIND,
+                         day=record.get("_day") or "",
+                         trace_file=record.get("trace_file") or "", create=True)
     payload = {k: v for k, v in record.items() if k != "_day"}
     append_jsonl(path, payload)
     return path
 
 
 def feedback_turn(ctx: dict, rating: str, reason: str = "", note: str = "") -> bool:
-    sid = (ctx or {}).get("session_id")
-    if not sid or not (ctx or {}).get("date"):
+    ctx = ctx or {}
+    sid = ctx.get("session_id")
+    trace_file = ctx.get("trace_file") or ""
+    if not sid or not (trace_file or ctx.get("date")):
         return False
+    trace_index = ctx.get("trace_index", ctx.get("turn_index"))
     rec = {
         "v": SIDE_VERSION,
-        "ts": datetime.now().isoformat(timespec="seconds"),
+        "ts": now_iso(),
         "session_id": sid,
-        "turn_index": ctx.get("turn_index"),
+        "trace_file": trace_file,
+        "trace_index": trace_index,
+        "context_turn_index": ctx.get("context_turn_index"),
         "query": ctx.get("query"),
         "tag": ctx.get("tag"),
         "rating": rating,
         "reason": reason or "",
         "note": note or "",
     }
-    return append_jsonl(
-        paths.path(sid, FEEDBACK_KIND, day=ctx.get("date"), create=True), rec)
+    path = _sidecar_path(sid, FEEDBACK_KIND, day=ctx.get("date") or "",
+                         trace_file=trace_file, create=True)
+    return append_jsonl(path, rec)
 
 
-def feedback_of(session_id: str, date: str, turn_index: int) -> dict:
-    path = paths.path(session_id, FEEDBACK_KIND, day=date)
+def feedback_of(session_id: str, date: str = "", turn_index=None, *,
+                trace_file: str = "", trace_index=None) -> dict:
+    tf = trace_file or (date if "/" in str(date or "") else "")
+    day = "" if tf else date
+    path = _sidecar_path(session_id, FEEDBACK_KIND, day=day, trace_file=tf)
+    target = trace_index if trace_index is not None else turn_index
     found = {}
     try:
         with open(path, encoding="utf-8") as f:
@@ -185,7 +220,8 @@ def feedback_of(session_id: str, date: str, turn_index: int) -> dict:
                     rec = json.loads(line)
                 except ValueError:
                     continue
-                if rec.get("turn_index") == turn_index:
+                idx = rec.get("trace_index", rec.get("turn_index"))
+                if idx == target:
                     found = rec
     except OSError:
         pass

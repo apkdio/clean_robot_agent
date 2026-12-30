@@ -5,10 +5,10 @@ import json
 import os
 import threading
 import time
-from datetime import datetime
 from typing import Any
 
 from common.logging import get_logger
+from common.time_utils import now_iso
 from common.tracing import NOOP_TRACER, Tracer
 from trace import facts as fact_utils
 from trace import paths, sidecar
@@ -32,33 +32,40 @@ logger = get_logger("trace.store")
 _local = threading.local()
 _t0 = threading.local()
 _lock = threading.RLock()
-_SEQ: dict[tuple[str, str, str], int] = {}
+_SEQ: dict[tuple[str, str], int] = {}
 
 
 def _now_iso() -> str:
-    return datetime.now().isoformat(timespec="seconds")
+    return now_iso()
 
 
-def _next_turn_index(session_id: str, day: str) -> int:
-    key = (paths.root_dir(), session_id, day)
-    trace_file = paths.path(session_id, day=day)
+def _iter_records(path: str):
+    if not os.path.isfile(path):
+        return
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(rec, dict):
+                    yield rec
+    except OSError:
+        return
+
+
+def _next_trace_index(session_id: str) -> int:
+    key = (paths.root_dir(), session_id)
+    trace_file = paths.path(session_id)
     max_index = 0
-    if os.path.isfile(trace_file):
-        try:
-            with open(trace_file, encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        rec = json.loads(line)
-                    except ValueError:
-                        continue
-                    val = rec.get("turn_index")
-                    if isinstance(val, int):
-                        max_index = max(max_index, val)
-        except OSError:
-            pass
+    for rec in _iter_records(trace_file):
+        val = rec.get("trace_index")
+        if isinstance(val, int) and not isinstance(val, bool):
+            max_index = max(max_index, val)
     seq = max(int(_SEQ.get(key, 0)), max_index) + 1
     _SEQ[key] = seq
     return seq
@@ -87,13 +94,20 @@ def event(event_name: str, **facts) -> None:
 
 
 def begin_turn(session_id: str, query: str, retry: bool | None = None,
+               trace_index: int | None = None,
+               context_turn_index: int | None = None,
                turn_index: int | None = None) -> dict:
-    """开一轮 trace；同一线程只保留当前轮。"""
+    """开一轮 trace；同一线程只保留当前轮。
+
+    trace_index 会话内单调递增（重答不复用）；context_turn_index 为对应的 context 轮次。
+    """
     end_turn()
-    day = datetime.now().strftime("%Y-%m-%d")
-    seq_key = (paths.root_dir(), session_id, day)
+    trace_file = paths.trace_file_id(session_id)
+    day8 = trace_file.split("/")[0] if trace_file else ""
+    seq_key = (paths.root_dir(), session_id)
     with _lock:
-        index = turn_index if turn_index is not None else _next_turn_index(session_id, day)
+        explicit = trace_index if trace_index is not None else turn_index
+        index = explicit if explicit is not None else _next_trace_index(session_id)
         _SEQ[seq_key] = max(int(_SEQ.get(seq_key, 0)), int(index))
     if retry is None:
         try:
@@ -101,11 +115,15 @@ def begin_turn(session_id: str, query: str, retry: bool | None = None,
             retry = bool((latest_turn(session_id) or {}).get("query") == query)
         except Exception:  # noqa: BLE001
             retry = False
+    ctx_index = (int(context_turn_index)
+                 if context_turn_index is not None else int(index))
     turn = {
         "v": TRACE_VERSION,
         "ts": _now_iso(),
         "session_id": session_id,
-        "turn_index": index,
+        "trace_index": index,
+        "context_turn_index": ctx_index,
+        "trace_file": trace_file,
         "query": query,
         "retry": bool(retry),
         "tag": None,
@@ -123,7 +141,7 @@ def begin_turn(session_id: str, query: str, retry: bool | None = None,
         "ops_loop": {},
         "span_seq": 0,
         "span_stack": [],
-        "_day": day,
+        "_day": day8,
         "ms": {},
         "aborted": False,
         "error": None,
@@ -463,7 +481,8 @@ def record_chunks(step: int, phase: str = "retrieval", query: str = "",
         "v": sidecar.SIDE_VERSION,
         "ts": _now_iso(),
         "session_id": active_turn.get("session_id") if active_turn else "",
-        "turn_index": active_turn.get("turn_index") if active_turn else None,
+        "trace_index": active_turn.get("trace_index") if active_turn else None,
+        "trace_file": active_turn.get("trace_file") if active_turn else "",
         "step": int(step),
         "phase": phase,
         "tool": tool,
@@ -492,10 +511,25 @@ def events_of(session_id: str, day: str = "") -> list[dict]:
 
 def turn_anchor() -> dict:
     turn = _require_turn() or {}
-    if turn.get("turn_index") is None:
+    if turn.get("trace_index") is None:
         return {}
-    return {"date": turn.get("_day") or (turn.get("ts") or "")[:10],
-            "turn_index": turn.get("turn_index")}
+    return {"trace_file": turn.get("trace_file") or "",
+            "trace_index": turn.get("trace_index")}
+
+
+def trace_indices_for_context(session_id: str, context_turn_index: int,
+                              current_trace_index: int | None = None) -> list[int]:
+    """该 context turn 关联的所有 trace_index（含历史重答/回滚尝试与当前尝试）。"""
+    out: set[int] = set()
+    if isinstance(current_trace_index, int) and not isinstance(current_trace_index, bool):
+        out.add(current_trace_index)
+    for rec in _iter_records(paths.path(session_id)):
+        ti = rec.get("context_turn_index")
+        idx = rec.get("trace_index")
+        if (ti == context_turn_index
+                and isinstance(idx, int) and not isinstance(idx, bool)):
+            out.add(idx)
+    return sorted(out)
 
 
 def last_turn_meta(session_id: str = "") -> dict:
@@ -506,11 +540,9 @@ def last_turn_meta(session_id: str = "") -> dict:
     if session_id and turn.get("session_id") != session_id:
         return {}
     anchor = None
-    if turn.get("turn_index") is not None:
-        anchor = {
-            "date": turn.get("_day") or (turn.get("ts") or "")[:10],
-            "turn_index": turn.get("turn_index"),
-        }
+    if turn.get("trace_index") is not None:
+        anchor = {"trace_file": turn.get("trace_file") or "",
+                  "trace_index": turn.get("trace_index")}
     return {"branch": turn.get("branch") or "", "anchor": anchor}
 
 
@@ -557,7 +589,7 @@ def end_turn(aborted: bool = False, reply: str = "") -> None:
             paths.path(turn.get("session_id"), day=day, create=True), record, durable=True)
         if written:
             sidecar.prune_turn_events(turn.get("session_id"), day,
-                                      turn.get("turn_index"))
+                                      turn.get("trace_index"))
         turn.pop("_day", None)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[Trace] end_turn failed: %s", type(exc).__name__)

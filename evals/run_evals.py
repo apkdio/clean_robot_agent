@@ -1,4 +1,4 @@
-"""AgentLoop 评测聚合入口。
+"""ALV（AgentLoop / DecisionLoop）评测聚合入口。
 
 四条轨道：
   轨道 0 契约/编排轨：contract（纯规则自检）+ decision（脚本化 LLM + 真实 Stage/工具）
@@ -8,8 +8,10 @@
 
 真实模型两轨共享进程级请求预算（默认上限 40 次，AGENTLOOP_EVAL_REQUEST_CAP 可覆盖），
 每条用例严格 1 次请求；未加 --e2e 时跳过。
+数据集位于 data/eval/<track>/golden.jsonl（本地、gitignore）；缺失时对应轨跳过，
+若选中的数据评测轨全部未执行则退出码 2（没验证 ≠ 验证通过）。
 
-用法（在 clean_robot_agentloop 目录下）：
+用法（在项目根目录下）：
   .venv\\Scripts\\python.exe -m evals.run_evals
   .venv\\Scripts\\python.exe -m evals.run_evals --e2e
   .venv\\Scripts\\python.exe -m evals.run_evals --track contract,decision
@@ -63,6 +65,8 @@ def main() -> int:
           f"· 真实请求预算上限={budget.cap}")
 
     grand_p = grand_t = grand_s = 0
+    data_t = 0
+    data_tracks = {"decision", "retrieval", "context", "params"}
     for key, name, module in MODULES:
         if key not in selected:
             continue
@@ -74,6 +78,8 @@ def main() -> int:
         grand_p += p
         grand_t += t
         grand_s += s
+        if key in data_tracks:
+            data_t += t
 
     print()
     print("#" * 72)
@@ -90,6 +96,10 @@ def main() -> int:
     if not H.E2E:
         print("⚠ 未加 --e2e：检索轨与两条真实模型轨跳过（契约/编排轨仍已运行）。")
         print("  加 --e2e 才会运行需要本地检索模型 / OpenRouter 模型的全量评测。")
+    selected_has_data = bool(set(selected) & data_tracks)
+    if selected_has_data and data_t == 0:
+        print("# 退出码 2：选中的数据集评测轨全部跳过（数据集尚未产出或文件缺失）——没验证 ≠ 验证通过")
+        return 2
     if grand_t == 0:
         print("# 退出码 2：没有执行任何用例（没验证 ≠ 验证通过）")
         return 2

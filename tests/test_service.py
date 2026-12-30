@@ -1,15 +1,13 @@
 import unittest
 
-from service import load_service_prompts, service_prompt_block
-from service.find_models import (
+from service.find_models.schema import (
     FIND_MODELS_ARGS_SCHEMA,
     FIND_MODELS_ORDERS,
     FIND_MODELS_PARAM_OPS,
     FIND_MODELS_SCOPES,
     FIND_MODELS_TAG_LABELS,
-    TOOL,
-    load_prompt,
 )
+from service.find_models.tool import FindModelsTool
 
 
 class ServiceFindModelsTests(unittest.TestCase):
@@ -29,9 +27,8 @@ class ServiceFindModelsTests(unittest.TestCase):
         self.assertEqual(props["order"]["enum"], list(FIND_MODELS_ORDERS))
 
     def test_service_prompt_loaded_and_composed(self):
-        self.assertEqual(TOOL.validate(), [])
-        prompt = load_prompt()
-        self.assertEqual(prompt, TOOL.render())
+        self.assertEqual(FindModelsTool.validate(), [])
+        prompt = FindModelsTool.render()
         for heading in ("服务名称", "使用说明", "入参", "入参说明",
                         "预期返回形式", "返回参数解释"):
             self.assertIn("### " + heading, prompt)
@@ -42,10 +39,6 @@ class ServiceFindModelsTests(unittest.TestCase):
         for series_name in ("净白 S", "净界 P", "天工 T", "云顶 X"):
             self.assertIn(series_name, prompt)
         self.assertIn("order 为 asc/desc 时必须与 limit 同时出现或同时省略", prompt)
-        prompts = load_service_prompts()
-        self.assertIn("find_models", prompts)
-        block = service_prompt_block()
-        self.assertIn(prompt, block)
 
     def test_manifest_supports_direct_reply_flags(self):
         from service import SERVICE_MANIFEST, get_service_spec
