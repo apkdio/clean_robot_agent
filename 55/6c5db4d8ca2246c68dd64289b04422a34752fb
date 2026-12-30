@@ -1,0 +1,36 @@
+service/feedback_service.py
+  s_40681318f5a20b::t_96d05dc382fb65 16-54
+service/session_service.py
+  s_40681318f5a20b::t_180d3e15f72872 13
+mapper/trace_store.py
+  s_40681318f5a20b::t_2406f3b1fc51b7 61
+  s_40681318f5a20b::t_d9943f0e80ca31 22
+mapper/trace/sidecar.py
+  s_40681318f5a20b::t_7edb83cc1a2bcd 206-238
+test_scripts/unit/test_webapp_routes.py
+  s_40681318f5a20b::t_cff9f87ca63310 300
+  s_40681318f5a20b::t_eb61ab36dfa05e 182-226
+test_scripts/unit/test_trace_split.py
+  s_40681318f5a20b::t_7bff20cf6997b1 189-191,193-195,197-210,212-217
+  s_40681318f5a20b::t_80944f4e505eb4 19-20
+  s_40681318f5a20b::t_5a4b85069d9547 184-188,192,196,211,218-226,242
+README.md
+  s_40681318f5a20b::t_f92b87d5e69ca2 181,183
+  s_40681318f5a20b::t_e639db21a02bfd 27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "556c5db4d8ca2246c68dd64289b04422a34752fb",
+  "prompts": {},
+  "sessions": {
+    "s_40681318f5a20b": {
+      "agent_id": {
+        "tool": "chengxiaobang",
+        "id": "s_p0tu8b8f9edg",
+        "model": "DeepSeek-V4.1-Flash"
+      },
+      "human_author": "apkdio <apkdio@163.com>"
+    }
+  }
+}
