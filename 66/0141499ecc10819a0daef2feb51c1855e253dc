@@ -1,0 +1,57 @@
+test_scripts/unit/test_pending_store.py
+  s_40681318f5a20b::t_081f927b8234cc 46
+mapper/trace_store.py
+  s_40681318f5a20b::t_d967aba78616ae 59
+service/agent.py
+  s_40681318f5a20b::t_3702985c8f6457 16
+  s_40681318f5a20b::t_d288bd5e147dd7 496
+service/hot_ingest.py
+  s_40681318f5a20b::t_2546fac91abbcf 313,322
+test_scripts/unit/test_followup.py
+  s_40681318f5a20b::t_751f53f800590d 23-24,26,28,30,32-33
+  s_40681318f5a20b::t_ddd5b04afc0d2a 100
+test_scripts/eval/test_context_eval.py
+  s_40681318f5a20b::t_b013eb2691edc3 41
+  s_40681318f5a20b::t_6d90c7fe68ef02 820
+test_scripts/eval/test_sop_eval.py
+  s_40681318f5a20b::t_e58a9841303e66 41-42
+test_scripts/eval/test_behavior_tags.py
+  s_40681318f5a20b::t_4f6ace3d89d80d 557-566
+  s_40681318f5a20b::t_42afe7bd801eef 523-524
+test_scripts/unit/test_model_query_sop.py
+  s_40681318f5a20b::t_a0548900eb2193 34-35
+mapper/trace/write.py
+  s_40681318f5a20b::t_67e67c47eced10 241-244
+test_scripts/eval/test_retrieval_eval.py
+  s_40681318f5a20b::t_54ef1a56263e44 662-663
+test_scripts/unit/test_model_price.py
+  s_40681318f5a20b::t_989464d6a2d4b4 4
+  s_40681318f5a20b::t_c94b9e7a246561 155,160-162
+service/intent_router.py
+  s_40681318f5a20b::t_732a24bfcdb7fe 107
+test_scripts/eval/test_intent_eval.py
+  s_40681318f5a20b::t_f0e17627eeb786 1
+test_scripts/unit/test_metadata.py
+  s_40681318f5a20b::t_8211e94bd5a686 249
+  s_40681318f5a20b::t_8b381e4bc28caa 387
+  s_40681318f5a20b::t_d64c970202ae43 13
+  s_40681318f5a20b::t_e0a6906e932d81 357
+  s_40681318f5a20b::t_ed0525c678366c 34-35
+  s_40681318f5a20b::t_5a7ce1cc19e002 253,257,260,262
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "660141499ecc10819a0daef2feb51c1855e253dc",
+  "prompts": {},
+  "sessions": {
+    "s_40681318f5a20b": {
+      "agent_id": {
+        "tool": "chengxiaobang",
+        "id": "s_p0tu8b8f9edg",
+        "model": "DeepSeek-V4.1-Flash"
+      },
+      "human_author": "apkdio <apkdio@163.com>"
+    }
+  }
+}
