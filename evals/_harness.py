@@ -27,7 +27,6 @@ for _stream in (sys.stdout, sys.stderr):
         except Exception:  # noqa: BLE001
             pass
 
-EVALS_DIR = PROJECT_ROOT / "evals"
 # 评测集与基线都是本地数据（data/* 已 gitignore），与代码目录 evals/ 分离。
 DATASETS_DIR = PROJECT_ROOT / "data" / "eval"
 RUNTIME_DIR = DATASETS_DIR / "_runtime"
@@ -85,25 +84,11 @@ def _assert_true(actual: Any, msg: str = "") -> None:
           + ("" if ok else f"  [实际={actual!r}]"))
 
 
-def _assert_false(actual: Any, msg: str = "") -> None:
-    ok = not actual
-    _record(msg or "假值断言", ok, f"实际={actual!r}")
-    print(("  OK   " if ok else "  FAIL ") + msg
-          + ("" if ok else f"  [实际={actual!r}]"))
-
-
 def _assert_in(content: Any, container: Any, msg: str = "") -> None:
     ok = content in container
     _record(msg or f"包含断言 {content!r}", ok, f"未找到 {content!r}")
     print(("  OK   " if ok else "  FAIL ") + msg
           + ("" if ok else f"  [未找到 {content!r}]"))
-
-
-def _assert_not_in(content: Any, container: Any, msg: str = "") -> None:
-    ok = content not in container
-    _record(msg or f"不包含断言 {content!r}", ok, f"出现了 {content!r}")
-    print(("  OK   " if ok else "  FAIL ") + msg
-          + ("" if ok else f"  [出现了 {content!r}]"))
 
 
 def _assert_raises(exc_type: type[BaseException], fn, msg: str = "") -> None:

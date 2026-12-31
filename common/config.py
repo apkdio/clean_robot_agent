@@ -73,11 +73,6 @@ def config_path(name: str = "agent") -> Path:
     return PROJECT_ROOT / "config" / f"{name}.yaml"
 
 
-def reset_config_cache() -> None:
-    with _CONFIG_LOCK:
-        _CONFIG_CACHE.clear()
-
-
 def load_yaml(name: str = "agent") -> dict:
     ensure_env_loaded()
     path = config_path(name)

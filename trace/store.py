@@ -601,10 +601,6 @@ class TraceSink:
     def on_llm_call(self, record: dict) -> None:
         llm_call(record)
 
-    def on_step(self, step_obj) -> None:
-        payload = step_obj.to_dict() if hasattr(step_obj, "to_dict") else step_obj
-        event("loop_step", payload=payload)
-
 
 class BoundTracer:
     """绑定 turn 与父 span_id 的窄接口实现，可安全跨线程传递。"""

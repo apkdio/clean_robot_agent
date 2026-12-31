@@ -8,12 +8,14 @@ from context.turn_context import TurnContext
 from ops import OpError, OpReply
 from provider.loop_provider import LoopProvider
 from provider.mock_client import MockLLMClient
-from service.service_point.executor import execute_service_point
 from service.service_point.schema import SERVICE_POINT_ARGS_SCHEMA
 from service.service_point.tool import ServicePointTool
 from trace import read
 from trace import store as trace_store
 from workflow import run_turn
+
+
+execute_service_point = ServicePointTool.run
 
 
 def _decision(**overrides):

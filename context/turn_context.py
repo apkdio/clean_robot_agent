@@ -106,10 +106,6 @@ class TurnContext:
                    need_session_title=bool(need_session_title),
                    history_summary=history_summary, stop_check=stop_check)
 
-    @property
-    def query_text(self) -> str:
-        return self.effective_query or self.raw_query
-
     def message_meta(self) -> dict:
         """落盘消息共用的轮次/trace 元数据。"""
         meta: dict[str, Any] = {}

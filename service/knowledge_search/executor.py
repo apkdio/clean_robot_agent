@@ -104,11 +104,3 @@ def _execute_knowledge_search(ctx, args: dict, *,
         },
         trace=trace,
     )
-
-
-def execute_knowledge_search(ctx, args: dict | None = None, *,
-                             search_fn=None, step: int | None = None):
-    """兼容直调入口：走 KnowledgeSearchTool.run（validate_args -> _execute_knowledge_search）。"""
-    from .tool import KnowledgeSearchTool
-
-    return KnowledgeSearchTool.run(ctx, args, search_fn=search_fn, step=step)

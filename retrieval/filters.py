@@ -35,21 +35,8 @@ class FilterResult:
         return len(self.kept)
 
     @property
-    def n_dropped(self) -> int:
-        return len(self.dropped)
-
-    @property
     def dropped_reasons(self) -> str:
         return ",".join("%s:%s" % (k, v) for k, v in sorted(self.reasons.items()))
-
-    def to_summary(self) -> dict:
-        return {
-            "candidates": self.n_candidates,
-            "kept": self.n_kept,
-            "dropped": self.n_dropped,
-            "dropped_reasons": self.dropped_reasons or "-",
-            "reasons": dict(self.reasons),
-        }
 
 
 def _count(reasons: dict[str, int], key: str) -> None:

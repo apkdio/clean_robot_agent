@@ -9,11 +9,14 @@ from context.turn_context import TurnContext
 from ops import OpError, OpReply, get_executor
 from provider.loop_provider import LoopProvider
 from provider.mock_client import MockLLMClient
-from service.find_models.executor import execute_find_models
+from service.find_models.tool import FindModelsTool
 from stages.ops_loop import OpsLoopStage, ReadOnlyTurnView
 from trace import read
 from trace import store as trace_store
 from workflow import run_turn
+
+
+execute_find_models = FindModelsTool.run
 
 
 def _decision():

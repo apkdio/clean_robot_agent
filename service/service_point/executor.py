@@ -215,10 +215,3 @@ def _execute_service_point(ctx, args: dict):
         trace=trace,
         need_llm=False,
     )
-
-
-def execute_service_point(ctx, args: dict | None = None):
-    """兼容直调入口：走 ServicePointTool.run（validate_args -> _execute_service_point）。"""
-    from .tool import ServicePointTool
-
-    return ServicePointTool.run(ctx, args)

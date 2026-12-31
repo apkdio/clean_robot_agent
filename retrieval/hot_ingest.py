@@ -92,13 +92,6 @@ def save_snapshot(snapshot: dict) -> None:
         raise
 
 
-def invalidate_snapshot() -> None:
-    path = _snapshot_path()
-    if os.path.isfile(path):
-        os.remove(path)
-        logger.info("[HotIngest] Snapshot invalidated")
-
-
 # ──────────────────────────────────────────────────────────────────────────
 # 知识库版本记录（只增不改）
 # ──────────────────────────────────────────────────────────────────────────
@@ -124,17 +117,6 @@ def load_kb_metadata() -> dict:
         logger.warning("[HotIngest] Failed to load kb metadata: %s", exc)
         return {}
     return last
-
-
-def kb_metadata_version(record: dict) -> int:
-    if not isinstance(record, dict):
-        return 0
-    if "schema_v" in record:
-        try:
-            return int(record.get("schema_v") or 0)
-        except (TypeError, ValueError):
-            return 0
-    return 1 if "v" in record else 0
 
 
 def append_kb_metadata(file_list: dict, ts: str = "", *, force: bool = False) -> None:

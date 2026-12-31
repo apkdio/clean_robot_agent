@@ -65,10 +65,6 @@ class ReadOnlyTurnView:
     previous_assistant_text: str = ""
     tracer: Any = field(default=None, repr=False, compare=False)
 
-    @property
-    def query_text(self) -> str:
-        return self.effective_query or self.raw_query
-
     @classmethod
     def from_turn(cls, ctx: TurnContext, *,
                   exec_step: int = 0,

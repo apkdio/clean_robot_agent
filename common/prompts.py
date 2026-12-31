@@ -39,11 +39,6 @@ def load_prompt(name: str, default: str = "") -> str:
     return text
 
 
-def reset_prompt_cache() -> None:
-    with _LOCK:
-        _CACHE.clear()
-
-
 def placeholders(text: str) -> set[str]:
     """提取 string.Template 的 $var / ${var} 占位名，忽略 $$ 转义。"""
     found = set()
@@ -132,10 +127,3 @@ def render_text(name: str, text: str, values: dict | None = None, *,
             raise
         logger.warning(str(exc))
         return text
-
-
-def render_prompt(name: str, values: dict | None = None, *,
-                  default: str = "", strict: bool = True,
-                  allow_extra: bool = False) -> str:
-    return render_text(name, load_prompt(name, default), values,
-                       strict=strict, allow_extra=allow_extra)

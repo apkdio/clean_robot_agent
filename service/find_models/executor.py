@@ -637,16 +637,3 @@ def _execute_find_models(
         trace=trace,
         need_llm=need_llm,
     )
-
-
-def execute_find_models(
-    ctx,
-    args: dict | None = None,
-    *,
-    previous_assistant_text: str | None = None,
-):
-    """兼容直调入口：走 FindModelsTool.run（validate_args -> _execute_find_models）。"""
-    from .tool import FindModelsTool
-
-    return FindModelsTool.run(
-        ctx, args, previous_assistant_text=previous_assistant_text)

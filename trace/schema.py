@@ -160,9 +160,3 @@ REASON_SETS = {
     "ops_loop_stop": OPS_LOOP_STOP_REASONS,
     "route_ops_outcome": ROUTE_OPS_OUTCOMES,
 }
-
-# 主 trace 中允许出现的顶层事实块（Loop 版本）。
-FACT_BLOCKS = (
-    "understanding", "context", "llm_calls", "decision_loop", "ops_loop",
-    "retrieval", "route", "answer",
-)

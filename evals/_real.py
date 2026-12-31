@@ -195,8 +195,6 @@ INFRA_REFUSE_CODES = frozenset({
     "provider_auth", "provider_error", "missing_api_key",
     "missing_base_url", "missing_model", "eval_single_call_limit",
 })
-_FAILURE_KINDS = ("ok", "infra_error", "model_fail", "tool_fail",
-                  "semantic_fail", "exception")
 
 
 def classify_agent_failure(record: dict, problems: list[str], *,
