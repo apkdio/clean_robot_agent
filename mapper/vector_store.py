@@ -189,18 +189,6 @@ def ingest_directory(dir_path: str) -> list[dict]:
     return results
 
 
-def ingest_data_dir(data_dir: str = None) -> list[dict]:
-    """把知识库目录下所有支持的文件入库，返回每个文件一条结果 dict。"""
-    if data_dir is None:
-        from utils.config_tool import get_data_dir
-        data_dir = get_data_dir()
-    if not os.path.isdir(data_dir):
-        logger.error(f"[IngestDataDir] {data_dir} is not a directory.")
-        return [{"status": "error", "message": f"{data_dir} is not a directory."}]
-
-    return ingest_directory(data_dir)
-
-
 # ---------------------------------------------------------------------------
 # DenseRetriever 类 —— 封装 Chroma，供双路召回流水线使用
 # ---------------------------------------------------------------------------

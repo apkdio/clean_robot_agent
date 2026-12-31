@@ -27,10 +27,6 @@ def set_strict(enabled: bool = True) -> None:
     _STRICT = bool(enabled)
 
 
-def is_strict() -> bool:
-    return _STRICT
-
-
 def reset() -> None:
     """清空文件内容缓存；配置缓存由 config_tool.reload_configs() 负责。"""
     with _LOCK:

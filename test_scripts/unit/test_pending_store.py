@@ -43,7 +43,7 @@ def test_biz_isolation():
     _assert(ps.take("ps-iso", ps.BIZ_OPS_CLARIFY) is None, "别的业务认领不到")
     _assert(ps.take("ps-iso", ps.BIZ_SOP_ENTER) is not None, "自己的业务能认领")
     _assert_eq(ps.close("ps-iso", ps.BIZ_OPS_CLARIFY), False, "别的业务关不掉")
-    _assert(ps.has("ps-iso", ps.BIZ_SOP_ENTER), "状态仍在")
+    _assert_eq((ps.peek("ps-iso") or {}).get("biz"), ps.BIZ_SOP_ENTER, "状态仍在")
     _assert_eq(ps.close("ps-iso", ps.BIZ_SOP_ENTER), True, "自己的业务能关")
     _assert(ps.peek("ps-iso") is None, "关掉即空")
 

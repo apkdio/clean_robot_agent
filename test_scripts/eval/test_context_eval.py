@@ -38,7 +38,7 @@ RAG 召回（answer / no_answer_fallback）在澄清里一律算「其他」选�
   # 注意：子集跑不能 --save-baseline（会把子集当成全量基线）
   .venv\\Scripts\\python.exe test_scripts/eval/test_context_eval.py --list-sets
   .venv\\Scripts\\python.exe test_scripts/eval/test_context_eval.py --e2e --set smoke --compare
-  .venv\\Scripts\\python.exe test_scripts/eval/test_context_eval.py --e2e --only CTX-20261015-01,CTX-20261009-*
+  .venv\\Scripts\\python.exe test_scripts/eval/test_context_eval.py --e2e --only CTX-20261112-01,CTX-20261112-*
 """
 import json
 import os
@@ -817,7 +817,7 @@ def _print_sets(rows) -> None:
         sub, desc = _select_sets(rows, [name])
         print(f"  {name:<8} {desc}")
         print(f"           {_SET_DESC[name]}")
-    print("\n用法：--e2e --set smoke --compare ｜ --e2e --only CTX-20261015-01,CTX-20261009-*")
+    print("\n用法：--e2e --set smoke --compare ｜ --e2e --only CTX-20261112-01,CTX-20261112-*")
     print("注意：子集跑不能 --save-baseline（会把子集当成全量基线）。")
 
 

@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+from config.word_dict_config import ROUTABLE_DOMAINS
 from utils.config_tool import get_config
 from utils.log_tool import get_logger
 from service.hybrid_match import score_words
@@ -12,7 +13,7 @@ logger = get_logger(name="domain_router")
 
 # 域路由的历史优先级（打分平手时用它排序）。顺序本身承载了修正：
 # 品牌优先于选购——「为什么买」的"买"会被误判选购；售后优先于故障——"报修"含"修"会被误判维修。
-_DOMAIN_ORDER = ["brand", "aftersales", "consulting", "repair", "maintain", "operation"]
+_DOMAIN_ORDER = list(ROUTABLE_DOMAINS)
 
 
 def _rag_cfg() -> dict:

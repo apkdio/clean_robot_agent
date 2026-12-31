@@ -99,10 +99,3 @@ def close(session_id: str, biz: str = None) -> bool:
             return False
     _state_store.delete(session_id)
     return True
-
-
-def has(session_id: str, biz: str = None) -> bool:
-    state = peek(session_id)
-    if not state:
-        return False
-    return biz is None or state.get("biz") == biz

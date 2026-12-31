@@ -59,11 +59,6 @@ def _relative_parse(query: str) -> tuple:
     return rels, conflicts
 
 
-def relative_rels(query: str) -> list:
-    """解析相对维度，按 query 出现顺序返回；同一互斥对只保留最后命中的方向。"""
-    return _relative_parse(query)[0]
-
-
 def _rel_header(rels: list) -> str:
     """相对追问的回复头（多维度时并列）。"""
     return "比刚才那几款%s的有：" % "、".join(REL_LABEL[r] for r in rels)

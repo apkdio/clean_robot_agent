@@ -1,4 +1,4 @@
-"""意图分类评测：逐条断言 route_intent 的四分类标签。
+"""意图分类评测：逐条断言 route_intent_with_margin 的四分类标签。
 
 口径以 data/datasets/README.md（2026-09-23 修订）为准，本评测集不另立标准。
 评测集在 data/eval/intent/（本地数据，已 gitignore）。

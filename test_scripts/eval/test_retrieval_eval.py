@@ -659,8 +659,8 @@ def run():
     if entries:
         print(f"\n评测范围：{entries[0]['id']}–{entries[-1]['id']}（{len(entries)} 条）")
 
-    from service.metadata_query import get_all_models
-    catalog = {_short_name(m["name"]) for m in get_all_models()}
+    from service.metadata_query import get_all_model_records
+    catalog = {_short_name(m["name"]) for m in get_all_model_records()}
     want = set()
     for e in entries:
         if e.get("expect_model"):

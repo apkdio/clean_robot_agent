@@ -20,17 +20,17 @@ _FAKE = [
 _PREV = [_FAKE[1]]
 
 
-def test_relative_rels_keeps_last_in_pair():
-    _assert_eq(f.relative_rels("我想要便宜的，不对，贵的"), ["pricier"],
+def test_relative_parse_keeps_last_in_pair():
+    _assert_eq(f._relative_parse("我想要便宜的，不对，贵的")[0], ["pricier"],
                "同一互斥对取最后出现的「贵的」")
-    _assert_eq(f.relative_rels("我想要贵的，不对，便宜的"), ["cheaper"],
+    _assert_eq(f._relative_parse("我想要贵的，不对，便宜的")[0], ["cheaper"],
                "反向也取最后出现的「便宜的」")
-    _assert_eq(f.relative_rels("更新更便宜"), ["newer", "cheaper"],
+    _assert_eq(f._relative_parse("更新更便宜")[0], ["newer", "cheaper"],
                "不同维度并列保留")
-    _assert_eq(f.relative_rels("更便宜更新款"), ["cheaper", "newer"],
+    _assert_eq(f._relative_parse("更便宜更新款")[0], ["cheaper", "newer"],
                "并列按 query 顺序")
-    _assert_eq(f.relative_rels("更新更旧"), ["older"], "同一对只留最后命中的")
-    _assert_eq(f.relative_rels("随便看看"), [], "无相对维度")
+    _assert_eq(f._relative_parse("更新更旧")[0], ["older"], "同一对只留最后命中的")
+    _assert_eq(f._relative_parse("随便看看")[0], [], "无相对维度")
 
 
 def test_filter_by_relative_order_and_multi_dimension():
@@ -97,7 +97,7 @@ def test_handle_followup_without_prev_returns_none():
 
 
 TESTS = [
-    test_relative_rels_keeps_last_in_pair,
+    test_relative_parse_keeps_last_in_pair,
     test_filter_by_relative_order_and_multi_dimension,
     test_find_models_result_relative_scope_is_sorted,
     test_handle_followup_uses_last_recommend,

@@ -31,8 +31,8 @@ def _pair(result):
 
 def _models_ready():
     try:
-        from service.metadata_query import get_all_models
-        return len(get_all_models()) > 0
+        from service.metadata_query import get_all_model_records
+        return len(get_all_model_records()) > 0
     except Exception:
         return False
 

@@ -238,7 +238,10 @@ def step(name: str, *, turn: dict | None = None, **fields) -> None:
     if not turn:
         return
     try:
-        _apply_step(turn, name, fields)
+        if name not in _STEP_NAMES:
+            logger.warning("[Trace] step '%s' 未登记：只记事件，不写事实块", name)
+        else:
+            _apply_step(turn, name, fields)
         sidecar._event("step", turn=turn, name=name,
                        facts=fact_utils.to_facts(fields))
     except Exception:  # noqa: BLE001
@@ -550,12 +553,6 @@ def chunks(ranked, *, turn: dict | None = None) -> None:
             turn["_chunks"] = chunk_records(ranked)
     except Exception:  # noqa: BLE001
         pass
-
-
-def current_turn() -> dict:
-    """当前轮的最小定位信息，给异步任务（影子决策）对齐 trace 用。"""
-    turn = getattr(_local, "turn", None) or {}
-    return {"session_id": turn.get("session_id"), "turn_index": turn.get("turn_index")}
 
 
 def turn_anchor() -> dict:

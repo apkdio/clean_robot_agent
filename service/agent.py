@@ -13,6 +13,7 @@ from typing import Callable
 
 from mapper import pending_store
 from mapper import trace_store
+from mapper.tracing import ensure_tracer
 from utils.config_tool import get_config
 from utils.log_tool import clear_log_session, get_logger, set_log_session
 from service.query_rewrite import (
@@ -492,7 +493,7 @@ def _stage_retrieve(ctx: TurnContext) -> StageOutcome:
         trace_store.step("retrieve", retried=True, domain=None, via="no-domain",
                          n_chunks=len(chunks), chunks=trace_store.chunk_brief(ranked))
 
-    trace_store.chunks(ranked)
+    ensure_tracer(ctx.tracer).record_chunks(ranked)
     if chunks:
         kept = [c for c in chunks if not INJECT_RE.search(c.page_content or "")]
         if len(kept) != len(chunks):

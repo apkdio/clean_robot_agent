@@ -30,17 +30,5 @@ class Finish:
         if self.text is not None and self.stream is not None:
             raise ValueError("Finish 不能同时携带 text 和 stream")
 
-    @classmethod
-    def text_reply(cls, text: str, prefix: str = "") -> "Finish":
-        return cls(text=text, prefix=prefix)
-
-    @classmethod
-    def stream_reply(cls, stream: Iterator[str], prefix: str = "") -> "Finish":
-        return cls(stream=stream, prefix=prefix)
-
-    @classmethod
-    def silent(cls, prefix: str = "") -> "Finish":
-        return cls(prefix=prefix)
-
 
 StageOutcome = Continue | Finish

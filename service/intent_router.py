@@ -104,7 +104,7 @@ def _load_model():
 
 
 def route_intent_with_margin(query: str) -> tuple[str, float]:
-    """同 route_intent，但额外返回 margin（top1 - top2 概率差）。
+    """把 query 分类为 robot | other | casual | unknown，并返回 margin（top1 - top2 概率差）。
 
     margin 衡量分类头有多确定：接近 0 说明它自己也拿不准——典型是追问句，
     指代对象在上文，单看这一句没有任何信号。调用方据此做低置信判定，
@@ -137,11 +137,6 @@ def route_intent_with_margin(query: str) -> tuple[str, float]:
     intent = labels[int(probs.argmax().item())]
     logger.info("[IntentRouter] local → %s (margin=%.3f, %s)", intent, margin, query[:40])
     return intent, margin
-
-
-def route_intent(query: str) -> str:
-    """把 query 分类为 robot | other | casual | unknown（本地模型）。"""
-    return route_intent_with_margin(query)[0]
 
 
 def get_guess_hint() -> str:

@@ -22,13 +22,6 @@ def get_all_model_records() -> list[Dict]:
     return all_records()
 
 
-def get_all_models() -> list[Dict]:
-    """全量型号基础视图（去掉 `param_*` / `tag_*`），供展示和型号名判断。"""
-    return [{k: v for k, v in record.items()
-             if not k.startswith(("param_", "tag_"))}
-            for record in get_all_model_records()]
-
-
 def enumerate_models(filter: dict, require_field: str = "price") -> list[Dict]:
     """按 filter 枚举匹配型号（全部走 models_repo 缓存，不读 Chroma）。"""
     models = get_all_model_records()
@@ -57,12 +50,6 @@ def extract_series(query: str) -> str:
         if alias in flat:
             return series
     return ""
-
-
-def enumerate_models_by_series(series: str) -> list[Dict]:
-    """枚举指定系列的全部型号（按 series 字段过滤）。"""
-    models = enumerate_models({"file_name": {"$ne": "__never__"}}, require_field="price")
-    return [m for m in models if m.get("series") == series]
 
 
 def resolve_budget_range(query: str, allow_llm: bool = True) -> Optional[tuple]:

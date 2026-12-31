@@ -20,14 +20,6 @@ _probe_failed_at = 0.0
 _PROBE_INTERVAL = 5.0
 
 
-def reset_probe() -> None:
-    """丢弃当前客户端并允许下一次重新探测（测试/配置变更用）。"""
-    global _redis, _enabled, _probe_failed_at
-    _redis = None
-    _enabled = None
-    _probe_failed_at = 0.0
-
-
 def mark_unavailable() -> None:
     """运行中连接异常：丢弃客户端，等退避后重新探测。"""
     global _redis, _enabled, _probe_failed_at

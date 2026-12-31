@@ -8,7 +8,6 @@ from mapper.context_store import (
     ensure_session_id,
     get_recent,
     list_sessions,
-    rollback_last_user_message,
 )
 from service.feedback_service import attach_feedback
 
@@ -32,10 +31,6 @@ def recent_messages(session_id: str, n: int = 1000) -> list:
 
 def remove_session(session_id: str) -> bool:
     return delete_session(session_id)
-
-
-def rollback_last_user(session_id: str) -> None:
-    rollback_last_user_message(session_id)
 
 
 def generate_session_title(query: str, answer: str) -> str:

@@ -310,6 +310,7 @@ def invalidate_runtime_caches() -> None:
     """
     from utils.config_tool import reload_configs
     from service.hybrid_retriever import reset_hybrid_retriever
+    from service.hybrid_match import reset as reset_hybrid_match
     from utils.path_tool import get_abs_path
     from utils.prompts_tool import reset as reset_prompts
 
@@ -318,6 +319,7 @@ def invalidate_runtime_caches() -> None:
         os.remove(cache)
     reload_configs()
     reset_prompts()
+    reset_hybrid_match()
     reset_hybrid_retriever()
     try:
         from mapper import models_repo

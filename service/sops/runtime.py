@@ -69,11 +69,6 @@ def enter_sop_result(session_id: str, sop_id: str, query: str, **detail) -> SopS
     return result
 
 
-def enter_sop(session_id: str, sop_id: str, query: str, **detail) -> str:
-    """进一条 SOP 并只取文本话术；需要 handoff 时用 enter_sop_result。"""
-    return enter_sop_result(session_id, sop_id, query, **detail).reply
-
-
 def reenter_sop_on_retry(session_id: str, query: str) -> tuple:
     """「重新回答」时判断要不要重开 SOP，返回 (是否接管, 话术或 SopStepResult)。"""
     from service.sops import sop_needs_enter_confirm, enter_confirm_text

@@ -10,7 +10,7 @@
   - extract_series（系列名，含映射）
   - _match_model_filter（内存 where 过滤）
   - _cn_to_int（中文数字）
-  - enumerate_models_by_series（数据依赖，自动跳过）"""
+  - enumerate_models 系列过滤（数据依赖，自动跳过）"""
 import sys
 import os
 import sys
@@ -31,8 +31,8 @@ class _FakeDoc:
 def _models_ready():
     """型号数据（Chroma / models.pkl 缓存）是否可用。"""
     try:
-        from service.metadata_query import get_all_models
-        return len(get_all_models()) > 0
+        from service.metadata_query import get_all_model_records
+        return len(get_all_model_records()) > 0
     except Exception:
         return False
 
@@ -246,20 +246,20 @@ def test_match_model_filter():
     _assert(f(info, {}), "空过滤全通过")
 
 
-def test_enumerate_models_by_series():
+def test_enumerate_models_series_filter():
     if not _models_ready():
         _skip("无型号数据（Chroma/pkl 缓存缺失）")
         return
-    from service.metadata_query import enumerate_models_by_series
+    from service.metadata_query import enumerate_models
     from mapper.models_repo import series_catalog
     expected = {"净白 S": 3, "净界 P": 5, "天工 T": 5, "云顶 X": 3}
     for series, cnt in expected.items():
-        models = enumerate_models_by_series(series)
+        models = enumerate_models({"series": series})
         _assert_eq(len(models), cnt, f"{series} 系列应有 {cnt} 个型号")
     for series in series_catalog():
-        for m in enumerate_models_by_series(series):
+        for m in enumerate_models({"series": series}):
             _assert_eq(m.get("series"), series, f"{m.get('name')} 的 series 应为 {series}")
-    _assert_eq(len(enumerate_models_by_series("不存在系列")), 0, "不存在系列→0 个")
+    _assert_eq(len(enumerate_models({"series": "不存在系列"})), 0, "不存在系列→0 个")
 
 
 class _FakeCollection:
@@ -354,7 +354,7 @@ def test_models_cache_rebuilt_on_content_change():
         with open(abs_path, "wb") as f:        # 旧缓存：旧指纹 + 旧价格
             pickle.dump({"schema": 1, "fingerprint": "old-fp",
                          "records": [{"name": "旧数据", "price": 1}]}, f)
-        _assert_eq([m["name"] for m in me.get_all_models()], ["新数据"], "指纹不符 → 重建，不返回旧缓存")
+        _assert_eq([m["name"] for m in me.get_all_model_records()], ["新数据"], "指纹不符 → 重建，不返回旧缓存")
         with open(abs_path, "rb") as f:
             payload = pickle.load(f)
         _assert_eq(payload.get("fingerprint"), vector_store.store_fingerprint(), "新缓存写入当前指纹")
@@ -384,7 +384,7 @@ TESTS = [
     test_extract_tag_metadata,
     test_cn_to_int,
     test_match_model_filter,
-    test_enumerate_models_by_series,
+    test_enumerate_models_series_filter,
     test_store_fingerprint_content_sensitive,
     test_models_cache_rebuilt_on_content_change,
 ]

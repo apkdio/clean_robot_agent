@@ -182,29 +182,6 @@ def feedback_of(session_id: str, date: str, turn_index: int) -> dict:
     return {}
 
 
-def effective_feedbacks(session_id: str, date: str = "") -> dict:
-    """该会话（某天）每轮的生效标注：同一轮有多条时取最后一条。"""
-    out = {}
-    want = date.replace("-", "")
-    for day, path in paths.day_files(session_id, FEEDBACK_KIND):
-        if want and day != want:
-            continue
-        try:
-            with open(path, encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        rec = json.loads(line)
-                    except ValueError:
-                        continue
-                    out[rec.get("turn_index")] = rec
-        except OSError:
-            continue
-    return out
-
-
 def _iso_day(day: str) -> str:
     raw = str(day or "").replace("-", "")
     if len(raw) == 8 and raw.isdigit():

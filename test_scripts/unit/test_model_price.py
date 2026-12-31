@@ -1,7 +1,7 @@
 """型号实时价格：活动窗口解析、enrich 与 trace 概要。"""
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if os.path.dirname(os.path.dirname(_SCRIPT_DIR)) not in sys.path:
@@ -152,12 +152,14 @@ def test_find_models_uses_realtime_price_for_filter():
     from utils.dto.model_query import ModelQueryConstraints, PriceRange
 
     saved_all, saved_mode, saved_fetch = mc.all_records, mp.mode, mp.fetch_prices
+    now = datetime.now(timezone.utc)
     mc.all_records = lambda: [{"name": "不染一尘云顶 X2", "price": 1000, "series": "云顶 X"}]
     mp.mode = lambda: "on"
     mp.fetch_prices = lambda ids: {
         "云顶X2": {"model_id": "云顶X2", "publish_price": 1000, "display_price": 800,
-                    "discount_text": "活动", "discount_start": "2026-12-01T00:00:00+00:00",
-                    "discount_end": "2026-12-20T15:59:59+00:00"},
+                    "discount_text": "活动",
+                    "discount_start": (now - timedelta(days=1)).isoformat(),
+                    "discount_end": (now + timedelta(days=1)).isoformat()},
     }
     try:
         r = mc.find_models(ModelQueryConstraints(budget=PriceRange(max=900)))

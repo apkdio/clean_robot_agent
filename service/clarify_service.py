@@ -22,7 +22,6 @@ logger = get_logger(name="clarify_service")
 CLARIFY_DONE = _clarify_dto.CLARIFY_DONE
 CLARIFY_RESUME = _clarify_dto.CLARIFY_RESUME
 CLARIFY_DROP = _clarify_dto.CLARIFY_DROP
-_CLARIFY_KINDS = _clarify_dto.CLARIFY_KINDS
 _CONFIRM_CLEAN_RE = re.compile(r"[\s，,。.！!？?~～、]+")
 
 _HANDLERS: dict[str, Callable] = {}

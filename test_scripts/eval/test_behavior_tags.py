@@ -520,8 +520,8 @@ def test_feedback_one_per_turn():
     trace_store.feedback_turn({"session_id": sid, "date": day, "turn_index": turn,
                                "query": "标注去重", "tag": "retrieve_answer"},
                               rating="useless", reason="wrong_route")
-    eff = trace_store.effective_feedbacks(sid, day)
-    _assert_eq((eff.get(turn) or {}).get("rating"), "useless",
+    eff = trace_store.effective_feedbacks_by_anchor(sid)
+    _assert_eq((eff.get((day, turn)) or {}).get("rating"), "useless",
                "同一轮多条标注时取最后一条（改过以后写的为准）")
     reset_trace(sid)
 
@@ -532,9 +532,15 @@ def test_context_sets_defined():
         return
     rows = ctx_eval._load_golden()
     all_ids = {c["id"] for row in rows for c in row["cases"]}
+    cases = [c for row in rows for c in row["cases"]]
+    has_safety = any(c["expect"].get("behaviour") in ("safety_alert", "safety_carry")
+                     for c in cases)
     for name in sorted(ctx_eval._SETS):
         sub, desc = ctx_eval._select_sets(rows, [name])
         ids = [c["id"] for row in sub for c in row["cases"]]
+        if name == "safety" and not has_safety:
+            _assert_eq(ids, [], "当前评测集无安全用例时 safety 集合为空")
+            continue
         _assert_true(ids, f"集合 {name} 非空（{desc}）")
         _assert_eq(set(ids) - all_ids, set(), f"集合 {name} 选出的 id 都在评测集里")
     must = sorted(c["id"] for row in rows for c in row["cases"] if ctx_eval._is_must_pass_case(c))
@@ -548,9 +554,16 @@ def test_context_set_filter_and_cost():
     if not os.path.isfile(ctx_eval._GOLDEN_FILE):
         return
     rows = ctx_eval._load_golden()
-    sub, desc = ctx_eval._select_sets(rows, [], ["CTX-20261015-*"])
-    _assert_eq(len([c for r in sub for c in r["cases"]]), 3, "id 前缀 `CTX-20261015-*` 命中 3 条")
-    _assert_in("3/", desc, "说明里带「命中/总数」")
+    latest = ctx_eval._latest_batch()
+    _assert_true(latest, "评测集有最新批次")
+    prefix = "CTX-%s-" % latest
+    all_ids = [c["id"] for r in rows for c in r["cases"]]
+    expected = sum(1 for cid in all_ids if cid.startswith(prefix))
+    _assert_true(expected > 0, "最新批次至少有一条")
+    sub, desc = ctx_eval._select_sets(rows, [], [prefix + "*"])
+    _assert_eq(len([c for r in sub for c in r["cases"]]), expected,
+               f"id 前缀 `{prefix}*` 命中最新批次")
+    _assert_in(f"{expected}/", desc, "说明里带「命中/总数」")
     _assert_raises(ValueError, lambda: ctx_eval._select_sets(rows, ["nope"]), "未知集合要报错")
     n_cases = sum(len(r["cases"]) for r in rows)
     _assert_true(ctx_eval._replay_turns(rows) >= n_cases, "回放轮数不少于用例数（每条至少跑一轮）")
@@ -726,6 +739,7 @@ def test_clarify_hub_contract():
     from service import clarify_service as clarify
     from mapper import pending_store as ps
     from gateway.redis_store import clarify_ttl, sop_ttl
+    from utils.dto.clarify import CLARIFY_KINDS
 
     biz_consts = {getattr(ps, n) for n in dir(ps) if n.startswith("BIZ_")}
     handlers = clarify.registered_handlers()
@@ -734,7 +748,7 @@ def test_clarify_hub_contract():
         _assert_true(callable(handler), f"{biz} 的处理器可调用")
     _assert_eq(clarify.clarify_handler(ps.BIZ_SOP_ENTER), handlers[ps.BIZ_SOP_ENTER],
                "按 biz 取到同一处理器")
-    _assert_eq(set(clarify._CLARIFY_KINDS), {"done", "resume", "drop"}, "返回体 kind 是闭集")
+    _assert_eq(set(CLARIFY_KINDS), {"done", "resume", "drop"}, "返回体 kind 是闭集")
     _assert_raises(ValueError, lambda: clarify.ClarifyResult("bad", message="x"), "闭集外的 code 直接报错")
     _assert_raises(ValueError, lambda: clarify.ClarifyResult(clarify.CLARIFY_DONE), "done 必须带 message")
     _assert_raises(ValueError, lambda: clarify.ClarifyResult(clarify.CLARIFY_RESUME), "resume 必须带 query")

@@ -22,10 +22,10 @@ from utils.dto.transport import TurnEvent
 
 def test_stage_outcome():
     _assert_eq(Continue(prefix="先说明").prefix, "先说明", "Continue 带前缀")
-    _assert_eq(Finish.text_reply("答案").text, "答案", "Finish.text_reply")
-    stream = Finish.stream_reply(iter(["x"])).stream
-    _assert_true(hasattr(stream, "__next__"), "Finish.stream_reply")
-    _assert_true(Finish.silent().text is None, "silent 不带话术")
+    _assert_eq(Finish(text="答案").text, "答案", "Finish 带话术")
+    stream = Finish(stream=iter(["x"])).stream
+    _assert_true(hasattr(stream, "__next__"), "Finish 带流")
+    _assert_true(Finish().text is None, "Finish 空构造不带话术")
     _assert_raises(ValueError, lambda: Finish(text="x", stream=iter(["y"])),
                    "text 与 stream 不能同时存在")
 

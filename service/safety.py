@@ -143,18 +143,6 @@ def decide_safety(session_id: str, query: str = "", *, intent: str = None,
         SAFETY_CARRY_TEMPLATE.format(danger=danger_word or "安全隐患"))
 
 
-def safety_carry_text(session_id: str, q: str, *, intent: str = None,
-                      margin: float = None) -> str | None:
-    """主链路硬承接话术；不满足条件返回 None。"""
-    decision = decide_safety(session_id, q, intent=intent, margin=margin, mode=SAFETY_CARRY)
-    return decision.reply or None
-
-
-def safety_hint_text(session_id: str) -> str | None:
-    decision = decide_safety(session_id, mode=SAFETY_HINT)
-    return decision.reply or None
-
-
 def with_safety_hint(reply: str, session_id: str, *, by: str = "",
                      sop: str = "", tracer=None) -> str:
     """在重问话术后追加软提醒；不满足条件或已存在时原样返回。"""
